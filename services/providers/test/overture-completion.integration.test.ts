@@ -1,5 +1,4 @@
 import { CamelCasePlugin, Kysely, PostgresDialect, sql } from "kysely";
-import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { expect, it } from "vitest";
 import { startDatabaseEnvironment } from "../persistence/postgresql/support/database-environment.ts";
@@ -10,6 +9,7 @@ import {
 } from "../src/application/pipelines/pipeline-completion-contract.ts";
 import type { DB } from "../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlPipelineStore } from "../src/infrastructure/postgresql/pipeline-store.ts";
+import { uuidV7 } from "./support/uuid-v7.ts";
 
 function connect(connectionString: string): Kysely<DB>
 {
@@ -35,7 +35,7 @@ it("reads Overture city receipts and rejects a conflicting aggregate on replay",
     // The regions are cities-of-world's: only their ids reach this database.
     for (let index = 0; index < 2; index += 1)
     {
-      const city = { id: randomUUID() };
+      const city = { id: uuidV7() };
       await owner.insertInto("ingestion.pipelineConfiguration").values({
         regionId: city.id,
         pipelineName: overturePipelineName,
@@ -112,7 +112,7 @@ it("reads every configuration and every state of one mode in one query each", as
     const cities: string[] = [];
     for (let index = 0; index < 2; index += 1)
     {
-      const city = { id: randomUUID() };
+      const city = { id: uuidV7() };
       cities.push(city.id);
       await owner.insertInto("ingestion.pipelineConfiguration").values({
         regionId: city.id,

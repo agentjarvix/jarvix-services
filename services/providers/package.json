@@ -21,6 +21,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "hyparquet-writer": "0.18.0"
+    "hyparquet-writer": "0.18.0",
+    "tsx": "4.23.16"
   }
 }

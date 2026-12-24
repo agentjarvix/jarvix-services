@@ -322,6 +322,9 @@ importers:
       hyparquet-writer:
         specifier: 0.18.0
         version: 0.18.0
+      tsx:
+        specifier: 4.23.16
+        version: 4.23.16
 
   services/reminders:
     dependencies:
