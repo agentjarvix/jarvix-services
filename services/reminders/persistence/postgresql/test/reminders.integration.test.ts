@@ -2,6 +2,11 @@ import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { ReminderEventSchema } from "../../../src/application/notices/reminder-events.ts";
+import {
+  type ReminderNoticeSender,
+  sendDueNotices,
+} from "../../../src/application/notices/reminder-notice-delivery.ts";
 import type { Reminder as ReminderType } from "../../../src/domain/entities/reminder/reminder.ts";
 import { Reminder } from "../../../src/domain/entities/reminder/reminder.ts";
 import type {
@@ -14,6 +19,11 @@ import { PostgreSqlReminders } from "../../../src/infrastructure/postgresql/remi
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
 type ReminderContent = Parameters<ReminderType["edit"]>[1];
+
+interface IdRow
+{
+  readonly id: string;
+}
 
 interface CountRow
 {
@@ -75,7 +85,12 @@ async function save(
 ): Promise<ReminderType>
 {
   const list = await reminders.listNamed(where, owner, name);
-  return reminders.save(where, [owner], Reminder.create(list.id, content(overrides), personId, created));
+  return reminders.save(
+    where,
+    [owner],
+    Reminder.create(list.id, content(overrides), personId, created),
+    recipients,
+  );
 }
 
 const wide = { start: "2999-01-01T00:00:00Z", end: "2999-02-01T00:00:00Z" };
@@ -120,9 +135,16 @@ it("hides a Reminder from another owner and another tenant, and refuses their ch
   expect((await reminders.read(scope, [person], reminder.id))?.reminder.title).toBe("Só minha");
   expect(await reminders.read(scope, [group], reminder.id)).toBeNull();
   expect(await reminders.read(otherTenant, [person], reminder.id)).toBeNull();
-  await expect(reminders.save(scope, [group], reminder.edit(reminder.listId, content({ title: "Invadida" }))))
+  await expect(
+    reminders.save(
+      scope,
+      [group],
+      reminder.edit(reminder.listId, content({ title: "Invadida" })),
+      recipients,
+    ),
+  )
     .rejects.toThrow();
-  await expect(reminders.complete(scope, [group], reminder.id, "2026-12-19")).rejects.toThrow();
+  await expect(reminders.complete(scope, [group], reminder.id, "2026-12-19", recipients)).rejects.toThrow();
   await expect(reminders.delete(otherTenant, [person], reminder.id)).rejects.toThrow();
   expect((await reminders.read(scope, [person], reminder.id))?.reminder.completedAt).toBeNull();
 });
@@ -142,14 +164,14 @@ it("says a timed alert falls at its local moment in each recipient's time zone, 
   const reminder = await save(person, {
     alerts: [{ kind: "AT", at: "2999-01-05T09:00", insistUntilConfirmed: true }],
   });
-  const [alert] = (await reminders.alertsDue(scope, [person], wide, recipients)).filter((item) =>
+  const [alert] = (await reminders.alertsDue(scope, [person], wide)).filter((item) =>
     item.reminderId === reminder.id
   );
   expect(alert?.dueAt).toBe("2999-01-05T12:00:00.000Z");
   expect(alert?.insistUntilConfirmed).toBe(true);
   expect(alert?.recipientId).toBe(personId);
   expect(alert?.idempotencyKey).toBe(`reminder-alert:${reminder.id}:0:${personId}:2999-01-05T12:00:00Z`);
-  const again = await reminders.alertsDue(scope, [person], wide, recipients);
+  const again = await reminders.alertsDue(scope, [person], wide);
   expect(again.filter((item) => item.reminderId === reminder.id)).toEqual([alert]);
 });
 
@@ -165,7 +187,7 @@ it("alerts every member of a group's list in their own time zone, and only the a
     "Compras",
   );
   const window = { start: "2999-02-01T00:00:00Z", end: "2999-03-01T00:00:00Z" };
-  const everyone = (await reminders.alertsDue(scope, [group], window, recipients))
+  const everyone = (await reminders.alertsDue(scope, [group], window))
     .filter((item) => item.reminderId === shared.id);
   expect(everyone.map((item) => [item.recipientId, item.dueAt]).sort()).toEqual([
     [memberId, "2999-02-10T09:00:00.000Z"],
@@ -182,8 +204,9 @@ it("alerts every member of a group's list in their own time zone, and only the a
         assigneeId: memberId,
       }),
     ),
+    recipients,
   );
-  const assigned = (await reminders.alertsDue(scope, [group], window, recipients))
+  const assigned = (await reminders.alertsDue(scope, [group], window))
     .filter((item) => item.reminderId === shared.id);
   expect(assigned.map((item) => item.recipientId)).toEqual([memberId]);
 });
@@ -196,19 +219,9 @@ it("alerts at 9:00 of the day before a due day with no time, and a window exclud
     alerts: [{ kind: "BEFORE_DUE", offsetMinutes: 1440, insistUntilConfirmed: false }],
   });
   const from = "2999-03-09T12:00:00.000Z";
-  const due = await reminders.alertsDue(
-    scope,
-    [person],
-    { start: from, end: "2999-03-09T12:00:01Z" },
-    recipients,
-  );
+  const due = await reminders.alertsDue(scope, [person], { start: from, end: "2999-03-09T12:00:01Z" });
   expect(due.filter((item) => item.reminderId === reminder.id).map((item) => item.dueAt)).toEqual([from]);
-  const ended = await reminders.alertsDue(
-    scope,
-    [person],
-    { start: "2999-03-09T11:00:00Z", end: from },
-    recipients,
-  );
+  const ended = await reminders.alertsDue(scope, [person], { start: "2999-03-09T11:00:00Z", end: from });
   expect(ended.filter((item) => item.reminderId === reminder.id)).toEqual([]);
 });
 
@@ -222,7 +235,7 @@ it("moves an alert before a timed due moment by its offset", async () =>
   const due = await reminders.alertsDue(scope, [person], {
     start: "2999-04-01T00:00:00Z",
     end: "2999-05-01T00:00:00Z",
-  }, recipients);
+  });
   expect(due.find((item) => item.reminderId === reminder.id)?.dueAt).toBe("2999-04-10T17:00:00.000Z");
 });
 
@@ -232,15 +245,15 @@ it("says no alert for a completed Reminder, and completing it again changes noth
     dueDate: "2999-05-10",
     alerts: [{ kind: "AT", at: "2999-05-10T09:00", insistUntilConfirmed: false }],
   });
-  const first = await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  const first = await reminders.complete(scope, [person], reminder.id, "2026-12-19", recipients);
   expect(first.reminder.completedAt).not.toBeNull();
   expect(first.next).toBeNull();
-  const second = await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  const second = await reminders.complete(scope, [person], reminder.id, "2026-12-19", recipients);
   expect(second.reminder.completedAt).toBe(first.reminder.completedAt);
   const due = await reminders.alertsDue(scope, [person], {
     start: "2999-05-01T00:00:00Z",
     end: "2999-06-01T00:00:00Z",
-  }, recipients);
+  });
   expect(due.filter((item) => item.reminderId === reminder.id)).toEqual([]);
 });
 
@@ -252,11 +265,11 @@ it("completes one occurrence of a recurring Reminder and creates the next once, 
     recurrence: { frequency: "WEEKLY", interval: 1 },
     assigneeId: personId,
   });
-  const done = await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  const done = await reminders.complete(scope, [person], reminder.id, "2026-12-19", recipients);
   expect(done.next?.dueDate).toBe("2999-06-08");
   expect(done.next?.alerts[0]?.at).toBe("2999-06-08T08:00");
   expect(done.next?.assigneeId).toBe(personId);
-  await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  await reminders.complete(scope, [person], reminder.id, "2026-12-19", recipients);
   const open = await reminders.find(scope, [person], { status: "OPEN", text: "oficina" }, 100);
   expect(open.filter((entry) => entry.reminder.dueDate === "2999-06-08")).toHaveLength(1);
 });
@@ -268,13 +281,13 @@ it("follows an occurrence completed late with the first one still to come, and e
     alerts: [],
     recurrence: { frequency: "DAILY", interval: 1, until: "2999-07-10" },
   });
-  const late = await reminders.complete(scope, [person], reminder.id, "2999-07-05");
+  const late = await reminders.complete(scope, [person], reminder.id, "2999-07-05", recipients);
   expect(late.next?.dueDate).toBe("2999-07-05");
   if (late.next === null) throw new Error("The next occurrence is missing");
-  const last = await reminders.complete(scope, [person], late.next.id, "2999-07-10");
+  const last = await reminders.complete(scope, [person], late.next.id, "2999-07-10", recipients);
   expect(last.next?.dueDate).toBe("2999-07-10");
   if (last.next === null) throw new Error("The next occurrence is missing");
-  expect((await reminders.complete(scope, [person], last.next.id, "2999-07-11")).next).toBeNull();
+  expect((await reminders.complete(scope, [person], last.next.id, "2999-07-11", recipients)).next).toBeNull();
 });
 
 it("refuses a malformed recurrence, a recurrence without a due date and a daily summary that does not repeat", async () =>
@@ -347,6 +360,7 @@ it("deletes a Reminder with its subtasks, and refuses a subtask on another list"
       personId,
       created,
     ),
+    recipients,
   );
   const other = await reminders.listNamed(scope, person, "Outra");
   await expect(
@@ -354,6 +368,7 @@ it("deletes a Reminder with its subtasks, and refuses a subtask on another list"
       scope,
       [person],
       Reminder.create(other.id, content({ parentReminderId: parent.id }), personId, created),
+      recipients,
     ),
   )
     .rejects.toThrow();
@@ -370,6 +385,7 @@ it("finds a day's open Reminders, the late ones and the undated ones together", 
       scope,
       [person],
       Reminder.create(list.id, content({ title, dueDate, dueTime: null, alerts: [] }), personId, created),
+      recipients,
     );
   await Promise.all([
     make("atrasado", "2998-12-30"),
@@ -412,7 +428,7 @@ it("keeps a WHEN_TALKING alert's definition and lists it for the one talked with
     .toEqual([]);
   expect(await reminders.talkAlertsWaiting(otherTenant, [person], { personId: target, providerId: null }))
     .toEqual([]);
-  await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  await reminders.complete(scope, [person], reminder.id, "2026-12-19", recipients);
   expect(await reminders.talkAlertsWaiting(scope, [person], { personId: target, providerId: null })).toEqual(
     [],
   );
@@ -428,7 +444,7 @@ it("moves a daily summary to its next day once its alert ended, and never for an
     dailySummary: true,
   });
   const window = { start: "2999-08-01T00:00:00Z", end: "2999-08-02T00:00:00Z" };
-  const [alert] = (await reminders.alertsDue(scope, [person], window, recipients)).filter((item) =>
+  const [alert] = (await reminders.alertsDue(scope, [person], window)).filter((item) =>
     item.reminderId === summary.id
   );
   if (alert === undefined) throw new Error("The summary's alert is missing");
@@ -511,4 +527,186 @@ it("erases a person: their lists, their assignments and the talk alerts they set
   const survivor = (await reminders.read(scope, [{ id: kept, kind: "PERSON" }], talkAbout.id))?.reminder;
   expect(survivor?.alerts).toEqual([]);
   expect(await reminders.erasePerson(scope, erased)).toBe(0);
+});
+
+/** A scope of its own, so a sweep of the test does not take the alerts of the others. */
+function freshScope(): ReminderScope
+{
+  return { applicationId: randomUUID(), tenantId: randomUUID() };
+}
+
+it("never schedules an alert whose moment has passed, and writes none for an edit off the due date and alerts", async () =>
+{
+  const own = freshScope();
+  const reminder = await save(person, {
+    dueDate: "2000-01-05",
+    alerts: [{ kind: "AT", at: "2000-01-05T09:00", insistUntilConfirmed: false }],
+  }, own);
+  expect(
+    await reminders.alertsDue(own, [person], { start: "2000-01-01T00:00:00Z", end: "2000-02-01T00:00:00Z" }),
+  )
+    .toEqual([]);
+  const future = await save(person, {}, own);
+  await reminders.save(
+    own,
+    [person],
+    future.edit(future.listId, content({ title: "Outro título" })),
+    recipients,
+  );
+  expect(await reminders.alertsDue(own, [person], wide)).toHaveLength(1);
+  expect(reminder.id).not.toBe(future.id);
+});
+
+it("moves an alert with its edit, and brings it back once when the edit is undone, never twice once notified", async () =>
+{
+  const own = freshScope();
+  const reminder = await save(person, {
+    alerts: [{ kind: "AT", at: "2999-01-05T09:00", insistUntilConfirmed: false }],
+  }, own);
+  const moved = content({ alerts: [{ kind: "AT", at: "2999-01-06T09:00", insistUntilConfirmed: false }] });
+  await reminders.save(own, [person], reminder.edit(reminder.listId, moved), recipients);
+  expect((await reminders.alertsDue(own, [person], wide)).map((alert) => alert.dueAt)).toEqual([
+    "2999-01-06T12:00:00.000Z",
+  ]);
+  await reminders.save(own, [person], reminder.edit(reminder.listId, content()), recipients);
+  expect((await reminders.alertsDue(own, [person], wide)).map((alert) => alert.dueAt)).toEqual([
+    "2999-01-05T12:00:00.000Z",
+  ]);
+  expect(await reminders.sweep(own, "2999-01-05T12:00:01Z", 100)).toBe(1);
+  await reminders.save(own, [person], reminder.edit(reminder.listId, moved), recipients);
+  await reminders.save(own, [person], reminder.edit(reminder.listId, content()), recipients);
+  expect(await reminders.sweep(own, "2999-01-05T12:00:02Z", 100)).toBe(0);
+});
+
+it("works out a person's unsent alerts again when their time zone changes", async () =>
+{
+  const own = freshScope();
+  await save(person, {
+    alerts: [{ kind: "AT", at: "2999-01-05T09:00", insistUntilConfirmed: false }],
+  }, own);
+  const lisbon: readonly ReminderRecipient[] = [{
+    ownerId: personId,
+    recipientId: personId,
+    timeZone: "Europe/Lisbon",
+  }];
+  expect(await reminders.rescheduleRecipient(own, personId, lisbon)).toBe(1);
+  expect((await reminders.alertsDue(own, [person], wide)).map((alert) => alert.dueAt)).toEqual([
+    "2999-01-05T09:00:00.000Z",
+  ]);
+});
+
+it("sweeps what is due with no recipients passed, notifying each alert once and keeping its notice", async () =>
+{
+  const own = freshScope();
+  const reminder = await save(person, {
+    alerts: [{ kind: "AT", at: "2999-09-01T09:00", insistUntilConfirmed: true }],
+  }, own);
+  expect((await reminders.scopesDue("2999-09-01T12:00:01Z")).filter((item) => item.tenantId === own.tenantId))
+    .toEqual([own]);
+  expect(await reminders.sweep(own, "2999-09-01T11:59:59Z", 100)).toBe(0);
+  expect(await reminders.sweep(own, "2999-09-01T12:00:01Z", 100)).toBe(1);
+  expect(await reminders.sweep(own, "2999-09-01T12:00:01Z", 100)).toBe(0);
+  expect((await reminders.scopesDue("2999-09-01T12:00:01Z")).filter((item) => item.tenantId === own.tenantId))
+    .toEqual([]);
+  const [notice] = await reminders.noticesDue(own, "2999-09-01T12:00:01Z", 10);
+  if (notice === undefined) throw new Error("The notice is missing");
+  const event = ReminderEventSchema.parse(JSON.parse(notice.body));
+  expect(event.id).toBe(notice.id);
+  expect(event.event).toBe("reminder.due");
+  expect(event.externalTenantId).toBe(own.tenantId);
+  expect(event.payload).toMatchObject({
+    reminderId: reminder.id,
+    recipientId: personId,
+    insistUntilConfirmed: true,
+  });
+  expect(await reminders.noticesDue(otherTenant, "2999-09-01T12:00:01Z", 10)).toEqual([]);
+});
+
+it("tells a daily summary's alert as its own event", async () =>
+{
+  const own = freshScope();
+  await save(person, {
+    dueDate: "2999-10-01",
+    dueTime: null,
+    alerts: [{ kind: "AT", at: "2999-10-01T07:00", insistUntilConfirmed: false }],
+    recurrence: { frequency: "DAILY", interval: 1 },
+    dailySummary: true,
+  }, own);
+  expect(await reminders.sweep(own, "2999-10-01T11:00:00Z", 100)).toBe(1);
+  const [notice] = await reminders.noticesDue(own, "2999-10-01T11:00:00Z", 10);
+  expect(ReminderEventSchema.parse(JSON.parse(notice?.body ?? "")).event).toBe("reminder.daily_summary_due");
+});
+
+it("retries a failed notice after a restart and never sends a delivered one again", async () =>
+{
+  const own = freshScope();
+  await save(person, { alerts: [{ kind: "AT", at: "2999-11-01T09:00", insistUntilConfirmed: false }] }, own);
+  await reminders.sweep(own, "2999-11-01T12:00:00Z", 100);
+  const sent: string[] = [];
+  const failing: ReminderNoticeSender = (notice, now) =>
+  {
+    sent.push(notice.body);
+    return Promise.resolve({
+      delivery: { failure: "NETWORK_ERROR", status: null },
+      retryAt: new Date(now.getTime() + 60000),
+    });
+  };
+  const delivering: ReminderNoticeSender = (notice) =>
+  {
+    sent.push(notice.body);
+    return Promise.resolve({ delivery: { failure: null, status: 200 }, retryAt: null });
+  };
+  const start = new Date("2999-11-01T12:00:00Z");
+  expect(await sendDueNotices(reminders, own, failing, start, 10)).toBe(1);
+  // A new process: its own pool and store, with nothing remembered.
+  const restartedDatabase = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("reminders") }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  try
+  {
+    const restarted = new PostgreSqlReminders(restartedDatabase);
+    expect(await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 30000), 10)).toBe(0);
+    expect(await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 61000), 10)).toBe(1);
+    expect(await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 3600000), 10)).toBe(0);
+  }
+  finally
+  {
+    await restartedDatabase.destroy();
+  }
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toBe(sent[0]);
+});
+
+it("keeps a notice with no next attempt once the attempts are over", async () =>
+{
+  const own = freshScope();
+  await save(person, { alerts: [{ kind: "AT", at: "2999-12-01T09:00", insistUntilConfirmed: false }] }, own);
+  await reminders.sweep(own, "2999-12-01T12:00:00Z", 100);
+  const [notice] = await reminders.noticesDue(own, "2999-12-01T12:00:00Z", 10);
+  if (notice === undefined) throw new Error("The notice is missing");
+  await reminders.noticeAttempted(own, notice.id, false, "2999-12-01T12:00:00Z", null);
+  expect(await reminders.noticesDue(own, "3000-01-01T00:00:00Z", 10)).toEqual([]);
+});
+
+it("refuses a subtask or a talk alert that points into another tenant", async () =>
+{
+  const parent = await save(person, { title: "De outro inquilino" });
+  const list = await admin.query<IdRow>("SELECT id FROM public.reminder_list WHERE id = $1", [parent.listId]);
+  expect(list.rows).toHaveLength(1);
+  const foreign = freshScope();
+  const foreignList = await admin.query<IdRow>(
+    "INSERT INTO public.reminder_list (application_id, tenant_id, owner_id, owner_kind, name) VALUES ($1, $2, $3, 'PERSON', 'X') RETURNING id",
+    [foreign.applicationId, foreign.tenantId, personId],
+  );
+  await expect(admin.query(
+    "INSERT INTO public.reminder (application_id, tenant_id, list_id, title, parent_reminder_id) VALUES ($1, $2, $3, 'filha', $4)",
+    [foreign.applicationId, foreign.tenantId, foreignList.rows[0]?.id, parent.id],
+  )).rejects.toThrow();
+  await expect(admin.query(
+    "INSERT INTO public.reminder_talk_alert (application_id, tenant_id, reminder_id, alert_index, recipient_id, target_person_id) VALUES ($1, $2, $3, 0, $4, $4)",
+    [foreign.applicationId, foreign.tenantId, parent.id, personId],
+  )).rejects.toThrow();
 });

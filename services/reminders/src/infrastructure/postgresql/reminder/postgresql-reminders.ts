@@ -7,6 +7,7 @@ import type {
   ReminderAlert,
   ReminderEntry,
   ReminderFilter,
+  ReminderNotice,
   ReminderOwner,
   ReminderRecipient,
   ReminderScope,
@@ -76,6 +77,22 @@ interface TalkAlertRow
   readonly alertIndex: number;
   readonly recipientId: string;
   readonly idempotencyKey: string;
+}
+
+interface RescheduledRow
+{
+  readonly rescheduled: number;
+}
+
+interface ScopeRow
+{
+  readonly applicationId: string;
+  readonly tenantId: string;
+}
+
+interface NotifiedRow
+{
+  readonly notified: number;
 }
 
 interface AdvancedRow
@@ -179,7 +196,12 @@ export class PostgreSqlReminders implements IReminderRepository
     });
   }
 
-  save(scope: ReminderScope, owners: readonly ReminderOwner[], reminder: Reminder): Promise<Reminder>
+  save(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminder: Reminder,
+    recipients: readonly ReminderRecipient[],
+  ): Promise<Reminder>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
@@ -216,7 +238,12 @@ export class PostgreSqlReminders implements IReminderRepository
         createdAt: state.createdAt,
         createdById: state.createdById,
       }).onConflict((conflict) => conflict.column("id").doUpdateSet(columns)).execute();
-      await sql`SELECT public.reminder_sync_talk_alerts(${reminder.id})`.execute(transaction);
+      if (previous === undefined || reminder.alertsDifferFrom(reminderEntry(previous).reminder))
+      {
+        await sql`SELECT public.reminder_reschedule_alerts(${reminder.id}, ${
+          JSON.stringify(recipients)
+        }::jsonb)`.execute(transaction);
+      }
       const saved = await this.readRow(transaction, reminder.id, owners);
       if (saved === undefined) throw new Error("The saved Reminder is not available");
       return reminderEntry(saved).reminder;
@@ -241,6 +268,7 @@ export class PostgreSqlReminders implements IReminderRepository
     owners: readonly ReminderOwner[],
     reminderId: string,
     completerToday: string,
+    recipients: readonly ReminderRecipient[],
   ): Promise<CompletedReminder>
   {
     return inScope(this.database, scope, async (transaction) =>
@@ -250,7 +278,8 @@ export class PostgreSqlReminders implements IReminderRepository
         throw new Error("The Reminder is not available to these owners");
       }
       const completion = await sql<NextOccurrenceRow>`SELECT
-        public.reminder_complete_occurrence(${reminderId}, ${completerToday}::date) AS "nextId"`
+        public.reminder_complete_occurrence(${reminderId}, ${completerToday}::date,
+          ${JSON.stringify(recipients)}::jsonb) AS "nextId"`
         .execute(transaction);
       const nextId = completion.rows[0]?.nextId ?? null;
       const row = await this.readRow(transaction, reminderId, owners);
@@ -324,7 +353,6 @@ export class PostgreSqlReminders implements IReminderRepository
     scope: ReminderScope,
     owners: readonly ReminderOwner[],
     window: ReminderWindow,
-    recipients: readonly ReminderRecipient[],
   ): Promise<readonly ReminderAlert[]>
   {
     return inScope(this.database, scope, async (transaction) =>
@@ -332,13 +360,74 @@ export class PostgreSqlReminders implements IReminderRepository
       const { rows } = await sql<AlertRow>`SELECT alert.reminder_id AS "reminderId",
           alert.recipient_id AS "recipientId", alert.due_at AS "dueAt",
           alert.insist_until_confirmed AS "insistUntilConfirmed", alert.idempotency_key AS "idempotencyKey"
-        FROM public.reminder_alerts_due(${window.start}::timestamptz, ${window.end}::timestamptz,
-          ${JSON.stringify(recipients)}::jsonb) alert
+        FROM public.reminder_alert alert
         JOIN public.reminder ON reminder.id = alert.reminder_id
         JOIN public.reminder_list list ON list.id = reminder.list_id
-        WHERE list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::uuid[])
+        WHERE alert.notified_at IS NULL AND alert.due_at >= ${window.start}::timestamptz
+          AND alert.due_at < ${window.end}::timestamptz
+          AND list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::uuid[])
         ORDER BY alert.due_at, alert.reminder_id, alert.idempotency_key`.execute(transaction);
       return rows.map((row) => ({ ...row, dueAt: instant(row.dueAt) }));
+    });
+  }
+
+  rescheduleRecipient(
+    scope: ReminderScope,
+    recipientId: string,
+    recipients: readonly ReminderRecipient[],
+  ): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<RescheduledRow>`SELECT public.reminder_reschedule_recipient(${recipientId},
+        ${JSON.stringify(recipients)}::jsonb) AS rescheduled`.execute(transaction);
+      return rows[0]?.rescheduled ?? 0;
+    });
+  }
+
+  async scopesDue(now: string): Promise<readonly ReminderScope[]>
+  {
+    const { rows } = await sql<ScopeRow>`SELECT application_id AS "applicationId", tenant_id AS "tenantId"
+      FROM public.reminder_scopes_due(${now}::timestamptz)`.execute(this.database);
+    return rows;
+  }
+
+  sweep(scope: ReminderScope, now: string, limit: number): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<NotifiedRow>`SELECT public.reminder_notify_due_alerts(${now}::timestamptz,
+        ${limit}) AS notified`.execute(transaction);
+      return rows[0]?.notified ?? 0;
+    });
+  }
+
+  noticesDue(scope: ReminderScope, now: string, limit: number): Promise<readonly ReminderNotice[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ReminderNotice>`SELECT id, body, attempts FROM public.reminder_notice
+        WHERE delivered_at IS NULL AND next_attempt_at <= ${now}::timestamptz
+        ORDER BY next_attempt_at, id LIMIT ${limit}`.execute(transaction);
+      return rows;
+    });
+  }
+
+  noticeAttempted(
+    scope: ReminderScope,
+    noticeId: string,
+    delivered: boolean,
+    now: string,
+    retryAt: string | null,
+  ): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await sql`UPDATE public.reminder_notice
+        SET delivered_at = CASE WHEN ${delivered} THEN ${now}::timestamptz END,
+          attempts = attempts + CASE WHEN ${delivered} THEN 0 ELSE 1 END,
+          next_attempt_at = CASE WHEN ${delivered} THEN NULL ELSE ${retryAt}::timestamptz END
+        WHERE id = ${noticeId} AND delivered_at IS NULL`.execute(transaction);
     });
   }
 

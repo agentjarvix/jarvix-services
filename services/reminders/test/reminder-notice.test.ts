@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { type ReminderEvent, ReminderEventSchema } from "../src/application/notices/reminder-events.ts";
 import { deliverReminderEvent } from "../src/application/notices/reminder-notice-delivery.ts";
+import type { ReminderNotice } from "../src/domain/repositories/reminder/i-reminder-repository.ts";
 
 /** A secret made for this run, so none is written in the code. */
 const secret = randomBytes(32).toString("base64");
@@ -23,6 +24,11 @@ const event: ReminderEvent = {
   },
 };
 
+function notice(attempts: number): ReminderNotice
+{
+  return { id: event.id, body: JSON.stringify(event), attempts };
+}
+
 it("signs an event the application can verify and read back as the same event", () =>
 {
   const body = JSON.stringify(event);
@@ -38,9 +44,13 @@ it("refuses an event with a payload of another event", () =>
 it("never delivers to an address that is not public, and says when to try again", async () =>
 {
   const now = new Date("2026-12-24T12:00:00Z");
-  const first = await deliverReminderEvent({ url: "https://127.0.0.1/hook", secrets: secret }, event, 0, now);
+  const first = await deliverReminderEvent(
+    { url: "https://127.0.0.1/hook", secrets: secret },
+    notice(0),
+    now,
+  );
   expect(first.delivery.failure).toBe("BLOCKED");
   expect(first.retryAt).not.toBeNull();
-  const last = await deliverReminderEvent({ url: "https://127.0.0.1/hook", secrets: secret }, event, 8, now);
+  const last = await deliverReminderEvent({ url: "https://127.0.0.1/hook", secrets: secret }, notice(8), now);
   expect(last.retryAt).toBeNull();
 });

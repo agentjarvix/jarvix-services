@@ -47,6 +47,18 @@ export interface Reminder {
   title: string;
 }
 
+export interface ReminderAlert {
+  applicationId: Generated<string>;
+  dueAt: Timestamp;
+  id: Generated<string>;
+  idempotencyKey: string;
+  insistUntilConfirmed: Generated<boolean>;
+  notifiedAt: Timestamp | null;
+  recipientId: string;
+  reminderId: string;
+  tenantId: Generated<string>;
+}
+
 export interface ReminderList {
   applicationId: Generated<string>;
   createdAt: Generated<Timestamp>;
@@ -55,6 +67,17 @@ export interface ReminderList {
   ownerId: string;
   ownerKind: string;
   sections: Generated<string[]>;
+  tenantId: Generated<string>;
+}
+
+export interface ReminderNotice {
+  applicationId: Generated<string>;
+  attempts: Generated<number>;
+  body: string;
+  createdAt: Generated<Timestamp>;
+  deliveredAt: Timestamp | null;
+  id: string;
+  nextAttemptAt: Timestamp | null;
   tenantId: Generated<string>;
 }
 
@@ -71,6 +94,8 @@ export interface ReminderTalkAlert {
 
 export interface DB {
   reminder: Reminder;
+  reminderAlert: ReminderAlert;
   reminderList: ReminderList;
+  reminderNotice: ReminderNotice;
   reminderTalkAlert: ReminderTalkAlert;
 }

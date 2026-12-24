@@ -4,7 +4,12 @@ import {
   sendWebhook,
   type WebhookDelivery,
 } from "@jarvix/sdk/webhook";
-import { type ReminderEvent, ReminderEventSchema } from "./reminder-events.ts";
+import type {
+  IReminderRepository,
+  ReminderNotice,
+  ReminderScope,
+} from "../../domain/repositories/reminder/i-reminder-repository.ts";
+import { ReminderEventSchema } from "./reminder-events.ts";
 
 /** Where an application receives its notices; the secret is read from where it is kept, never written here. */
 export interface ReminderNoticeTarget
@@ -22,26 +27,55 @@ export interface ReminderNoticeAttempt
 }
 
 /**
- * One attempt to tell the application. The id and the body are the same in every attempt of one event; the caller keeps
- * the event until it is delivered and asks again at `retryAt`, which is null once the attempts are over. Nothing is
+ * One attempt to tell the application. The id and the body are the kept notice's, the same in every attempt; the notice stays
+ * until it is delivered and is sent again at `retryAt`, which is null once the attempts are over. Nothing is
  * said to a person: the application decides that.
  */
 export async function deliverReminderEvent(
   target: ReminderNoticeTarget,
-  event: ReminderEvent,
-  failedAttempts: number,
+  notice: ReminderNotice,
   now: Date,
 ): Promise<ReminderNoticeAttempt>
 {
-  const parsed = ReminderEventSchema.parse(event);
+  const parsed = ReminderEventSchema.parse(JSON.parse(notice.body));
   const delivery = await sendWebhook({
     url: target.url,
     id: parsed.id,
-    body: JSON.stringify(parsed),
+    body: notice.body,
     secrets: readWebhookSecrets(target.secrets),
   });
   return {
     delivery,
-    retryAt: delivery.failure === null ? null : nextWebhookAttempt(failedAttempts + 1, now),
+    retryAt: delivery.failure === null ? null : nextWebhookAttempt(notice.attempts + 1, now),
   };
+}
+
+/** One attempt at a kept notice; `deliverReminderEvent` to a target is the real one. */
+export type ReminderNoticeSender = (notice: ReminderNotice, now: Date) => Promise<ReminderNoticeAttempt>;
+
+/**
+ * Sends the notices of a scope that are due and keeps what came of each, so a notice that failed is sent again at
+ * its time even after a restart, and one that was delivered is never sent again. How many it sent.
+ */
+export async function sendDueNotices(
+  reminders: IReminderRepository,
+  scope: ReminderScope,
+  send: ReminderNoticeSender,
+  now: Date,
+  limit: number,
+): Promise<number>
+{
+  const due = await reminders.noticesDue(scope, now.toISOString(), limit);
+  for (const notice of due)
+  {
+    const attempt = await send(notice, now);
+    await reminders.noticeAttempted(
+      scope,
+      notice.id,
+      attempt.delivery.failure === null,
+      now.toISOString(),
+      attempt.retryAt?.toISOString() ?? null,
+    );
+  }
+  return due.length;
 }

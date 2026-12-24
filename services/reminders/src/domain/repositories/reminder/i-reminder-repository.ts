@@ -80,6 +80,14 @@ export interface ReminderTalkTarget
   readonly providerId: string | null;
 }
 
+/** A notice kept to be sent: the event's id, its text as it is sent, and how many attempts failed so far. */
+export interface ReminderNotice
+{
+  readonly id: string;
+  readonly body: string;
+  readonly attempts: number;
+}
+
 export interface ReminderWindow
 {
   readonly start: string;
@@ -95,8 +103,16 @@ export interface IReminderRepository
   lists(scope: ReminderScope, owners: readonly ReminderOwner[]): Promise<readonly ReminderList[]>;
   /** The owner's list with that name, ignoring case, created when it does not exist yet. */
   listNamed(scope: ReminderScope, owner: ReminderOwner, name: string): Promise<ReminderList>;
-  /** Create or update a Reminder on a list of one of the owners. */
-  save(scope: ReminderScope, owners: readonly ReminderOwner[], reminder: Reminder): Promise<Reminder>;
+  /**
+   * Create or update a Reminder on a list of one of the owners. Its alerts are worked out now, for the recipients the
+   * application names, and replace the unsent ones.
+   */
+  save(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminder: Reminder,
+    recipients: readonly ReminderRecipient[],
+  ): Promise<Reminder>;
   read(
     scope: ReminderScope,
     owners: readonly ReminderOwner[],
@@ -111,6 +127,7 @@ export interface IReminderRepository
     owners: readonly ReminderOwner[],
     reminderId: string,
     completerToday: string,
+    recipients: readonly ReminderRecipient[],
   ): Promise<CompletedReminder>;
   /** Delete a Reminder with its subtasks. */
   delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>;
@@ -120,13 +137,35 @@ export interface IReminderRepository
     filter: ReminderFilter,
     limit: number,
   ): Promise<readonly ReminderEntry[]>;
-  /** The alerts of the owners' open Reminders that fall in a window, for the recipients the application names. */
+  /** The unsent alerts of the owners' Reminders that fall in a window, as they were worked out when written. */
   alertsDue(
     scope: ReminderScope,
     owners: readonly ReminderOwner[],
     window: ReminderWindow,
-    recipients: readonly ReminderRecipient[],
   ): Promise<readonly ReminderAlert[]>;
+  /** A person's time zone changed: work out their unsent alerts again; how many Reminders it touched. */
+  rescheduleRecipient(
+    scope: ReminderScope,
+    recipientId: string,
+    recipients: readonly ReminderRecipient[],
+  ): Promise<number>;
+  /** Every application and tenant that has an alert due, for a sweep that starts from nobody. */
+  scopesDue(now: string): Promise<readonly ReminderScope[]>;
+  /**
+   * Tell the application of every alert due at `now` of the scope: each is marked notified and its notice is kept, in
+   * the same transaction, so a restart neither loses nor repeats it. How many alerts it notified.
+   */
+  sweep(scope: ReminderScope, now: string, limit: number): Promise<number>;
+  /** The notices of the scope that are to be sent at `now`. */
+  noticesDue(scope: ReminderScope, now: string, limit: number): Promise<readonly ReminderNotice[]>;
+  /** What an attempt to send a notice came to: delivered, or when to try again, none once the attempts are over. */
+  noticeAttempted(
+    scope: ReminderScope,
+    noticeId: string,
+    delivered: boolean,
+    now: string,
+    retryAt: string | null,
+  ): Promise<void>;
   /** The alerts waiting for their person to talk with the target, of the owners' Reminders. */
   talkAlertsWaiting(
     scope: ReminderScope,
