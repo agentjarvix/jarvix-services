@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ProviderSourceContributionSchema } from "../src/domain/entities/provider/provider-facts.ts";
-import { Provider } from "../src/domain/entities/provider/provider.ts";
 import {
   ProviderSourceRequestSchema,
   ProviderSourceResultSchema,
-} from "../src/infrastructure/provider-write/provider-write-contract.ts";
+} from "../src/application/providers/provider-write-contract.ts";
+import { ProviderSourceContributionSchema } from "../src/domain/entities/provider/provider-facts.ts";
+import { Provider } from "../src/domain/entities/provider/provider.ts";
 
 const identity = "019b0000-0000-7000-8000-000000000001";
 

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { ProviderOrigin, ProviderSource } from "../../domain/entities/provider/provider-facts.ts";
-import type { Provider } from "../../domain/entities/provider/provider.ts";
+import type { ProviderOrigin, ProviderSource } from "../../entities/provider/provider-facts.ts";
+import type { Provider } from "../../entities/provider/provider.ts";
 
 /** Stable facts for one origin; observation times do not change its semantic proof. */
 export function providerSourceProjectionHash(provider: Provider, source: ProviderSource): string

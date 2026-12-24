@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
-import { ElasticsearchProviderRepository } from "../../src/infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
 import {
   type ProviderSourceRequest,
   ProviderSourceRequestSchema,
-} from "../../src/infrastructure/provider-write/provider-write-contract.ts";
+} from "../../src/application/providers/provider-write-contract.ts";
+import { ElasticsearchProviderRepository } from "../../src/infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
 import { ProviderWriter } from "../../src/infrastructure/provider-write/provider-writer.ts";
 
 export function sourceRequest(

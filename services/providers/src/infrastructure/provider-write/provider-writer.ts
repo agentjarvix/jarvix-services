@@ -1,18 +1,18 @@
 import type pg from "pg";
 import { z } from "zod";
-import type { ProviderIdentifier } from "../../domain/entities/provider/provider-facts.ts";
-import { Provider } from "../../domain/entities/provider/provider.ts";
-import { ProviderSourceRefusal } from "../../domain/exceptions/provider/provider-source-refusal.ts";
-import { ProviderStorageError } from "../../domain/exceptions/provider/provider-storage-error.ts";
-import { maximumProviderWriteGroupSize } from "../../domain/repositories/provider/provider-operations.ts";
-import type { ElasticsearchProviderRepository } from "../elasticsearch/provider/elasticsearch-provider-repository.ts";
-import { providerSourceProjectionHash } from "./provider-source-proof.ts";
 import {
   type ProviderSourceRefusalResult,
   type ProviderSourceRequest,
   ProviderSourceRequestSchema,
   type ProviderSourceResult,
-} from "./provider-write-contract.ts";
+} from "../../application/providers/provider-write-contract.ts";
+import type { ProviderIdentifier } from "../../domain/entities/provider/provider-facts.ts";
+import { Provider } from "../../domain/entities/provider/provider.ts";
+import { ProviderSourceRefusal } from "../../domain/exceptions/provider/provider-source-refusal.ts";
+import { ProviderStorageError } from "../../domain/exceptions/provider/provider-storage-error.ts";
+import { maximumProviderWriteGroupSize } from "../../domain/repositories/provider/provider-operations.ts";
+import { providerSourceProjectionHash } from "../../domain/services/provider/provider-source-proof.ts";
+import type { ElasticsearchProviderRepository } from "../elasticsearch/provider/elasticsearch-provider-repository.ts";
 
 /** The requests one transaction writes: each holds its keys' rows while its Providers' documents are written. */
 export const providerWriteTransactionSize = 50;

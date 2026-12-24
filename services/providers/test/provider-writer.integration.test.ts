@@ -4,15 +4,15 @@ import {
   type DatabaseEnvironment,
   startDatabaseEnvironment,
 } from "../persistence/postgresql/support/database-environment.ts";
-import type { ProviderSourceContribution } from "../src/domain/entities/provider/provider-facts.ts";
-import type { Provider } from "../src/domain/entities/provider/provider.ts";
-import { ElasticsearchProviderRepository } from "../src/infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
-import { providerIndex } from "../src/infrastructure/elasticsearch/provider/provider-index.ts";
-import { providerSourceProjectionHash } from "../src/infrastructure/provider-write/provider-source-proof.ts";
 import {
   type ProviderSourceRequest,
   type ProviderSourceResult,
-} from "../src/infrastructure/provider-write/provider-write-contract.ts";
+} from "../src/application/providers/provider-write-contract.ts";
+import type { ProviderSourceContribution } from "../src/domain/entities/provider/provider-facts.ts";
+import type { Provider } from "../src/domain/entities/provider/provider.ts";
+import { providerSourceProjectionHash } from "../src/domain/services/provider/provider-source-proof.ts";
+import { ElasticsearchProviderRepository } from "../src/infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
+import { providerIndex } from "../src/infrastructure/elasticsearch/provider/provider-index.ts";
 import {
   type ProviderWriteObservation,
   ProviderWriter,
