@@ -20,7 +20,11 @@ const rolesDirectory = fileURLToPath(new URL("../roles", import.meta.url));
 const migrationsDirectory = fileURLToPath(new URL("../migrations", import.meta.url));
 
 /** The owner URL is a disposable platform login assuming the non-login owner role. */
-export type DatabaseRole = "providers_owner" | "providers" | "providers_loader_login";
+export type DatabaseRole =
+  | "providers_owner"
+  | "providers"
+  | "providers_loader_login"
+  | "providers_catalog_writer_login";
 
 export interface DatabaseEnvironment
 {
@@ -38,6 +42,7 @@ interface TestRolePasswords
 {
   readonly providers: string;
   readonly providers_loader_login: string;
+  readonly providers_catalog_writer_login: string;
   readonly providers_migrator: string;
 }
 
@@ -86,6 +91,8 @@ function rolePasswords(): TestRolePasswords
     providers: process.env["PROVIDERS_TEST_POSTGRES_PROVIDERS_PASSWORD"] ?? "providers",
     providers_loader_login: process.env["PROVIDERS_TEST_POSTGRES_LOADER_PASSWORD"]
       ?? "providers_loader_login",
+    providers_catalog_writer_login: process.env["PROVIDERS_TEST_POSTGRES_CATALOG_WRITER_PASSWORD"]
+      ?? "providers_catalog_writer_login",
     providers_migrator: process.env["PROVIDERS_TEST_POSTGRES_MIGRATOR_PASSWORD"] ?? "providers_migrator",
   };
 }
@@ -134,7 +141,7 @@ async function ensureRoles(admin: pg.Client, passwords: TestRolePasswords): Prom
 async function grantDatabase(admin: pg.Client, database: string): Promise<void>
 {
   await admin.query(`ALTER DATABASE "${database}" OWNER TO providers_owner`);
-  const logins = "providers, providers_loader_login, providers_migrator";
+  const logins = "providers, providers_catalog_writer_login, providers_loader_login, providers_migrator";
   await admin.query(`REVOKE CREATE ON DATABASE "${database}" FROM PUBLIC, ${logins}`);
   await admin.query(`GRANT CONNECT ON DATABASE "${database}" TO ${logins}`);
   // Disposable test databases need no commit durability; waiting on a shared host's WAL fsync slows the tests.

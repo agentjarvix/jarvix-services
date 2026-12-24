@@ -10,6 +10,7 @@ $$;
 
 ALTER ROLE providers_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 ALTER ROLE providers LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+ALTER ROLE providers_catalog_writer_login LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 ALTER ROLE providers_loader_login LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 ALTER ROLE providers_migrator LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 -- Only the migration login may assume the owner (options=-c role=providers_owner).
@@ -21,7 +22,7 @@ DO $$
 DECLARE
   group_role text;
 BEGIN
-  FOREACH group_role IN ARRAY ARRAY['providers_reader', 'providers_loader', 'providers_runtime'] LOOP
+  FOREACH group_role IN ARRAY ARRAY['providers_reader', 'providers_loader', 'providers_runtime', 'providers_catalog_writer'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = group_role) THEN
       EXECUTE format('CREATE ROLE %I', group_role);
     END IF;
@@ -31,12 +32,13 @@ END;
 $$;
 GRANT providers_reader, providers_runtime TO providers WITH INHERIT TRUE, SET FALSE;
 GRANT providers_loader TO providers_loader_login WITH INHERIT TRUE, SET FALSE;
+GRANT providers_catalog_writer TO providers_catalog_writer_login WITH INHERIT TRUE, SET FALSE;
 
 ALTER DATABASE providers OWNER TO providers_owner;
-REVOKE CREATE ON DATABASE providers FROM PUBLIC, providers, providers_loader_login, providers_migrator;
-GRANT CONNECT ON DATABASE providers TO providers, providers_loader_login, providers_migrator;
+REVOKE CREATE ON DATABASE providers FROM PUBLIC, providers, providers_catalog_writer_login, providers_loader_login, providers_migrator;
+GRANT CONNECT ON DATABASE providers TO providers, providers_catalog_writer_login, providers_loader_login, providers_migrator;
 
 ALTER SCHEMA public OWNER TO providers_owner;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO providers_reader, providers_loader, providers_runtime;
+GRANT USAGE ON SCHEMA public TO providers_reader, providers_loader, providers_runtime, providers_catalog_writer;
 

@@ -77,8 +77,8 @@ function monthlyCap(name: string): number
 
 /**
  * Serves the provider tools over MCP, as a process of its own. It reads the catalog, the history and the quotas with
- * the runtime login; the Providers it discovers or promotes are written with the loader's login, which only that
- * writer holds. It runs until it is stopped.
+ * the runtime login; the Providers it discovers or promotes are written with the catalog writer's login, which holds
+ * only the Provider keys. It runs until it is stopped.
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>
 {
