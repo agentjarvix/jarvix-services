@@ -406,10 +406,17 @@ export function registerFinanceTools(
         answered(
           await cardBills.confirm(opened, {
             ...billOf(input),
+            purchases: input.purchases.map((purchase) => ({
+              date: purchase.date,
+              amountCents: cents(purchase.amount),
+              description: purchase.description,
+              ...(purchase.categoryAccountId == null
+                ? {}
+                : { categoryAccountId: purchase.categoryAccountId }),
+            })),
             ok: input.ok,
             approvedTotalCents: cents(input.approvedTotal),
             answers: input.answers ?? [],
-            ...(input.categoryAccountId == null ? {} : { categoryAccountId: input.categoryAccountId }),
           }),
           ({ recorded }) => ({ transactions: recorded.map(transactionView) }),
         ))));

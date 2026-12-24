@@ -5,7 +5,6 @@ import type {
 import type { IFinanceRepository } from "../../repositories/finance/i-finance-repository.ts";
 import { type BillPurchase, type BillPurchaseMatch, matchBillPurchases } from "./card-bill-matching.ts";
 import type { CashbookAudience } from "./cashbook-audience.ts";
-import { saveAccountIn } from "./finance-operations.ts";
 import { accountNotFound, accountsOf, openCashbook } from "./finance-support.ts";
 import { addMonths, daysBetween } from "./local-date.ts";
 import { done, type Outcome, refuse } from "./outcome.ts";
@@ -41,23 +40,26 @@ export interface UnclearAnswer
   readonly sameAsTransactionId: string | null;
 }
 
+/** A line of the bill with the category the person gave it; a line that enters needs one. */
+export interface CategorizedPurchase extends BillPurchase
+{
+  readonly categoryAccountId?: string;
+}
+
 export interface ConfirmCardBillInput extends CardBillInput
 {
+  readonly purchases: readonly CategorizedPurchase[];
   /** The person's OK. Without it nothing is recorded. */
   readonly ok: boolean;
   /** The total the person saw and approved. */
   readonly approvedTotalCents: number;
   readonly answers: readonly UnclearAnswer[];
-  readonly categoryAccountId?: string;
 }
 
 export interface CardBillResult
 {
   readonly recorded: readonly FinanceTransaction[];
 }
-
-/** The category of a purchase nobody sorted. */
-const fallbackCategory = "Outros";
 
 /** The card bill in PDF, already read: it shows its total and asks for an OK, and without it nothing is recorded. */
 export class CardBillOperations
@@ -115,10 +117,10 @@ export class CardBillOperations
     {
       return refuse(`Ask the person about the purchases ${unanswered.join(", ")} first.`);
     }
-    const category = await this.category(audience, input);
-    if (!category.ok) return category;
+    const accounts = await accountsOf(this.repository, audience.scope, input.cashbookId);
     const scheduledIds = new Set((await this.scheduledNear(audience, input)).map(({ id }) => id));
     const inserts: NewFinanceTransaction[] = [];
+    const missing: number[] = [];
     const recordIds = new Set<string>();
     for (const { index, purchase, match } of plan.purchases)
     {
@@ -139,14 +141,26 @@ export class CardBillOperations
       }
       else
       {
+        const categoryId = input.purchases[index]?.categoryAccountId;
+        if (categoryId === undefined)
+        {
+          missing.push(index);
+          continue;
+        }
+        if (accounts.get(categoryId)?.kind !== "EXPENSE")
+        {
+          return refuse(
+            `The category of the purchase ${String(index)} is not an expense category of this cashbook.`,
+          );
+        }
         // A line that gives money back goes the other way, from the category to the card, for the amount it returns.
         const gives = purchase.amountCents < 0;
         inserts.push({
           cashbookId: input.cashbookId,
           date: purchase.date,
           amountCents: Math.abs(purchase.amountCents),
-          fromAccountId: gives ? category.value : input.cardAccountId,
-          toAccountId: gives ? input.cardAccountId : category.value,
+          fromAccountId: gives ? categoryId : input.cardAccountId,
+          toAccountId: gives ? input.cardAccountId : categoryId,
           description: purchase.description,
           tags: [],
           status: "RECORDED",
@@ -158,6 +172,10 @@ export class CardBillOperations
           createdById: audience.actorId,
         });
       }
+    }
+    if (missing.length > 0)
+    {
+      return refuse(`Ask the person for the category of the purchases ${missing.join(", ")} first.`);
     }
     return done({
       recorded: await this.repository.applyCardBill(
@@ -188,22 +206,5 @@ export class CardBillOperations
     const distance = (transaction: FinanceTransaction): number =>
       Math.abs(daysBetween(input.billDueDate, transaction.billDueDate ?? input.billDueDate));
     return [...found].sort((first, second) => distance(first) - distance(second));
-  }
-
-  private async category(audience: CashbookAudience, input: ConfirmCardBillInput): Promise<Outcome<string>>
-  {
-    if (input.categoryAccountId !== undefined)
-    {
-      const accounts = await accountsOf(this.repository, audience.scope, input.cashbookId);
-      return accounts.get(input.categoryAccountId)?.kind === "EXPENSE"
-        ? done(input.categoryAccountId)
-        : refuse(accountNotFound);
-    }
-    const saved = await saveAccountIn(this.repository, audience.scope, {
-      cashbookId: input.cashbookId,
-      name: fallbackCategory,
-      kind: "EXPENSE",
-    });
-    return saved.ok ? done(saved.value.id) : saved;
   }
 }

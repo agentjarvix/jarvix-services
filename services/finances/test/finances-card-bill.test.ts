@@ -15,6 +15,11 @@ afterAll(async () =>
   await harness.close();
 });
 
+function categorized<Purchase extends object>(purchases: readonly Purchase[], categoryAccountId: string)
+{
+  return purchases.map((purchase) => ({ ...purchase, categoryAccountId }));
+}
+
 async function cardWorld(name: string)
 {
   const book = await openedCashbook(harness, person, { owner: "ME", name, currency: "BRL" });
@@ -51,12 +56,20 @@ describe("criterion 11: the card bill in PDF", () =>
 
   it("changes nothing without the OK, and records every purchase with it", async () =>
   {
-    const { book, card } = await cardWorld("Fatura ok");
+    const { book, card, market } = await cardWorld("Fatura ok");
     const input = { cashbookId: book.id, cardAccountId: card.id, ...bill, approvedTotal: 425.9 };
-    await call(harness, person, "confirm_card_bill", { ...input, ok: false });
+    await call(harness, person, "confirm_card_bill", {
+      ...input,
+      purchases: categorized(input.purchases, market.id),
+      ok: false,
+    });
     expect(await transactionsOf(harness, person, book.id)).toEqual([]);
     const confirmed = ConfirmedBillAnswerSchema.parse(
-      await call(harness, person, "confirm_card_bill", { ...input, ok: true }),
+      await call(harness, person, "confirm_card_bill", {
+        ...input,
+        purchases: categorized(input.purchases, market.id),
+        ok: true,
+      }),
     );
     expect(confirmed.transactions).toHaveLength(3);
     const found = await transactionsOf(harness, person, book.id);
@@ -68,7 +81,7 @@ describe("criterion 11: the card bill in PDF", () =>
 
   it("brings a refund of the bill in as a negative line, so the total is the one in the PDF", async () =>
   {
-    const { book, card } = await cardWorld("Fatura estorno");
+    const { book, card, market } = await cardWorld("Fatura estorno");
     const input = {
       cashbookId: book.id,
       cardAccountId: card.id,
@@ -80,7 +93,12 @@ describe("criterion 11: the card bill in PDF", () =>
     };
     const plan = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", input));
     expect(plan.total).toBe(70);
-    await call(harness, person, "confirm_card_bill", { ...input, approvedTotal: 70, ok: true });
+    await call(harness, person, "confirm_card_bill", {
+      ...input,
+      purchases: categorized(input.purchases, market.id),
+      approvedTotal: 70,
+      ok: true,
+    });
     // The card owes what the bill shows.
     expect((await balances(harness, person, book.id)).get("Cartão")).toBe(70);
     const found = await transactionsOf(harness, person, book.id);
@@ -93,19 +111,78 @@ describe("criterion 11: the card bill in PDF", () =>
 
   it("refuses a total other than the one the person saw", async () =>
   {
-    const { book, card } = await cardWorld("Fatura total");
+    const { book, card, market } = await cardWorld("Fatura total");
     expect(
       refusal(
         await call(harness, person, "confirm_card_bill", {
           cashbookId: book.id,
           cardAccountId: card.id,
           ...bill,
+          purchases: categorized(bill.purchases, market.id),
           approvedTotal: 400,
           ok: true,
         }),
       ),
     ).toBeDefined();
     expect(await transactionsOf(harness, person, book.id)).toEqual([]);
+  });
+});
+
+describe("criterion 17: each line of the bill in its own category", () =>
+{
+  it("puts a market, a pharmacy and a gas station each in its category, and a refund lowers the total", async () =>
+  {
+    const { book, card, market } = await cardWorld("Fatura categorias");
+    const pharmacy = await account(harness, person, book.id, "Saúde", "EXPENSE");
+    const gas = await account(harness, person, book.id, "Combustível", "EXPENSE");
+    const purchases = [
+      { date: "2026-11-12", amount: 80, description: "Mercado Central", categoryAccountId: market.id },
+      { date: "2026-11-13", amount: 45.9, description: "Farmácia", categoryAccountId: pharmacy.id },
+      { date: "2026-11-14", amount: 200, description: "Posto", categoryAccountId: gas.id },
+      { date: "2026-11-15", amount: -20, description: "Estorno Mercado", categoryAccountId: market.id },
+    ];
+    const input = { cashbookId: book.id, cardAccountId: card.id, billDueDate: "2026-12-20", purchases };
+    const lines = purchases.map(({ date, amount, description }) => ({ date, amount, description }));
+    expect(
+      CardBillPlanAnswerSchema.parse(
+        await call(harness, person, "plan_card_bill", { ...input, purchases: lines }),
+      )
+        .total,
+    ).toBe(305.9);
+    await call(harness, person, "confirm_card_bill", { ...input, approvedTotal: 305.9, ok: true });
+    const after = await balances(harness, person, book.id);
+    expect(after.get("Mercado")).toBe(60);
+    expect(after.get("Saúde")).toBe(45.9);
+    expect(after.get("Combustível")).toBe(200);
+    expect(after.get("Cartão")).toBe(305.9);
+  });
+
+  it("refuses to record a line that enters without a category, and records nothing", async () =>
+  {
+    const { book, card, market } = await cardWorld("Fatura sem categoria");
+    const input = {
+      cashbookId: book.id,
+      cardAccountId: card.id,
+      billDueDate: "2026-12-20",
+      purchases: [
+        { date: "2026-11-12", amount: 80, description: "Mercado Central", categoryAccountId: market.id },
+        { date: "2026-11-13", amount: 45.9, description: "Farmácia" },
+      ],
+      approvedTotal: 125.9,
+      ok: true,
+    };
+    expect(refusal(await call(harness, person, "confirm_card_bill", input))).toContain("1");
+    expect(await transactionsOf(harness, person, book.id)).toEqual([]);
+    // An income category is no category of a purchase.
+    const salary = await account(harness, person, book.id, "Salário", "INCOME");
+    expect(
+      refusal(
+        await call(harness, person, "confirm_card_bill", {
+          ...input,
+          purchases: categorized(input.purchases, salary.id),
+        }),
+      ),
+    ).toBeDefined();
   });
 });
 
@@ -138,7 +215,12 @@ describe("criterion 12: purchases already told and installments already schedule
     expect(plan.purchases[0]?.transactionId).toBe(told.id);
     const confirmed = ConfirmedBillAnswerSchema
       .parse(
-        await call(harness, person, "confirm_card_bill", { ...input, approvedTotal: 425.9, ok: true }),
+        await call(harness, person, "confirm_card_bill", {
+          ...input,
+          purchases: categorized(input.purchases, market.id),
+          approvedTotal: 425.9,
+          ok: true,
+        }),
       );
     // One scheduled installment recorded and one new purchase; the told one is not added again.
     expect(confirmed.transactions.map(({ description }) => description).sort()).toEqual([
@@ -159,7 +241,7 @@ describe("criterion 12: purchases already told and installments already schedule
     // Closing on the 10th, bought on the closing day: the service puts the first installment in the bill that closes
     // that day (due 2026-11-20) and the second in the next (due 2026-12-20). The bank charged the second one one bill
     // later, in the PDF due 2027-01-20.
-    const { book, card, shop } = await cardWorld("Fatura vizinha");
+    const { book, card, shop, market } = await cardWorld("Fatura vizinha");
     await call(harness, person, "record_installments", {
       cashbookId: book.id,
       cardAccountId: card.id,
@@ -179,7 +261,12 @@ describe("criterion 12: purchases already told and installments already schedule
     };
     const plan = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", input));
     expect(plan.purchases.map(({ match }) => match)).toEqual(["INSTALLMENT"]);
-    await call(harness, person, "confirm_card_bill", { ...input, approvedTotal: 300, ok: true });
+    await call(harness, person, "confirm_card_bill", {
+      ...input,
+      purchases: categorized(input.purchases, market.id),
+      approvedTotal: 300,
+      ok: true,
+    });
     // The installment became a recorded expense, in the bill of the PDF; nothing entered as new.
     const recorded = await transactionsOf(harness, person, book.id, { statuses: ["RECORDED"] });
     expect(recorded).toHaveLength(1);
@@ -215,11 +302,21 @@ describe("criterion 12: purchases already told and installments already schedule
     expect(plan.unclear).toEqual([0]);
     expect(plan.purchases[0]?.candidateIds).toEqual([maybe.id]);
     // Not answered: nothing is recorded.
-    expect(refusal(await call(harness, person, "confirm_card_bill", { ...one, approvedTotal: 80, ok: true })))
+    expect(
+      refusal(
+        await call(harness, person, "confirm_card_bill", {
+          ...one,
+          purchases: categorized(one.purchases, market.id),
+          approvedTotal: 80,
+          ok: true,
+        }),
+      ),
+    )
       .toBeDefined();
     // The same purchase: it does not enter twice.
     await call(harness, person, "confirm_card_bill", {
       ...one,
+      purchases: categorized(one.purchases, market.id),
       approvedTotal: 80,
       ok: true,
       answers: [{ index: 0, sameAsTransactionId: maybe.id }],
@@ -228,6 +325,7 @@ describe("criterion 12: purchases already told and installments already schedule
     // Another purchase: it enters.
     await call(harness, person, "confirm_card_bill", {
       ...one,
+      purchases: categorized(one.purchases, market.id),
       approvedTotal: 80,
       ok: true,
       answers: [{ index: 0, sameAsTransactionId: null }],

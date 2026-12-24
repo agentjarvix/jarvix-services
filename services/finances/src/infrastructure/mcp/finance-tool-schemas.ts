@@ -133,13 +133,20 @@ const UnclearAnswerSchema = z.strictObject({
   ),
 });
 
-export const ConfirmCardBillInputSchema = PlanCardBillInputSchema.extend({
-  ok: z.boolean().describe("The person's OK to the total."),
-  approvedTotal: AmountSchema.describe("The total the person saw and approved."),
-  answers: z.array(UnclearAnswerSchema).nullable().optional(),
+const ConfirmPurchaseSchema = BillPurchaseSchema.extend({
   categoryAccountId: IdSchema.nullable().optional().describe(
-    "The expense category of the new purchases; \"Outros\" when null.",
+    "The expense category of this line, in the cashbook's own categories. Required for every line that is not already in the cashbook: ask the person when unsure.",
   ),
+});
+
+export const ConfirmCardBillInputSchema = z.strictObject({
+  cashbookId: IdSchema,
+  cardAccountId: IdSchema,
+  billDueDate: DateSchema.describe("The due date printed on the bill."),
+  purchases: z.array(ConfirmPurchaseSchema).min(1).max(1000),
+  ok: z.boolean().describe("The person's OK to the total."),
+  approvedTotal: SignedAmountSchema.describe("The total the person saw and approved, as the bill shows it."),
+  answers: z.array(UnclearAnswerSchema).nullable().optional(),
 });
 
 export const SendTransactionInputSchema = z.strictObject({
