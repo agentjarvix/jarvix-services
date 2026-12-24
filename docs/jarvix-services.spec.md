@@ -19,7 +19,8 @@ services own subjects: their data, rules and functions.
 ## Decided
 
 - They are separate from Jarvix Assistant and from Jarvix Envoy. They have no agent, and
-  talking with people belongs to Envoy.
+  talking with people belongs to Envoy. So does understanding what people say, such as a
+  task that a group agreed on: Envoy understands it and calls the service to keep it.
 - Each service offers its functions through MCP to the agents that need them. Examples:
 - The world's cities are a service of their own, `cities-of-world`. It keeps the load of
   the cities, and it answers which city a name refers to for whoever asks, such as Jarvix
