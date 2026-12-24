@@ -6,7 +6,7 @@ import pino from "pino";
 import { remindersMcpHttpServer } from "../../infrastructure/mcp/reminders-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlReminders } from "../../infrastructure/postgresql/reminder/postgresql-reminders.ts";
-import { deliverReminderEvent } from "../notices/reminder-notice-delivery.ts";
+import { readReminderNoticeTargets, reminderNoticeSenderFor } from "../notices/reminder-notice-targets.ts";
 import { sweepDueReminders } from "../notices/reminder-sweep.ts";
 
 function requiredVariable(name: string): string
@@ -84,21 +84,29 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
 {
   const logger = pino({ name: "reminders-sweep", level: optionalVariable("LOG_LEVEL") ?? "info" });
   const { store, pool } = reminderStore();
-  const target = {
-    url: requiredVariable("REMINDERS_NOTICE_URL"),
-    secrets: requiredVariable("REMINDERS_NOTICE_SECRETS"),
-  };
+  const targets = await readReminderNoticeTargets(requiredVariable("REMINDERS_NOTICE_TARGETS_FILE"));
+  // An application without a target is reported once, not at every pass.
+  const reported = new Set<string>();
   const interval = positiveInteger("REMINDERS_SWEEP_INTERVAL_SECONDS", 30) * 1000;
   const limit = positiveInteger("REMINDERS_SWEEP_BATCH", 100);
   while (!shutdown.aborted)
   {
     const result = await sweepDueReminders(
       store,
-      (notice, now) => deliverReminderEvent(target, notice, now),
+      (applicationId) => reminderNoticeSenderFor(targets, applicationId),
       new Date(),
       limit,
       (scope, error) =>
         logger.error({ applicationId: scope.applicationId, tenantId: scope.tenantId, error }, "sweep failed"),
+      (scope) =>
+      {
+        if (reported.has(scope.applicationId)) return;
+        reported.add(scope.applicationId);
+        logger.warn(
+          { applicationId: scope.applicationId, tenantId: scope.tenantId },
+          "no notice target for the application: its notices stay undelivered",
+        );
+      },
     );
     if (result.scopes > 0) logger.info(result, "swept");
     await sleep(interval, undefined, { signal: shutdown }).catch(() => undefined);
