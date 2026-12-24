@@ -81,7 +81,10 @@ change from the current Jarvix to Envoy.
 - **Receipts:** a receipt or invoice photo is read for amount, date and merchant,
   confirmed when unsure, and kept on the Transaction. The service keeps its own copy, so
   the receipt lasts as long as the Transaction. The file is kept outside the database, as in
-  Envoy and in Jarvix.
+  Envoy and in Jarvix, in a storage that only this service uses and whose address is
+  configurable.
+- A photo sent in a Group is attached only to that Group's Cashbooks, because a Group's file
+  is never sent in a private chat.
 
 ### Transactions sent by an application
 
@@ -118,7 +121,8 @@ change from the current Jarvix to Envoy.
   monthly recurring Reminder. It can always be asked for.
 - **Export:** a Cashbook's Transactions for a period, with their receipts, as a
   spreadsheet, for reimbursement or for an accountant. It is an Excel file, which also opens
-  on the phone, with its titles in the Person's language.
+  on the phone, with its titles in the Person's language. The receipts come together in one
+  ZIP file, and the spreadsheet says which one belongs to each Transaction.
 - Changing, deleting and correcting happen in conversation, except what only the
   application may change.
 
