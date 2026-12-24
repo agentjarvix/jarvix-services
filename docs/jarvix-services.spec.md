@@ -1,6 +1,6 @@
 ---
 id: b1aa5084-7fe7-40ab-85f5-9a9eb2456c69
-title: Functional Modules Runtime
+title: Jarvix Services
 status: draft
 ---
 # Jarvix Services
@@ -45,6 +45,15 @@ services own subjects: their data, rules and functions.
   application that asked, so an application never reaches the data of another one. When
   Envoy asks on behalf of an application, it says which one, and a service accepts that
   only from the callers it was set to trust.
+- An application reaches only the services that the external provider allows it to. The
+  application itself decides which of its tenants use each one.
+- For now, services have no screens, only MCP. One may have screens later, and an
+  application must be able to embed them in its own.
+- Each service chooses its own technology. The ones that come from the current Jarvix keep
+  its standard, with PostgreSQL and Elasticsearch.
+- The cities and the provider catalog of today are copied, not loaded again, because the
+  index changes. The current Jarvix keeps its own until production changes. The copy is
+  brought up to date on that day, and the old one is deleted after the new one works.
 - The current Jarvix serves people until Envoy's proofs pass. Then production changes all
   at once.
 - One agent is responsible for all the services, starting with cities and providers. They
@@ -65,11 +74,9 @@ services own subjects: their data, rules and functions.
 ## Decisions to make
 
 - The services of the first version, one by one, and what each one does.
-- Whether each service can be turned on per application and per tenant, as in Envoy.
-- How a service tells others that something happened, such as a bill that is due.
-- Whether services have screens of their own or only MCP.
-- Technical components and hosting.
-- What moves from the current Jarvix, and with which data.
+- How a service tells others that something happened, such as a bill that is due. It is
+  decided with the reminders service, the first one that needs it.
+- Where each service runs in production, before its first deploy.
 
 ## Verified facts
 
@@ -92,5 +99,8 @@ They limit the options. They are not decisions. Checked in December 2026.
 - Google Places is limited to its free usage, 1,000 requests a month in total.
 - There are no ratings of providers. The ranking reads a count of community
   recommendations that nothing writes.
-- Mastra can publish several MCP servers from one service, one for each module. This is
-  in its documentation and was not tested.
+- On 2026-12-24 the catalog in production had 4.1 million providers and took 5.7 GB. Part
+  of it came from searches and from contacts, so loading Overture again would not bring
+  everything back.
+- MCP Apps is an official extension of MCP. A server offers a screen, and the application
+  that uses it shows the screen embedded and isolated. It was read about and not tested.
