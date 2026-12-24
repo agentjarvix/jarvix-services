@@ -23,7 +23,9 @@ The rules that all the services share, such as access and tenants, are in
   catalog, Google Places and the web, joined in one answer, with the monthly limit of the
   free usage. The application says in which cities to search.
 - A person's history with a provider, and the providers that person no longer wants, are
-  kept in the service, separated by tenant.
+  kept in the service, separated by tenant. The application tells the service how each case
+  went with a provider, and whether the provider's number is on the channel. The model never
+  writes either one.
 - What one application learns about a provider helps the others, as it does between
   people in the current Jarvix. A provider that closed, or whose number is wrong, leaves
   everyone's search. The count of cases that went well or badly breaks ties for everyone,
