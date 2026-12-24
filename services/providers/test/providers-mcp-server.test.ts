@@ -74,6 +74,7 @@ beforeAll(async () =>
   const history: IProviderHistoryRepository = {
     record: vi.fn(),
     erasePerson: vi.fn(),
+    eraseGroup: vi.fn(),
     setPreference: (scope, owner, providerId, preference) =>
     {
       preferences.push({ scope, owner, providerId, preference });

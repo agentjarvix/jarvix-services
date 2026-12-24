@@ -230,4 +230,16 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
       );
     });
   }
+
+  async eraseGroup(scope: ProviderHistoryScope, groupId: string): Promise<void>
+  {
+    await this.inScope(scope, async (client) =>
+    {
+      await client.query("DELETE FROM public.provider_history WHERE group_id = $1", [groupId]);
+      await client.query(
+        "DELETE FROM public.provider_preference WHERE owner_kind = 'GROUP' AND owner_id = $1",
+        [groupId],
+      );
+    });
+  }
 }

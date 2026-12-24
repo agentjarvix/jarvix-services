@@ -57,6 +57,7 @@ function fixture(regions: readonly CityRegion[])
   const history: IProviderHistoryRepository = {
     record: vi.fn(),
     erasePerson: vi.fn(),
+    eraseGroup: vi.fn(),
     setPreference: vi.fn(),
     preferences: vi.fn().mockResolvedValue({ preferredProviderIds: [], avoidedProviderIds: [] }),
     read: vi.fn().mockResolvedValue({

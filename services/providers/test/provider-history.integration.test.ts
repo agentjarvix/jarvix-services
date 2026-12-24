@@ -219,4 +219,32 @@ describe("Provider history", () =>
     );
     expect(kept.contributions.get(provider)).toHaveLength(1);
   });
+
+  it("erases a group's rows and preferences in its tenant only, leaving the Providers and everyone else's rows", async () =>
+  {
+    const team: ProviderCaseOwner = { kind: "GROUP", id: "group-team" };
+    const sameGroupIdElsewhere: ProviderHistoryScope = { applicationId: "app-1", tenantId: "tenant-b" };
+    for (const scope of [mine, sameGroupIdElsewhere])
+    {
+      await history.record(scope, {
+        caseReference: "case-g",
+        providerId: provider,
+        owner: team,
+        result: "RESOLVED",
+      });
+      await history.setPreference(scope, team, provider, "AVOID");
+    }
+    await history.record(mine, {
+      caseReference: "case-p",
+      providerId: other,
+      owner: bia,
+      result: "RESOLVED",
+    });
+    await history.eraseGroup(mine, team.id);
+    expect((await history.read(mine, bia, team.id, "case-g")).contributions.has(provider)).toBe(false);
+    expect((await history.preferences(mine, [team])).avoidedProviderIds).toEqual([]);
+    // The same group id in another tenant, and a person's own Cases, stay.
+    expect((await history.preferences(sameGroupIdElsewhere, [team])).avoidedProviderIds).toEqual([provider]);
+    expect((await history.read(mine, bia, null, "case-p")).contributions.get(other)).toHaveLength(1);
+  });
 });
