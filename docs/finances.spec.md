@@ -1,7 +1,7 @@
 ---
 id: e3dc3875-3aba-4bd7-84ed-3aaabba111a3
 title: Finances
-status: ready
+status: in_progress
 ---
 # Finances
 
