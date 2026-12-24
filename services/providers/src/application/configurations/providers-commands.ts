@@ -1,11 +1,28 @@
+import { createAccessVerifier } from "@jarvix/sdk/access";
 import pg from "pg";
 import pino from "pino";
 import { ElasticsearchProviderRepository } from "../../infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
+import { GooglePlacesClient } from "../../infrastructure/google-places/google-places-client.ts";
 import { CitiesMcpClient } from "../../infrastructure/mcp/cities-mcp-client.ts";
 import { createClientCredentialsToken } from "../../infrastructure/mcp/client-credentials-token.ts";
+import { providersMcpHttpServer } from "../../infrastructure/mcp/providers-mcp-server.ts";
+import { PostgreSqlProviderHistory } from "../../infrastructure/postgresql/history/postgresql-provider-history.ts";
+import {
+  PostgreSqlGooglePlacesQuota,
+  PostgreSqlTavilyQuota,
+} from "../../infrastructure/postgresql/quota/postgresql-search-quota.ts";
+import { PostgreSqlWebCandidates } from "../../infrastructure/postgresql/web-candidate/postgresql-web-candidates.ts";
 import { copyProviders, type ProviderCopyResult } from "../../infrastructure/provider-copy/copy-providers.ts";
 import { assertCopyTargetDiffersFromSource } from "../../infrastructure/provider-copy/copy-target-guard.ts";
 import { ElasticsearchProviderCatalogSource } from "../../infrastructure/provider-copy/provider-catalog-source.ts";
+import { ProviderWriter } from "../../infrastructure/provider-write/provider-writer.ts";
+import { TavilySearch } from "../../infrastructure/tavily/tavily-search.ts";
+import { WebSearch } from "../../infrastructure/web-search/web-search.ts";
+import { GooglePlacesProviderSearch } from "../providers/google-places-provider-search.ts";
+import { ProviderSearch } from "../providers/provider-search.ts";
+import { ProviderTools } from "../providers/provider-tools.ts";
+import { WebProviderDiscovery } from "../providers/web-provider-discovery.ts";
+import { WebProviderPromoter } from "../providers/web-provider-promotion.ts";
 import { createProvidersLoader } from "./providers-loader.ts";
 
 function requiredVariable(name: string): string
@@ -15,7 +32,7 @@ function requiredVariable(name: string): string
   return value;
 }
 
-function positiveInteger(name: string, fallback: number): number
+function positiveInteger(name: string, fallback?: number): number
 {
   const value = Number(process.env[name]?.trim() || fallback);
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} is not a positive integer`);
@@ -26,6 +43,134 @@ function optionalVariable(name: string): string | undefined
 {
   const value = process.env[name]?.trim();
   return value === undefined || value === "" ? undefined : value;
+}
+
+/** The one way this process asks cities-of-world: as its own application and tenant, with an access it renews. */
+function citiesClient(): CitiesMcpClient
+{
+  return new CitiesMcpClient(new URL(requiredVariable("PROVIDERS_CITIES_MCP_URL")), {
+    applicationId: requiredVariable("PROVIDERS_CITIES_APPLICATION_ID"),
+    tenantId: requiredVariable("PROVIDERS_CITIES_TENANT_ID"),
+    accessToken: createClientCredentialsToken({
+      tokenUrl: new URL(requiredVariable("PROVIDERS_ACCESS_TOKEN_URL")),
+      clientId: requiredVariable("PROVIDERS_ACCESS_CLIENT_ID"),
+      clientSecret: requiredVariable("PROVIDERS_ACCESS_CLIENT_SECRET"),
+      timeoutMs: positiveInteger("PROVIDERS_ACCESS_TOKEN_TIMEOUT_MS", 10_000),
+    }),
+  });
+}
+
+function listenPort(): number
+{
+  const port = Number(optionalVariable("PROVIDERS_PORT") ?? "3002");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PROVIDERS_PORT is not a port");
+  return port;
+}
+
+/** A monthly cap of a paid source; 1000 as Jarvix has it unless the deployment says otherwise. */
+function monthlyCap(name: string): number
+{
+  const cap = positiveInteger(name, 1000);
+  if (cap > 1000) throw new Error(`${name} is above 1000`);
+  return cap;
+}
+
+/**
+ * Serves the provider tools over MCP, as a process of its own. It reads the catalog, the history and the quotas with
+ * the runtime login; the Providers it discovers or promotes are written with the loader's login, which only that
+ * writer holds. It runs until it is stopped.
+ */
+export async function runServe(shutdown: AbortSignal): Promise<void>
+{
+  const logger = pino({ name: "providers", level: optionalVariable("LOG_LEVEL") ?? "info" });
+  const pool = new pg.Pool({ connectionString: requiredVariable("PROVIDERS_DATABASE_URL") });
+  const writerPool = new pg.Pool({
+    connectionString: requiredVariable("PROVIDERS_LOADER_DATABASE_URL"),
+    max: 2,
+  });
+  const providers = new ElasticsearchProviderRepository(
+    requiredVariable("PROVIDERS_ELASTICSEARCH_URL"),
+    optionalVariable("PROVIDERS_ELASTICSEARCH_USERNAME"),
+    optionalVariable("PROVIDERS_ELASTICSEARCH_PASSWORD"),
+    undefined,
+    optionalVariable("PROVIDERS_ELASTICSEARCH_INDEX_PREFIX"),
+  );
+  const cities = citiesClient();
+  const writer = new ProviderWriter(writerPool, providers);
+  const history = new PostgreSqlProviderHistory(pool);
+  const webCandidates = new PostgreSqlWebCandidates(
+    pool,
+    positiveInteger("PROVIDERS_WEB_CANDIDATE_TTL_SECONDS"),
+  );
+  const search = new ProviderSearch({
+    providers,
+    cities,
+    history,
+    live: {
+      places: new GooglePlacesProviderSearch(
+        new GooglePlacesClient(requiredVariable("PROVIDERS_GOOGLE_PLACES_API_KEY")),
+        new PostgreSqlGooglePlacesQuota(pool),
+        cities,
+        monthlyCap("PROVIDERS_GOOGLE_PLACES_MONTHLY_CAP"),
+      ),
+      writer,
+    },
+    web: new WebProviderDiscovery(
+      new WebSearch(
+        new PostgreSqlTavilyQuota(pool),
+        new TavilySearch(requiredVariable("PROVIDERS_TAVILY_API_KEY")),
+        monthlyCap("PROVIDERS_TAVILY_MONTHLY_CAP"),
+      ),
+    ),
+    webCandidates,
+    logger: { info: (message, fields) => logger.info(fields, message) },
+  });
+  const tools = new ProviderTools(search, history, new WebProviderPromoter(webCandidates, writer), {
+    searchLimits: {
+      results: positiveInteger("PROVIDERS_SEARCH_RESULTS"),
+      bytes: positiveInteger("PROVIDERS_SEARCH_BYTES"),
+    },
+    searchTimeoutMs: positiveInteger("PROVIDERS_SEARCH_TIMEOUT_MS"),
+  });
+  const applicationClaim = optionalVariable("PROVIDERS_ACCESS_APPLICATION_CLAIM");
+  const door = providersMcpHttpServer({
+    tools,
+    log: (size) => logger.info(size, "tool result"),
+    verifyAccess: createAccessVerifier({
+      issuer: requiredVariable("PROVIDERS_ACCESS_ISSUER"),
+      audience: requiredVariable("PROVIDERS_ACCESS_AUDIENCE"),
+      jwksUri: requiredVariable("PROVIDERS_ACCESS_JWKS_URI"),
+      ...(applicationClaim === undefined ? {} : { applicationClaim }),
+    }),
+    trustedApplications: new Set(
+      requiredVariable("PROVIDERS_TRUSTED_APPLICATIONS").split(",").map((application) => application.trim())
+        .filter((
+          application,
+        ) => application !== ""),
+    ),
+  });
+  try
+  {
+    await new Promise<void>((resolve, reject) =>
+    {
+      door.once("error", reject);
+      door.listen(listenPort(), () => resolve());
+    });
+    await new Promise<void>((resolve) =>
+    {
+      if (shutdown.aborted) resolve();
+      shutdown.addEventListener("abort", () => resolve(), { once: true });
+    });
+  }
+  finally
+  {
+    await new Promise<void>((resolve) =>
+    {
+      door.close(() => resolve());
+      door.closeAllConnections();
+    });
+    await Promise.all([cities.close(), pool.end(), writerPool.end()]);
+  }
 }
 
 /**
@@ -85,16 +230,7 @@ export async function runCopyProviders(): Promise<ProviderCopyResult>
 export async function runLoad(shutdown: AbortSignal): Promise<void>
 {
   const logger = pino({ name: "providers-loader", level: optionalVariable("LOG_LEVEL") ?? "info" });
-  const cities = new CitiesMcpClient(new URL(requiredVariable("PROVIDERS_CITIES_MCP_URL")), {
-    applicationId: requiredVariable("PROVIDERS_CITIES_APPLICATION_ID"),
-    tenantId: requiredVariable("PROVIDERS_CITIES_TENANT_ID"),
-    accessToken: createClientCredentialsToken({
-      tokenUrl: new URL(requiredVariable("PROVIDERS_ACCESS_TOKEN_URL")),
-      clientId: requiredVariable("PROVIDERS_ACCESS_CLIENT_ID"),
-      clientSecret: requiredVariable("PROVIDERS_ACCESS_CLIENT_SECRET"),
-      timeoutMs: positiveInteger("PROVIDERS_ACCESS_TOKEN_TIMEOUT_MS", 10_000),
-    }),
-  });
+  const cities = citiesClient();
   const indexPrefix = optionalVariable("PROVIDERS_ELASTICSEARCH_INDEX_PREFIX");
   const username = optionalVariable("PROVIDERS_ELASTICSEARCH_USERNAME");
   const password = optionalVariable("PROVIDERS_ELASTICSEARCH_PASSWORD");
