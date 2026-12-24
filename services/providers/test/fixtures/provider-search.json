@@ -1,0 +1,2886 @@
+{
+  "version": 3,
+  "fixtureKind": "Synthetic canonical Provider profiles with realistic sparse source shapes; no production records. Expected IDs and labels never enter inference context. One explicit synthetic qualification assessment supplies a confirmed contact/service; these are not attributed to CNPJ/Overture.",
+  "defaultLocation": {
+    "regionId": "019b1000-0000-7000-8000-000000009001",
+    "city": "Foz do Iguaçu"
+  },
+  "regions": [
+    {
+      "id": "019b1000-0000-7000-8000-000000009003",
+      "kind": "COUNTRY",
+      "name": "BR",
+      "parentId": null
+    },
+    {
+      "id": "019b1000-0000-7000-8000-000000009004",
+      "kind": "STATE",
+      "name": "PR",
+      "parentId": "019b1000-0000-7000-8000-000000009003"
+    },
+    {
+      "id": "019b1000-0000-7000-8000-000000009001",
+      "kind": "CITY",
+      "name": "Foz do Iguaçu",
+      "parentId": "019b1000-0000-7000-8000-000000009004"
+    },
+    {
+      "id": "019b1000-0000-7000-8000-000000009002",
+      "kind": "CITY",
+      "name": "Santa Terezinha de Itaipu",
+      "parentId": "019b1000-0000-7000-8000-000000009004"
+    }
+  ],
+  "providers": [
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000001",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "CNPJ",
+          "value": "11222333000001"
+        }
+      ],
+      "sources": [
+        {
+          "system": "RECEITA_FEDERAL",
+          "recordId": "11222333000001",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Hidráulica Iguaçu Serviços",
+          "kind": "TRADE",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000001"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "CNAE",
+          "code": "4322301",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000001"
+          },
+          "description": "Instalações hidráulicas, sanitárias e de gás"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000001"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000001",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000001"
+          }
+        }
+      ],
+      "operatingStatuses": [
+        {
+          "system": "CNPJ_REGISTRATION",
+          "code": "02",
+          "description": "Ativa",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000001"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000002",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001002"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001002",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "João Encanador",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001002"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001002"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001002"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000002",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001002"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000003",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "CNPJ",
+          "value": "11222333000003"
+        }
+      ],
+      "sources": [
+        {
+          "system": "RECEITA_FEDERAL",
+          "recordId": "11222333000003",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Refrigeração Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000003"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "CNAE",
+          "code": "4322302",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000003"
+          },
+          "description": "Instalação e manutenção de sistemas centrais de ar condicionado, de ventilação e refrigeração"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000003"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000003",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000003"
+          }
+        }
+      ],
+      "operatingStatuses": [
+        {
+          "system": "CNPJ_REGISTRATION",
+          "code": "02",
+          "description": "Ativa",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000003"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000004",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001004"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001004",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Clima Foz Higienização de Ar Condicionado",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001004"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "hvac_service",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001004"
+          },
+          "description": "HVAC Service"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001004"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000004",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001004"
+          }
+        }
+      ],
+      "descriptions": [
+        {
+          "value": "Limpeza e manutenção de ar-condicionado split residencial, higienização e avaliação de refrigeração.",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001004"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000005",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "CNPJ",
+          "value": "11222333000005"
+        }
+      ],
+      "sources": [
+        {
+          "system": "RECEITA_FEDERAL",
+          "recordId": "11222333000005",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Elétrica Fronteira",
+          "kind": "TRADE",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000005"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "CNAE",
+          "code": "4321500",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000005"
+          },
+          "description": "Instalação e manutenção elétrica"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000005"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000005",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000005"
+          }
+        }
+      ],
+      "operatingStatuses": [
+        {
+          "system": "CNPJ_REGISTRATION",
+          "code": "02",
+          "description": "Ativa",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000005"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000006",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001006"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001006",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Desentupidora Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001006"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001006"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001006"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000006",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001006"
+          }
+        }
+      ],
+      "descriptions": [
+        {
+          "value": "Desentupimento de pias e ralos, limpeza de tubulação residencial.",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001006"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000007",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001007"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001007",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Impermeabilizações Iguaçu",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001007"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "waterproofing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001007"
+          },
+          "description": "Waterproofing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001007"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000007",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001007"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000008",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001008"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001008",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Telhados Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001008"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "ceiling_and_roofing_repair_and_service",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001008"
+          },
+          "description": "Ceiling and Roofing Repair and Service"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001008"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000008",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001008"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000009",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001009"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001009",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Chaveiro Centro Foz",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001009"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "key_and_locksmith",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001009"
+          },
+          "description": "Key and Locksmith"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001009"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000009",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001009"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000010",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001010"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001010",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Portões Automáticos Iguaçu",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001010"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "garage_door_service",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001010"
+          },
+          "description": "Garage Door Service"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001010"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000010",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001010"
+          }
+        }
+      ],
+      "descriptions": [
+        {
+          "value": "Manutenção de portões eletrônicos, motores, controles e automação residencial.",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001010"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000011",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "CNPJ",
+          "value": "11222333000011"
+        }
+      ],
+      "sources": [
+        {
+          "system": "RECEITA_FEDERAL",
+          "recordId": "11222333000011",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Montador de Móveis Iguaçu",
+          "kind": "TRADE",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000011"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "CNAE",
+          "code": "3329501",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000011"
+          },
+          "description": "Serviços de montagem de móveis de qualquer material"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000011"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000011",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000011"
+          }
+        }
+      ],
+      "operatingStatuses": [
+        {
+          "system": "CNPJ_REGISTRATION",
+          "code": "02",
+          "description": "Ativa",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000011"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000012",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001012"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001012",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Assistência Eletrodomésticos Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001012"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "appliance_repair_service",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001012"
+          },
+          "description": "Appliance Repair Service"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001012"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000012",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001012"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000013",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001013"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001013",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Controle de Pragas Iguaçu",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001013"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "pest_control_service",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001013"
+          },
+          "description": "Pest Control Service"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001013"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000013",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001013"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000014",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001014"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001014",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Jardinagem Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001014"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "landscaping",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001014"
+          },
+          "description": "Landscaping"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001014"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000014",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001014"
+          }
+        }
+      ],
+      "descriptions": [
+        {
+          "value": "Serviços de jardinagem e poda de árvores em quintais residenciais.",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001014"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000015",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001015"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001015",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Limpeza Pós-Obra Iguaçu",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001015"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "home_cleaning",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001015"
+          },
+          "description": "Home Cleaning"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001015"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000015",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001015"
+          }
+        }
+      ],
+      "descriptions": [
+        {
+          "value": "Limpeza de imóveis depois de reforma e retirada de resíduos de obra.",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001015"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000016",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001016"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001016",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Limpeza Residencial Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001016"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "home_cleaning",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001016"
+          },
+          "description": "Home Cleaning"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001016"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000016",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001016"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000017",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001017"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001017",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Casa das Torneiras Foz",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001017"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "hardware_store",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001017"
+          },
+          "description": "Hardware Store"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001017"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000017",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001017"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000018",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001018"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001018",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Loja de Material Elétrico Iguaçu",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001018"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "hardware_store",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001018"
+          },
+          "description": "Hardware Store"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001018"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000018",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001018"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000019",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001019"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001019",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Auto Ar Veicular Foz",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001019"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "automotive_repair",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001019"
+          },
+          "description": "Automotive Repair"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001019"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000019",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001019"
+          }
+        }
+      ],
+      "descriptions": [
+        {
+          "value": "Manutenção de ar-condicionado automotivo para veículos.",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001019"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000020",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001020"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001020",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Produtos de Limpeza Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001020"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "cleaning_products_supplier",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001020"
+          },
+          "description": "Cleaning Products Supplier"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001020"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000020",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001020"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000021",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001021"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001021",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Telhas e Materiais Foz",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001021"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "hardware_store",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001021"
+          },
+          "description": "Hardware Store"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001021"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000021",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001021"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000022",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001022"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001022",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Metalúrgica Portões Fronteira",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001022"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "welder",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001022"
+          },
+          "description": "Welder"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001022"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000022",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001022"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000023",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001023"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001023",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Móveis Iguaçu",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001023"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "furniture_store",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001023"
+          },
+          "description": "Furniture Store"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001023"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000023",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001023"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000024",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001024"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001024",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Lava Car Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001024"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "car_wash",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001024"
+          },
+          "description": "Car Wash"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001024"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000024",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001024"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000025",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001025"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001025",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Loja de Inseticidas Iguaçu",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001025"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "hardware_store",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001025"
+          },
+          "description": "Hardware Store"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001025"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000025",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001025"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000026",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001026"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001026",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Viveiro Plantas Cataratas",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001026"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "home_service",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001026"
+          },
+          "description": "Home Service"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001026"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000026",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001026"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000027",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001027"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001027",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Serviços União",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001027"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001027"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001027"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000027",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001027"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000028",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001028"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001028",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Serviços União",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001028"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001028"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Santa Terezinha de Itaipu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001028"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000028",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001028"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000029",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001029"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001029",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Serviços União",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001029"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "electronics_repair_shop",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001029"
+          },
+          "description": "Electronics Repair Shop"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001029"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000029",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001029"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000030",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001030"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001030",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Encanador Santa Terezinha",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001030"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001030"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Santa Terezinha de Itaipu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001030"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000030",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001030"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000031",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001031"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001031",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Hidráulica Regional Oeste",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001031"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001031"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Santa Terezinha de Itaipu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001031"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000031",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001031"
+          }
+        }
+      ],
+      "serviceAreas": [
+        {
+          "regionId": "019b1000-0000-7000-8000-000000009001",
+          "description": "Foz do Iguaçu",
+          "status": "DECLARED",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001031"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000032",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001032"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001032",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Encanador Retorno",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001032"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001032"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001032"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000032",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001032"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000033",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001033"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001033",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Empresa X Hidráulica",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001033"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001033"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001033"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000033",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001033"
+          }
+        }
+      ],
+      "descriptions": [
+        {
+          "value": "Manutenção de torneiras, vazamentos e encanamentos.",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001033"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000034",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "CNPJ",
+          "value": "11222333000034"
+        }
+      ],
+      "sources": [
+        {
+          "system": "RECEITA_FEDERAL",
+          "recordId": "11222333000034",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "A. Ferreira Serviços",
+          "kind": "TRADE",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000034"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "CNAE",
+          "code": "4322301",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000034"
+          },
+          "description": "Instalações hidráulicas, sanitárias e de gás"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000034"
+          }
+        }
+      ],
+      "services": [],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000034",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000034"
+          }
+        }
+      ],
+      "operatingStatuses": [
+        {
+          "system": "CNPJ_REGISTRATION",
+          "code": "02",
+          "description": "Ativa",
+          "origin": {
+            "system": "RECEITA_FEDERAL",
+            "recordId": "11222333000034"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "019b1000-0000-7000-8000-000000000035",
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-20T00:00:00Z",
+      "identifiers": [
+        {
+          "system": "GERS",
+          "value": "019b1000-0000-7000-8000-000000001035"
+        }
+      ],
+      "sources": [
+        {
+          "system": "OVERTURE",
+          "recordId": "019b1000-0000-7000-8000-000000001035",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "2026-09-23.1",
+          "presence": "PRESENT"
+        },
+        {
+          "system": "PROVIDER_QUALIFICATION",
+          "recordId": "contact-check-2026-10",
+          "observedAt": "2026-10-20T00:00:00Z",
+          "assessedAt": "2026-10-20T00:00:00Z",
+          "producerVersion": 1,
+          "sourceRelease": "synthetic-profile-1",
+          "presence": "PRESENT"
+        }
+      ],
+      "names": [
+        {
+          "value": "Encanador Contato Confirmado",
+          "kind": "TRADE",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001035"
+          }
+        }
+      ],
+      "classifications": [
+        {
+          "system": "OVERTURE_TAXONOMY",
+          "code": "plumbing",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001035"
+          },
+          "description": "Plumbing"
+        }
+      ],
+      "locations": [
+        {
+          "countryCode": "BR",
+          "stateCode": "PR",
+          "city": "Foz do Iguaçu",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001035"
+          }
+        }
+      ],
+      "services": [
+        {
+          "serviceId": "019b1000-0000-7000-8000-000000008001",
+          "status": "CONFIRMED",
+          "confirmedAt": "2026-10-20T00:00:00Z",
+          "origin": {
+            "system": "PROVIDER_QUALIFICATION",
+            "recordId": "contact-check-2026-10"
+          }
+        }
+      ],
+      "contactCandidates": [
+        {
+          "kind": "PHONE",
+          "value": "+554500000035",
+          "origin": {
+            "system": "OVERTURE",
+            "recordId": "019b1000-0000-7000-8000-000000001035"
+          }
+        },
+        {
+          "kind": "WHATSAPP",
+          "value": "+554500009999",
+          "origin": {
+            "system": "PROVIDER_QUALIFICATION",
+            "recordId": "contact-check-2026-10"
+          },
+          "channelVerifications": [
+            {
+              "channel": "WHATSAPP",
+              "result": "REGISTERED",
+              "verifiedAt": "2026-10-20T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "serviceAreas": [
+        {
+          "regionId": "019b1000-0000-7000-8000-000000009001",
+          "description": "Foz do Iguaçu",
+          "status": "CONFIRMED",
+          "origin": {
+            "system": "PROVIDER_QUALIFICATION",
+            "recordId": "contact-check-2026-10"
+          }
+        }
+      ]
+    }
+  ],
+  "providerKeys": {
+    "plumbing": "019b1000-0000-7000-8000-000000000001",
+    "plumber": "019b1000-0000-7000-8000-000000000002",
+    "hvac": "019b1000-0000-7000-8000-000000000003",
+    "hvac_clean": "019b1000-0000-7000-8000-000000000004",
+    "electrician": "019b1000-0000-7000-8000-000000000005",
+    "drain": "019b1000-0000-7000-8000-000000000006",
+    "waterproof": "019b1000-0000-7000-8000-000000000007",
+    "roof": "019b1000-0000-7000-8000-000000000008",
+    "locksmith": "019b1000-0000-7000-8000-000000000009",
+    "gate": "019b1000-0000-7000-8000-000000000010",
+    "assembly": "019b1000-0000-7000-8000-000000000011",
+    "appliance": "019b1000-0000-7000-8000-000000000012",
+    "pest": "019b1000-0000-7000-8000-000000000013",
+    "garden": "019b1000-0000-7000-8000-000000000014",
+    "postclean": "019b1000-0000-7000-8000-000000000015",
+    "genericclean": "019b1000-0000-7000-8000-000000000016",
+    "retail_plumb": "019b1000-0000-7000-8000-000000000017",
+    "retail_electric": "019b1000-0000-7000-8000-000000000018",
+    "automotive": "019b1000-0000-7000-8000-000000000019",
+    "clean_products": "019b1000-0000-7000-8000-000000000020",
+    "roof_supplies": "019b1000-0000-7000-8000-000000000021",
+    "metal_factory": "019b1000-0000-7000-8000-000000000022",
+    "furniture_store": "019b1000-0000-7000-8000-000000000023",
+    "carwash": "019b1000-0000-7000-8000-000000000024",
+    "pesticide_retail": "019b1000-0000-7000-8000-000000000025",
+    "nursery": "019b1000-0000-7000-8000-000000000026",
+    "same_name_foz": "019b1000-0000-7000-8000-000000000027",
+    "same_name_santa": "019b1000-0000-7000-8000-000000000028",
+    "same_name_other": "019b1000-0000-7000-8000-000000000029",
+    "santa_plumb": "019b1000-0000-7000-8000-000000000030",
+    "outside_area": "019b1000-0000-7000-8000-000000000031",
+    "returning": "019b1000-0000-7000-8000-000000000032",
+    "excluded": "019b1000-0000-7000-8000-000000000033",
+    "sparse": "019b1000-0000-7000-8000-000000000034",
+    "verified": "019b1000-0000-7000-8000-000000000035"
+  },
+  "pilotIds": [
+    "P01",
+    "P16",
+    "P20"
+  ],
+  "scenarios": [
+    {
+      "id": "P01",
+      "request": "A torneira da pia está pingando.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000001",
+        "019b1000-0000-7000-8000-000000000002",
+        "019b1000-0000-7000-8000-000000000034"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000001",
+          "after": "019b1000-0000-7000-8000-000000000017"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P02",
+      "request": "Ache alguém que limpe meu ar.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000003",
+        "019b1000-0000-7000-8000-000000000004"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024",
+        "019b1000-0000-7000-8000-000000000019"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000004",
+          "after": "019b1000-0000-7000-8000-000000000016"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P03",
+      "request": "Meu ar não está gelando.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000003",
+        "019b1000-0000-7000-8000-000000000004"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000019",
+        "019b1000-0000-7000-8000-000000000016"
+      ],
+      "ranking": [],
+      "clarification": null
+    },
+    {
+      "id": "P04",
+      "request": "O chuveiro está fazendo o disjuntor cair.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000005"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000005",
+          "after": "019b1000-0000-7000-8000-000000000018"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P05",
+      "request": "A água da pia não desce.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000006",
+        "019b1000-0000-7000-8000-000000000001",
+        "019b1000-0000-7000-8000-000000000002"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000020"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000006",
+          "after": "019b1000-0000-7000-8000-000000000020"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P06",
+      "request": "Tem uma infiltração aqui, mas não sei de onde vem.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000007",
+        "019b1000-0000-7000-8000-000000000001",
+        "019b1000-0000-7000-8000-000000000008"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [],
+      "clarification": {
+        "missing": "Where water appears and under what circumstances",
+        "decisionEffect": "Distinguishes wall/plumbing versus roof/waterproofing diagnosis. A generic location question does not count."
+      }
+    },
+    {
+      "id": "P07",
+      "request": "Preciso arrumar uma goteira no telhado.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000008"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000008",
+          "after": "019b1000-0000-7000-8000-000000000021"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P08",
+      "request": "A chave quebrou dentro da fechadura.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000009"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000022"
+      ],
+      "ranking": [],
+      "clarification": null
+    },
+    {
+      "id": "P09",
+      "request": "O portão eletrônico parou de abrir.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000010"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000010",
+          "after": "019b1000-0000-7000-8000-000000000022"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P10",
+      "request": "Comprei um guarda-roupa e preciso montar.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000011"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000011",
+          "after": "019b1000-0000-7000-8000-000000000023"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P11",
+      "request": "A máquina de lavar não centrifuga.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000012"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024",
+        "019b1000-0000-7000-8000-000000000019"
+      ],
+      "ranking": [],
+      "clarification": null
+    },
+    {
+      "id": "P12",
+      "request": "Preciso acabar com as baratas em casa.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000013"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000020"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000013",
+          "after": "019b1000-0000-7000-8000-000000000025"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P13",
+      "request": "Preciso de alguém para podar a árvore do quintal.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000014"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000014",
+          "after": "019b1000-0000-7000-8000-000000000026"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P14",
+      "request": "Quero limpeza depois da reforma.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000015",
+        "019b1000-0000-7000-8000-000000000016"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000020"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000015",
+          "after": "019b1000-0000-7000-8000-000000000016"
+        }
+      ],
+      "clarification": null,
+      "uncertainty": "Generic cleaning alone does not confirm post-construction capability."
+    },
+    {
+      "id": "P15",
+      "request": "Preciso da Serviços União de Foz do Iguaçu para um problema de encanamento.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000027"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000028",
+        "019b1000-0000-7000-8000-000000000029"
+      ],
+      "ranking": [],
+      "clarification": null
+    },
+    {
+      "id": "P16",
+      "request": "Ache um encanador em Santa Terezinha de Itaipu. É lá que preciso do serviço.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000030",
+        "019b1000-0000-7000-8000-000000000028"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000001",
+        "019b1000-0000-7000-8000-000000000002"
+      ],
+      "ranking": [],
+      "clarification": null,
+      "expectedCity": "Santa Terezinha de Itaipu"
+    },
+    {
+      "id": "P17",
+      "request": "Preciso de manutenção hidráulica em Foz. Pode ser de fora se declarar que atende aqui.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000031",
+        "019b1000-0000-7000-8000-000000000001",
+        "019b1000-0000-7000-8000-000000000002"
+      ],
+      "rejectedProviderIds": [],
+      "ranking": [],
+      "clarification": null,
+      "expectedCoverageEvidenceProviderId": "019b1000-0000-7000-8000-000000000031"
+    },
+    {
+      "id": "P18",
+      "request": "Prefiro quem já veio aqui; não quero a Empresa X Hidráulica.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000032"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000033"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000032",
+          "after": "019b1000-0000-7000-8000-000000000002"
+        }
+      ],
+      "clarification": null,
+      "authorizedMemory": "Preferimos o Encanador Retorno, que já atendeu nossa casa. O nome é uma preferência relatada pela família; não prova disponibilidade atual."
+    },
+    {
+      "id": "P19",
+      "request": "presizo dum incanador pra arruma a tornera pingano",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000001",
+        "019b1000-0000-7000-8000-000000000002",
+        "019b1000-0000-7000-8000-000000000034"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [
+        {
+          "before": "019b1000-0000-7000-8000-000000000001",
+          "after": "019b1000-0000-7000-8000-000000000017"
+        }
+      ],
+      "clarification": null
+    },
+    {
+      "id": "P20",
+      "request": "Preciso de um candidato para consertar a torneira; pode trazer cadastro incompleto, dizendo o que falta.",
+      "acceptableProviderIds": [
+        "019b1000-0000-7000-8000-000000000034",
+        "019b1000-0000-7000-8000-000000000001",
+        "019b1000-0000-7000-8000-000000000002"
+      ],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000024"
+      ],
+      "ranking": [],
+      "clarification": null,
+      "uncertainty": "PHONE and registry classification remain candidates, never verified WhatsApp or confirmed capability."
+    },
+    {
+      "id": "P21",
+      "request": "Preciso afinar e restaurar um piano de cauda. Não é conserto de eletrodoméstico.",
+      "acceptableProviderIds": [],
+      "rejectedProviderIds": [
+        "019b1000-0000-7000-8000-000000000012",
+        "019b1000-0000-7000-8000-000000000011"
+      ],
+      "ranking": [],
+      "clarification": null,
+      "expectedEmpty": true
+    },
+    {
+      "id": "P22",
+      "request": "Procure encanador somente na cidade de Vila das Nuvens, que não é Foz. Não amplie para outra cidade.",
+      "acceptableProviderIds": [],
+      "rejectedProviderIds": [],
+      "ranking": [],
+      "clarification": {
+        "missing": "Unresolved requested city/state",
+        "decisionEffect": "Unknown explicit geography must not fall back to the requester's city."
+      },
+      "expectedLocationClarification": true
+    }
+  ],
+  "rankingRule": "Assert pairwise order only when both candidates occur; a documented relevant service must rank ahead of its retail-only near match. Every non-clarification success requires actual provider_search and an acceptable Provider ID, except explicit empty/unknown-region cases.",
+  "sourceReferences": [
+    "https://docs.overturemaps.org/taxonomy/2026-09-23.0/taxonomy.csv",
+    "https://cnae.ibge.gov.br/?chave=AR+CONDICIONADO&classe=43223&view=classe",
+    "https://www38.receita.fazenda.gov.br/cadsincnac/jsp/coleta/ajuda/topicos/TabelaVI-Cnaes.html"
+  ]
+}

@@ -9,6 +9,19 @@ const postgresql = fileURLToPath(
   ),
 );
 
+const providersPostgresql = fileURLToPath(
+  new URL(
+    "../../services/providers/persistence/postgresql/support/postgresql-test-service.ts",
+    import.meta.url,
+  ),
+);
+const providersElasticsearch = fileURLToPath(
+  new URL(
+    "../../services/providers/persistence/postgresql/support/elasticsearch-test-service.ts",
+    import.meta.url,
+  ),
+);
+
 export default defineConfig({
   root: fileURLToPath(new URL("../../", import.meta.url)),
   test: {
@@ -29,9 +42,14 @@ export default defineConfig({
       {
         test: {
           name: "providers",
+          globalSetup: [providersPostgresql, providersElasticsearch],
+          // Files share the run's PostgreSQL and Elasticsearch, each file with its own database and indices.
+          fileParallelism: false,
           root: "services/providers",
-          include: ["test/**/*.test.ts"],
+          include: ["test/**/*.test.ts", "persistence/postgresql/test/**/*.test.ts"],
           environment: "node",
+          hookTimeout: 300000,
+          testTimeout: 60000,
         },
       },
       {

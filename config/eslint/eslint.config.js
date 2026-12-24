@@ -72,6 +72,7 @@ export default typescript.config(
             "services/cities-of-world/tsconfig.json",
             "services/cities-of-world/persistence/postgresql/tsconfig.json",
             "services/providers/tsconfig.json",
+            "services/providers/persistence/postgresql/tsconfig.json",
           ],
           noWarnOnMultipleProjects: true,
         }),
