@@ -344,3 +344,22 @@ it("fails the search, never an empty list, when the catalog fails or the deadlin
   );
   expect(spent.readRegions).not.toHaveBeenCalled();
 });
+
+it("marks Places unavailable when saving its places fails, never as no result", async () =>
+{
+  const { service, request, placesSearch, write } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  placesSearch.mockResolvedValue({
+    status: "COMPLETE",
+    observedAt: Date.now(),
+    discardedOutsideCity: 0,
+    candidates: [{
+      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5545999991234" },
+      phone: "+5545999991234",
+      location: "WITHIN_CITY",
+    }],
+  });
+  write.mockRejectedValue(new Error("writer is down"));
+  const { result } = await service.execute(request);
+  expect(result.sources?.find(({ source }) => source === "GOOGLE_PLACES")?.status).toBe("UNAVAILABLE");
+  expect(result.hits.length).toBeGreaterThan(0);
+});
