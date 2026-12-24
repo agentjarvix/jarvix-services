@@ -17,7 +17,6 @@
   "json": {},
   "includes": [
     "../../services/**/*.{ts,json}",
-    "../../libraries/**/*.{ts,json}",
     "../../config/**/*.{js,ts,json}",
     "../../package.json"
   ],

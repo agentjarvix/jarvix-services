@@ -4,7 +4,7 @@
 import path from "node:path";
 
 /** A module or library keeps its code under src, whatever its name. */
-const runtimeSource = /\/(?:services|libraries)\/[^/]+\/src\/(.+)$/u;
+const runtimeSource = /\/services\/[^/]+\/src\/(.+)$/u;
 const kebabCaseFile = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.d)?\.ts$/u;
 const domainRoles = new Set(["entities", "repositories", "services", "exceptions"]);
 /** Domain roles grouped by subdomain. */

@@ -1,6 +1,5 @@
 packages:
   - services/*
-  - libraries/*
 
 allowBuilds:
   esbuild@0.28.2: true

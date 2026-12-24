@@ -1,6 +1,6 @@
-import { OvertureReader } from "@jarvix/ingestion-kit/overture";
-import { OvertureImportError } from "@jarvix/ingestion-kit/overture-contract";
-import { listValue, nullableText, objectValue, textValue } from "@jarvix/ingestion-kit/overture-values";
+import { OvertureReader } from "@jarvix/sdk/overture";
+import { OvertureImportError } from "@jarvix/sdk/overture";
+import { listValue, nullableText, objectValue, textValue } from "@jarvix/sdk/overture";
 import { XMLParser } from "fast-xml-parser";
 import { parquetReadObjects } from "hyparquet";
 import { compressors } from "hyparquet-compressors";

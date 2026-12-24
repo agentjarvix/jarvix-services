@@ -8,7 +8,6 @@ import { jarvixPlugin } from "./jarvix-rules.js";
 
 const typescriptFiles = [
   "services/**/*.ts",
-  "libraries/**/*.ts",
   "config/eslint/test/**/*.ts",
 ];
 
@@ -18,7 +17,6 @@ const schemaConstructors =
 /** Every domain entity of each module; its class lives in domain/entities/<subdomain>/<entity>.ts. */
 const entitiesByModule = {
   "cities-of-world": ["Region"],
-  "ingestion-kit": [],
 };
 
 /** Named static definitions: no anonymous object types at use sites, no schemas built at run time. */
@@ -57,9 +55,6 @@ export default typescript.config(
             "services/*/src/rejection-probe.ts",
             "services/*/src/*/*/rejection-probe.ts",
             "services/*/src/*/*/*/rejection-probe.ts",
-            "libraries/*/src/rejection-probe.ts",
-            "libraries/*/src/*/*/rejection-probe.ts",
-            "libraries/*/src/*/*/*/rejection-probe.ts",
           ],
           defaultProject: "config/typescript/tsconfig.rejection-probe.json",
           maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 16,
@@ -75,7 +70,6 @@ export default typescript.config(
           project: [
             "services/cities-of-world/tsconfig.json",
             "services/cities-of-world/persistence/postgresql/tsconfig.json",
-            "libraries/ingestion-kit/tsconfig.json",
           ],
           noWarnOnMultipleProjects: true,
         }),
@@ -95,7 +89,7 @@ export default typescript.config(
     },
   },
   ...Object.entries(entitiesByModule).map(([name, entities]) => ({
-    files: [`services/${name}/src/**/*.ts`, `libraries/${name}/src/**/*.ts`],
+    files: [`services/${name}/src/**/*.ts`],
     rules: { "jarvix/runtime-architecture": ["error", { entities }] },
   })),
 );

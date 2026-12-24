@@ -6,7 +6,7 @@
     "format": "dprint fmt --config config/format/dprint.json --config-discovery=false",
     "format:check": "dprint check --config config/format/dprint.json --config-discovery=false",
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck && tsc -p config/eslint/tsconfig.json",
-    "lint": "eslint --config config/eslint/eslint.config.js --max-warnings 0 services libraries config/eslint/test",
+    "lint": "eslint --config config/eslint/eslint.config.js --max-warnings 0 services config/eslint/test",
     "test": "vitest run --config config/typescript/vitest.config.ts",
     "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test"
   },

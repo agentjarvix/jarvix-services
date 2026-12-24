@@ -1,5 +1,5 @@
-import { compareOvertureReleases } from "@jarvix/ingestion-kit/overture-contract";
-import { withPostgreSqlOwnership } from "@jarvix/ingestion-kit/ownership";
+import { compareOvertureReleases } from "@jarvix/sdk/overture";
+import { withPostgreSqlOwnership } from "@jarvix/sdk/ownership";
 import { type AnyWorkflow, createStep, createWorkflow } from "@mastra/core/workflows";
 import type pg from "pg";
 import { z } from "zod";

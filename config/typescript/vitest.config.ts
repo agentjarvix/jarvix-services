@@ -28,18 +28,6 @@ export default defineConfig({
       },
       {
         test: {
-          name: "ingestion-kit",
-          globalSetup: [postgresql],
-          fileParallelism: false,
-          root: "libraries/ingestion-kit",
-          include: ["test/**/*.test.ts"],
-          environment: "node",
-          hookTimeout: 300000,
-          testTimeout: 60000,
-        },
-      },
-      {
-        test: {
           name: "typescript-harness",
           root: "config/eslint",
           include: ["test/**/*.test.ts"],
