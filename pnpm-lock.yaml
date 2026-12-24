@@ -240,8 +240,8 @@ importers:
         specifier: 2.1.13
         version: 2.1.13(hono@5.0.5)
       '@jarvix/sdk':
-        specifier: file:../../vendor/jarvix-sdk-0.1.0-f3760bb.tgz
-        version: file:vendor/jarvix-sdk-0.1.0-f3760bb.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
+        specifier: file:../../vendor/jarvix-sdk-0.1.0-b76509e.tgz
+        version: file:vendor/jarvix-sdk-0.1.0-b76509e.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
       '@mastra/core':
         specifier: 1.91.0
         version: 1.91.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(supports-color@7.2.0)(zod@4.6.7)
@@ -726,8 +726,8 @@ packages:
     resolution: {integrity: sha512-VwGZqqjAWPICTmxUZnbpEfO60LhPWzquik+bmyXGY7pYRn6diEvCI5i6Ca+J6o2y4vS73HrpuMTo2dOvUevH8w==}
     engines: {node: '>=12'}
 
-  '@jarvix/sdk@file:vendor/jarvix-sdk-0.1.0-f3760bb.tgz':
-    resolution: {integrity: sha512-NJpP1+iU9+4/N3GWTDVSNg9n1H3GGqpbtE8sg9MWJAIBs2JAR4Ryde8XNPUHVrAFBCukGu+rspZ0iFR4l/40LA==, tarball: file:vendor/jarvix-sdk-0.1.0-f3760bb.tgz}
+  '@jarvix/sdk@file:vendor/jarvix-sdk-0.1.0-b76509e.tgz':
+    resolution: {integrity: sha512-Ljy6gbolhzVyf5nhcpielLForaaA2tZaouQblgTBo7hgOUxMmwhDe2tbLXkcofG6+I440TiDKyfY4lOoeQEpMA==, tarball: file:vendor/jarvix-sdk-0.1.0-b76509e.tgz}
     version: 0.1.0
     engines: {node: '>=26.15.1'}
     peerDependencies:
@@ -1930,6 +1930,10 @@ packages:
   intl-messageformat@13.0.0:
     resolution: {integrity: sha512-vsGvnD+9LZNd069hpMX8kOQKFQLcoRoFhnO9bTtDUIG1oaBN1/zhk2XxmDZaEZKO0VTazCfB3MK3P6YL7B3Qrg==}
 
+  ipaddr.js@2.5.0:
+    resolution: {integrity: sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w==}
+    engines: {node: '>= 10'}
+
   is-arrayish@0.2.1:
     resolution: {integrity: sha512-zz06S8t0ozoDXMG+ube26zeCTNXcKIPJZJi8hBrF4idCLms4CG9QtK7qBl1boi5ODzFpjswb5JPmHCbMpjaYzg==}
 
@@ -2628,6 +2632,9 @@ packages:
     resolution: {integrity: sha512-o3yWv49B/o4QZk5ZcsALc6t0+eCelPc44zZsLtCQnZPDwFpDYSWcDnrv2TtMmMbQ7uKo3J0HTURCqckw23czNQ==}
     engines: {node: '>=12.0.0'}
 
+  standardwebhooks@1.4.2:
+    resolution: {integrity: sha512-o+vfJtMhDfyEYh9d8qdPcr4OWN7uhru7CARM+sGaGtvc4c8+Sc/tCCFIsixuZK+lGFexM1TRXY4rAKUe7QUHbA==}
+
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
 
@@ -3244,12 +3251,15 @@ snapshots:
 
   '@isaacs/ttlcache@2.1.5': {}
 
-  '@jarvix/sdk@file:vendor/jarvix-sdk-0.1.0-f3760bb.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)':
+  '@jarvix/sdk@file:vendor/jarvix-sdk-0.1.0-b76509e.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)':
     dependencies:
       '@formatjs/intl-localematcher': 0.10.4
       '@sentry/node': 11.29.0
       intl-messageformat: 13.0.0
+      ipaddr.js: 2.5.0
       jose: 6.3.1
+      standardwebhooks: 1.4.2
+      zod: 4.6.7
     optionalDependencies:
       '@types/pg': 8.23.1
       hyparquet: 1.33.1
@@ -4364,6 +4374,8 @@ snapshots:
       '@formatjs/fast-memoize': 3.1.8
       '@formatjs/icu-messageformat-parser': 3.5.23
 
+  ipaddr.js@2.5.0: {}
+
   is-arrayish@0.2.1: {}
 
   is-bun-module@2.0.0:
@@ -5176,6 +5188,8 @@ snapshots:
       nan: 2.30.0
 
   stable-hash-x@0.2.0: {}
+
+  standardwebhooks@1.4.2: {}
 
   std-env@4.3.0: {}
 
