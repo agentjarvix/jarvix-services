@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@jarvix/sdk": "file:../../vendor/jarvix-sdk-0.1.0-7a30c9a.tgz",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "kysely": "0.29.10",
     "pg": "8.23.1",
     "zod": "4.6.7"

@@ -1,0 +1,111 @@
+import {
+  AccessKeysUnavailable,
+  AccessRefused,
+  type AccessVerifier,
+  CallerHeaderInvalid,
+  CallerRefused,
+  readServiceCaller,
+  type ServiceCaller,
+} from "@jarvix/sdk/access";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { ResultLog } from "./tool-result-size.ts";
+
+/** What the reminders MCP server reads and writes, and where it logs each result's size. */
+export interface RemindersMcpDependencies
+{
+  readonly verify: AccessVerifier;
+  /** The client ids of the callers trusted to name any application, as Envoy is; from configuration. */
+  readonly trustedClients: ReadonlySet<string>;
+  readonly log: ResultLog;
+}
+
+/** The tools and resources offered to one call. */
+export function createRemindersMcpServer(): McpServer
+{
+  return new McpServer({ name: "reminders", version: "0.1.0" });
+}
+
+function header(request: IncomingMessage, name: string): string | undefined
+{
+  const value = request.headers[name];
+  return Array.isArray(value) ? undefined : value;
+}
+
+/** The access of a call: the token after `Bearer `, or undefined when there is none. */
+function bearer(request: IncomingMessage): string | undefined
+{
+  const value = header(request, "authorization");
+  const match = value === undefined ? null : /^Bearer (\S+)$/u.exec(value);
+  return match?.[1];
+}
+
+/** The caller of a call, or the status that refuses it: 401 for a missing or refused access, 503 when keys are unavailable, 403 for a caller not allowed, 400 for a header that is not valid. */
+async function callerOf(
+  request: IncomingMessage,
+  dependencies: RemindersMcpDependencies,
+): Promise<ServiceCaller | number>
+{
+  const access = bearer(request);
+  if (access === undefined) return 401;
+  try
+  {
+    const applicationId = await dependencies.verify(access);
+    return readServiceCaller(
+      { get: (name) => header(request, name.toLowerCase()) ?? null },
+      { applicationId, trusted: dependencies.trustedClients.has(applicationId) },
+    );
+  }
+  catch (error)
+  {
+    if (error instanceof AccessRefused) return 401;
+    if (error instanceof AccessKeysUnavailable) return 503;
+    if (error instanceof CallerRefused) return 403;
+    if (error instanceof CallerHeaderInvalid) return 400;
+    throw error;
+  }
+}
+
+async function answer(
+  request: IncomingMessage,
+  response: ServerResponse,
+  dependencies: RemindersMcpDependencies,
+): Promise<void>
+{
+  const caller = await callerOf(request, dependencies);
+  if (typeof caller === "number")
+  {
+    response.writeHead(caller).end();
+    return;
+  }
+  // Stateless: one server and one transport for each call, so nothing from one person reaches another's call.
+  const server = createRemindersMcpServer();
+  // Without a session id generator the transport keeps no session.
+  const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+  response.on("close", () =>
+  {
+    void transport.close();
+    void server.close();
+  });
+  await server.connect(transport);
+  await transport.handleRequest(request, response);
+}
+
+/** The HTTP server Envoy's client and the applications call, at /mcp. */
+export function remindersMcpHttpServer(dependencies: RemindersMcpDependencies): Server
+{
+  return createServer((request, response) =>
+  {
+    if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
+    {
+      response.writeHead(404).end();
+      return;
+    }
+    answer(request, response, dependencies).catch(() =>
+    {
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
+}

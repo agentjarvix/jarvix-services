@@ -346,6 +346,9 @@ importers:
       '@jarvix/sdk':
         specifier: file:../../vendor/jarvix-sdk-0.1.0-7a30c9a.tgz
         version: file:vendor/jarvix-sdk-0.1.0-7a30c9a.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.3
+        version: 1.32.3(supports-color@7.2.0)(zod@4.6.7)
       kysely:
         specifier: 0.29.10
         version: 0.29.10

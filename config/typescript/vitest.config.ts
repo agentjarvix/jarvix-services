@@ -66,9 +66,19 @@ export default defineConfig({
           // Files share the run's PostgreSQL, each file with its own database.
           fileParallelism: false,
           root: "services/reminders",
-          include: ["test/**/*.test.ts", "persistence/postgresql/test/**/*.test.ts"],
+          include: ["persistence/postgresql/test/**/*.test.ts"],
           environment: "node",
           hookTimeout: 300000,
+          testTimeout: 60000,
+        },
+      },
+      {
+        test: {
+          // What needs no database: the door, the tools and the notices run against an in-memory repository.
+          name: "reminders-unit",
+          root: "services/reminders",
+          include: ["test/**/*.test.ts"],
+          environment: "node",
           testTimeout: 60000,
         },
       },
