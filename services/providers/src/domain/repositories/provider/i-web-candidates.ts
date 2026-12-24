@@ -1,11 +1,12 @@
 import type { ProviderHistoryScope } from "./i-provider-history-repository.ts";
 
-/** What a search keeps of a page it returned: where it is, the telephone it writes and its title. */
+/** What a search keeps of a page it returned: where it is, the telephone it writes, its title and its excerpt. */
 export interface WebCandidateToKeep
 {
   readonly url: string;
   readonly phone: string;
   readonly title: string;
+  readonly excerpt: string;
 }
 
 export interface KeptWebCandidate extends WebCandidateToKeep

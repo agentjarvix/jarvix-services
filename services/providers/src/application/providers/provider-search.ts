@@ -284,7 +284,12 @@ export class ProviderSearch
     );
     const ids = await this.dependencies.webCandidates.keep(
       audience.scope,
-      pages.map(({ candidate, phone }) => ({ url: candidate.url, phone, title: candidate.title })),
+      pages.map(({ candidate, phone }) => ({
+        url: candidate.url,
+        phone,
+        title: candidate.title,
+        excerpt: candidate.excerpt,
+      })),
     );
     const webCandidates = pages.map(({ candidate, phone }, index): PromotableWebCandidate =>
     {

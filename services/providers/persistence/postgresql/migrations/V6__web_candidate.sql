@@ -1,5 +1,5 @@
 -- What a search returned from the web, kept briefly so that a run can promote a page to a Provider by its id alone:
--- the page, the telephone and the title come from here, never from the run. A tenant sees only its own rows.
+-- the page, the telephone, the title and the excerpt come from here, never from the run. A tenant sees only its own rows.
 CREATE TABLE public.web_candidate (
   id uuid PRIMARY KEY,
   application_id text NOT NULL DEFAULT nullif(current_setting('app.application_id', true), '')
@@ -9,6 +9,7 @@ CREATE TABLE public.web_candidate (
   url text NOT NULL CHECK (btrim(url) <> ''),
   phone text NOT NULL CHECK (phone ~ '^\+[1-9][0-9]{1,14}$'),
   title text NOT NULL,
+  excerpt text NOT NULL,
   created_at timestamp with time zone NOT NULL DEFAULT now(),
   expires_at timestamp with time zone NOT NULL
 );

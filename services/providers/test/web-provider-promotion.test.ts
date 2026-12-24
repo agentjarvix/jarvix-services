@@ -17,6 +17,7 @@ const kept: KeptWebCandidate = {
   url: "https://lima.example/contato",
   phone: "+5545999991234",
   title: "Lima Encanador",
+  excerpt: "Encanador 24 horas em Foz do Iguaçu",
   observedAt: "2026-12-24T10:00:00.000Z",
 };
 
@@ -32,7 +33,7 @@ it("writes the source from the kept page, the telephone and the title, with the 
 {
   const request = webProviderWriteRequest(kept, {
     id: kept.id,
-    category: "encanador",
+    category: "Encanador",
     city: "Foz do Iguaçu",
   });
   const contribution = request.contribution;
@@ -40,11 +41,38 @@ it("writes the source from the kept page, the telephone and the title, with the 
   expect(contribution.links?.map(({ url }) => url)).toEqual([kept.url]);
   expect(contribution.contactCandidates?.map(({ value }) => value)).toEqual([kept.phone]);
   expect(contribution.names?.map(({ value }) => value)).toEqual([kept.title]);
-  expect(contribution.classifications?.map(({ code }) => code)).toEqual(["encanador"]);
+  expect(contribution.classifications?.map(({ code }) => code)).toEqual(["Encanador"]);
   expect(contribution.locations?.map(({ city }) => city)).toEqual(["Foz do Iguaçu"]);
   expect(contribution.sources.map(({ observedAt }) => observedAt)).toEqual([kept.observedAt]);
   // The same page and telephone are the same source record, so a second promotion merges.
   expect(webProviderWriteRequest(kept, { id: kept.id }).identifier).toEqual(request.identifier);
+});
+
+it("writes a city or a category only when the page's title or excerpt states it, and still promotes", () =>
+{
+  const mentioned = webProviderWriteRequest(kept, {
+    id: kept.id,
+    category: "Encanador",
+    city: "Foz do Iguaçu",
+  });
+  expect(mentioned.contribution.classifications?.map(({ code }) => code)).toEqual(["Encanador"]);
+  expect(mentioned.contribution.locations?.map(({ city }) => city)).toEqual(["Foz do Iguaçu"]);
+  const notMentioned = webProviderWriteRequest(kept, {
+    id: kept.id,
+    category: "eletricista",
+    city: "Curitiba",
+  });
+  expect(notMentioned.contribution.classifications).toBeUndefined();
+  expect(notMentioned.contribution.locations).toBeUndefined();
+  expect(notMentioned.contribution.names?.map(({ value }) => value)).toEqual([kept.title]);
+  // Each field is judged alone.
+  const mixed = webProviderWriteRequest(kept, {
+    id: kept.id,
+    category: "eletricista",
+    city: "Foz do Iguaçu",
+  });
+  expect(mixed.contribution.classifications).toBeUndefined();
+  expect(mixed.contribution.locations?.map(({ city }) => city)).toEqual(["Foz do Iguaçu"]);
 });
 
 it("refuses an id that was never returned or has expired, and writes nothing", async () =>

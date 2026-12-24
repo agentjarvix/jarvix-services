@@ -13,6 +13,7 @@ interface KeptRow
   readonly url: string;
   readonly phone: string;
   readonly title: string;
+  readonly excerpt: string;
   readonly created_at: Date;
 }
 
@@ -68,14 +69,16 @@ export class PostgreSqlWebCandidates implements IWebCandidates
       if (candidates.length > 0)
       {
         await client.query(
-          `INSERT INTO public.web_candidate (id, url, phone, title, expires_at)
-           SELECT id, url, phone, title, now() + make_interval(secs => $5)
-           FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[]) AS kept(id, url, phone, title)`,
+          `INSERT INTO public.web_candidate (id, url, phone, title, excerpt, expires_at)
+           SELECT id, url, phone, title, excerpt, now() + make_interval(secs => $6)
+           FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[])
+             AS kept(id, url, phone, title, excerpt)`,
           [
             ids,
             candidates.map(({ url }) => url),
             candidates.map(({ phone }) => phone),
             candidates.map(({ title }) => title),
+            candidates.map(({ excerpt }) => excerpt),
             this.timeToLiveSeconds,
           ],
         );
@@ -90,7 +93,7 @@ export class PostgreSqlWebCandidates implements IWebCandidates
     return this.inTenant(scope, async (client) =>
     {
       const result = await client.query<KeptRow>(
-        "SELECT id, url, phone, title, created_at FROM public.web_candidate WHERE id = $1 AND expires_at > now()",
+        "SELECT id, url, phone, title, excerpt, created_at FROM public.web_candidate WHERE id = $1 AND expires_at > now()",
         [id],
       );
       const row = result.rows[0];
@@ -101,6 +104,7 @@ export class PostgreSqlWebCandidates implements IWebCandidates
           url: row.url,
           phone: row.phone,
           title: row.title,
+          excerpt: row.excerpt,
           observedAt: row.created_at.toISOString(),
         };
     });

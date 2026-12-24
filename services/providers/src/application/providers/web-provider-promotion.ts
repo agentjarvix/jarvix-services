@@ -15,7 +15,10 @@ import {
 /** The source system of a Provider a run promoted from a web page; the page's address is its proof. */
 export const webSourceSystem = "WEB";
 
-/** What the run adds to a promotion: the page and the telephone come from the kept candidate, never from here. */
+/**
+ * What the run adds to a promotion: the page and the telephone come from the kept candidate, never from here. A
+ * category or a city the page's title and excerpt do not state is left out; the Provider is still written.
+ */
 export interface WebProviderPromotion
 {
   readonly id: string;
@@ -23,6 +26,16 @@ export interface WebProviderPromotion
   readonly category?: string;
   /** The city the run read on the page, as the page writes it. */
   readonly city?: string;
+}
+
+/**
+ * The run's word is written only when the page says it: the title or the excerpt contains it as written. This is
+ * Jarvix's own check on what the model proposed (webProviderCandidates, `evidence.some((text) => text.includes(field))`,
+ * web-provider-candidates.ts:27-31), with the same plain `includes` and no other normalization.
+ */
+function statedByPage(candidate: KeptWebCandidate, value: string | undefined): value is string
+{
+  return value !== undefined && [candidate.title, candidate.excerpt].some((text) => text.includes(value));
 }
 
 /** One page and one telephone are one source record, however many times they are promoted. */
@@ -49,12 +62,12 @@ export function webProviderWriteRequest(
         presence: "PRESENT",
       }],
       names: [{ value: candidate.title, kind: "TRADE", origin }],
-      ...(promotion.category === undefined
-        ? {}
-        : { classifications: [{ system: webSourceSystem, code: promotion.category, origin }] }),
+      ...(statedByPage(candidate, promotion.category)
+        ? { classifications: [{ system: webSourceSystem, code: promotion.category, origin }] }
+        : {}),
       contactCandidates: [{ kind: "PHONE", value: candidate.phone, origin }],
       links: [{ url: candidate.url, origin }],
-      ...(promotion.city === undefined ? {} : { locations: [{ city: promotion.city, origin }] }),
+      ...(statedByPage(candidate, promotion.city) ? { locations: [{ city: promotion.city, origin }] } : {}),
     },
   });
 }

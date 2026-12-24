@@ -44,6 +44,7 @@ it("keeps a page for its tenant only and forgets it when its time has passed", a
     url: "https://a.example/",
     phone: "+5545999990000",
     title: "A",
+    excerpt: "a",
   }]);
   if (id === undefined) throw new Error("Expected an id");
   expect(await candidates.take(mine, id)).toMatchObject({
@@ -54,7 +55,12 @@ it("keeps a page for its tenant only and forgets it when its time has passed", a
   expect(await candidates.take(other, id)).toBeNull();
   expect(await candidates.take(mine, "not-an-id")).toBeNull();
   const short = new PostgreSqlWebCandidates(pool, 1);
-  const [soon] = await short.keep(mine, [{ url: "https://b.example/", phone: "+5545999990001", title: "B" }]);
+  const [soon] = await short.keep(mine, [{
+    url: "https://b.example/",
+    phone: "+5545999990001",
+    title: "B",
+    excerpt: "b",
+  }]);
   if (soon === undefined) throw new Error("Expected an id");
   await new Promise((resolve) => setTimeout(resolve, 1200));
   expect(await short.take(mine, soon)).toBeNull();
@@ -75,11 +81,12 @@ it("promotes a returned page once, merges the second time, refuses an unknown id
     url: "https://lima.example/contato",
     phone: "+5545999991234",
     title: "Lima Encanador",
+    excerpt: "Encanador 24 horas em Foz do Iguaçu",
   }]);
   if (id === undefined) throw new Error("Expected an id");
 
-  const first = await promoter.promote(mine, { id, category: "encanador", city: "Foz do Iguaçu" });
-  const second = await promoter.promote(mine, { id, category: "encanador", city: "Foz do Iguaçu" });
+  const first = await promoter.promote(mine, { id, category: "Encanador", city: "Foz do Iguaçu" });
+  const second = await promoter.promote(mine, { id, category: "Encanador", city: "Foz do Iguaçu" });
   expect(second.providerId).toBe(first.providerId);
   expect(second.sources.filter(({ system }) => system === webSourceSystem)).toHaveLength(1);
 
