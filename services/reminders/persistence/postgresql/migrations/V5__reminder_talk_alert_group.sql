@@ -1,7 +1,8 @@
 -- Fire the "when talking" alerts, as V4 did, now also for a group's conversation. In a group (the application gives
 -- its id) a person who talks is talked with by the group: every alert waiting for that person fires for every other
--- member of the group the application last told, never for the talker. A provider is not talked with by a group:
--- as without a group, only the caller's alerts fire. The same guard (fired_at IS NULL) and the same idempotency key
+-- member of the group the application last told, never for the talker. A provider talks with the group as a whole:
+-- their alerts fire for every such member, with no talker to leave out. Without a group, only the caller's alerts
+-- fire. The same guard (fired_at IS NULL) and the same idempotency key
 -- keep each alert firing once; a notice is kept for each, together with its fired_at.
 DROP FUNCTION IF EXISTS public.reminder_fire_talk_alerts(text, text, text);
 CREATE OR REPLACE FUNCTION public.reminder_fire_talk_alerts(fired_recipient_id text, talked_person_id text,
@@ -15,10 +16,10 @@ LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
       AND waiting.fired_at IS NULL
       AND ((talked_person_id IS NOT NULL AND waiting.target_person_id = talked_person_id)
         OR (talked_provider_id IS NOT NULL AND waiting.target_provider_id = talked_provider_id))
-      AND CASE WHEN in_group_id IS NOT NULL AND talked_person_id IS NOT NULL
-        THEN waiting.recipient_id <> talked_person_id
-          AND EXISTS (SELECT 1 FROM public.reminder_group_member member
+      AND CASE WHEN in_group_id IS NOT NULL
+        THEN EXISTS (SELECT 1 FROM public.reminder_group_member member
             WHERE member.group_id = in_group_id AND member.person_id = waiting.recipient_id)
+          AND (talked_person_id IS NULL OR waiting.recipient_id <> talked_person_id)
         ELSE waiting.recipient_id = fired_recipient_id
       END
     RETURNING waiting.reminder_id AS reminder_id, waiting.alert_index AS alert_index,

@@ -648,7 +648,7 @@ export function registerReminderTools(
 
   server.registerTool("fire_talk_alerts", {
     description:
-      "Fire the \"when talking\" alerts of the caller that wait for the person or provider they just talked with: each fires once, and the application is told in a notice. Call it when the caller exchanges a message with that person or provider, never for the caller's own message. In a group's conversation, talkedPersonId is the person who talked in the group: the alerts waiting for them fire for every other member of the group.",
+      "Fire the \"when talking\" alerts of the caller that wait for the person or provider they just talked with: each fires once, and the application is told in a notice. Call it when the caller exchanges a message with that person or provider, never for the caller's own message. In a group's conversation, talkedPersonId is the person who talked in the group: the alerts waiting for them fire for every other member of the group; a provider's alerts fire for every member of the group.",
     inputSchema: FireTalkAlertsInputSchema,
     outputSchema: FireTalkAlertsOutputSchema,
   }, (input) =>

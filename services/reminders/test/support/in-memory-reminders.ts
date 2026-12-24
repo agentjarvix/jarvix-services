@@ -28,7 +28,9 @@ interface Tenant
 export interface WaitingTalkAlert
 {
   readonly recipientId: string;
-  readonly personId: string;
+  /** The person it waits for, or the provider when none. */
+  readonly personId: string | null;
+  readonly providerId?: string;
   readonly alert: FiredTalkAlert;
 }
 
@@ -295,12 +297,13 @@ export class InMemoryReminders implements IReminderRepository
     this.fireCalls.push(
       `${recipientId}:${target.personId ?? ""}:${target.providerId ?? ""}:${groupId ?? ""}`,
     );
-    const members = groupId === null || target.personId === null
+    const members = groupId === null
       ? null
       : this.members.get(JSON.stringify([JSON.stringify([scope.applicationId, scope.tenantId]), groupId]))
         ?? [];
     const hit = this.waitingTalk.filter((item) =>
-      item.personId === target.personId
+      (target.personId !== null && item.personId === target.personId
+        || target.providerId !== null && item.providerId === target.providerId)
       && (members === null
         ? item.recipientId === recipientId
         : item.recipientId !== target.personId && members.includes(item.recipientId))

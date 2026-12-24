@@ -238,7 +238,7 @@ export interface IReminderRepository
    * Fire, once each, the alerts of a person that are waiting for whom they talked with: each is marked fired and kept
    * as a notice for the application, together. An alert that fired is not fired again until its target changes.
    * In a group's conversation (its id given) a person talked with fires the alerts waiting for them for every other
-   * member of the group, not only for the caller; a provider still fires only the caller's.
+   * member of the group, not only for the caller; a provider talking in a group fires for every member.
    */
   fireTalkAlerts(
     scope: ReminderScope,

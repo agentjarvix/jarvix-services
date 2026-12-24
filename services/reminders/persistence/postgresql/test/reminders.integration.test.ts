@@ -1311,3 +1311,42 @@ it("in a group, fires every waiting member except the talker, once each, and a p
   expect(await reminders.fireTalkAlerts(own, personId, talked, groupId)).toEqual([]);
   expect(await reminders.fireTalkAlerts(own, memberId, talked, null)).toEqual([]);
 });
+
+it("in a group's work, a provider talking fires every waiting member, and without the group only the caller (REM-013)", async () =>
+{
+  const own = freshScope();
+  const provider = randomUUID();
+  const outsider = randomUUID();
+  await reminders.noteCaller(
+    own,
+    { personId, groupId, groupMemberIds: [personId, memberId] },
+    "America/Sao_Paulo",
+  );
+  const waiting = [{
+    kind: "WHEN_TALKING" as const,
+    targetProviderId: provider,
+    targetName: "Mecânico",
+    insistUntilConfirmed: false,
+  }];
+  const mine = await save(person, { title: "Meu", dueDate: null, dueTime: null, alerts: waiting }, own);
+  const theirs = await reminders.save(
+    own,
+    [person],
+    Reminder.create(
+      (await reminders.listNamed(own, person, "B")).id,
+      content({ dueDate: null, dueTime: null, alerts: waiting }),
+      memberId,
+      created,
+    ),
+    recipients,
+  );
+  const alone = await reminders.fireTalkAlerts(own, personId, { personId: null, providerId: provider }, null);
+  expect(alone.map((item) => item.reminderId)).toEqual([mine.id]);
+  const everyone = await reminders.fireTalkAlerts(
+    own,
+    outsider,
+    { personId: null, providerId: provider },
+    groupId,
+  );
+  expect(everyone.map((item) => item.reminderId)).toEqual([theirs.id]);
+});
