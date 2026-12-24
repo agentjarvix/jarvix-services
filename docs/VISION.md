@@ -44,7 +44,8 @@ come next.
 - **As open source.** Anyone can run a service on their own server, with their own
   configuration.
 
-Who uses them takes only the ones they need, and none of them requires Envoy.
+Both are the same services, with nothing held back. Who uses them takes only the ones they
+need, and none of them requires Envoy.
 
 ## Many customers from the first day
 

@@ -48,7 +48,8 @@ services own subjects: their data, rules and functions.
 - The services are for any agent or application, and not only for our products. An
   application with no agent may use one as a module.
 - They are offered in two ways: as infrastructure that we run, and as open source that
-  anyone runs on their own server.
+  anyone runs on their own server. Both are the same, and nothing exists only in what we
+  run.
 - Each request says the tenant. The service keeps the data of each tenant under the
   application that asked, so an application never reaches the data of another one. When
   Envoy asks on behalf of an application, it says which one, and a service accepts that
