@@ -129,6 +129,42 @@ describe("criterion 12: purchases already told and installments already schedule
     expect(again.purchases.map(({ match }) => match)).toEqual(["TOLD", "TOLD", "TOLD"]);
   });
 
+  it("finds an installment scheduled for the bill before or after, and moves it to the bill of the PDF", async () =>
+  {
+    // Closing on the 10th, bought on the closing day: the service puts the first installment in the bill that closes
+    // that day (due 2026-11-20) and the second in the next (due 2026-12-20). The bank charged the second one one bill
+    // later, in the PDF due 2027-01-20.
+    const { book, card, shop } = await cardWorld("Fatura vizinha");
+    await call(harness, person, "record_installments", {
+      cashbookId: book.id,
+      cardAccountId: card.id,
+      categoryAccountId: shop.id,
+      purchaseDate: "2026-11-10",
+      installmentAmount: 300,
+      count: 2,
+      description: "Geladeira",
+    });
+    const scheduled = await transactionsOf(harness, person, book.id, { statuses: ["SCHEDULED"] });
+    expect(scheduled.map(({ billDueDate }) => billDueDate).sort()).toEqual(["2026-11-20", "2026-12-20"]);
+    const input = {
+      cashbookId: book.id,
+      cardAccountId: card.id,
+      billDueDate: "2027-01-20",
+      purchases: [{ date: "2026-12-10", amount: 300, description: "Geladeira" }],
+    };
+    const plan = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", input));
+    expect(plan.purchases.map(({ match }) => match)).toEqual(["INSTALLMENT"]);
+    await call(harness, person, "confirm_card_bill", { ...input, approvedTotal: 300, ok: true });
+    // The installment became a recorded expense, in the bill of the PDF; nothing entered as new.
+    const recorded = await transactionsOf(harness, person, book.id, { statuses: ["RECORDED"] });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.billDueDate).toBe("2027-01-20");
+    expect(await transactionsOf(harness, person, book.id, { statuses: ["SCHEDULED"] })).toHaveLength(1);
+    // The same bill again finds it told, and adds nothing.
+    const again = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", input));
+    expect(again.purchases.map(({ match }) => match)).toEqual(["TOLD"]);
+  });
+
   it("asks when it is unclear whether two purchases are the same, and keeps the person's answer", async () =>
   {
     const { book, card, market } = await cardWorld("Fatura dúvida");

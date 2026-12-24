@@ -57,3 +57,13 @@ export function dayOf(date: string): number
 {
   return parts(date).day;
 }
+
+/** The days from the first date to the second; negative when the second is earlier. */
+export function daysBetween(first: string, second: string): number
+{
+  const one = parts(first);
+  const two = parts(second);
+  return Math.round(
+    (Date.UTC(two.year, two.month - 1, two.day) - Date.UTC(one.year, one.month - 1, one.day)) / 86_400_000,
+  );
+}

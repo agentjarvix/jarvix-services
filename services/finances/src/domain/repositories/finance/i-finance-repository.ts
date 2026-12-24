@@ -37,7 +37,9 @@ export interface TransactionFilter
   readonly to?: string;
   readonly statuses?: readonly TransactionStatus[];
   readonly accountId?: string;
-  readonly billDueDate?: string;
+  /** The bills due from and to these dates, both inclusive. */
+  readonly billDueFrom?: string;
+  readonly billDueTo?: string;
   readonly text?: string;
   readonly limit: number;
 }
@@ -141,11 +143,12 @@ export interface IFinanceRepository
   getTransaction(scope: FinanceScope, transactionId: string): Promise<FinanceTransaction | null>;
   findByExternalId(scope: FinanceScope, externalId: string): Promise<FinanceTransaction | null>;
   updateTransaction(scope: FinanceScope, transaction: FinanceTransaction): Promise<void>;
-  /** One card bill confirmed, all or nothing: the purchases that enter, and the scheduled ones that become recorded. */
+  /** One card bill confirmed, all or nothing: the purchases that enter, and the scheduled ones that become recorded, in the bill of the PDF. */
   applyCardBill(
     scope: FinanceScope,
     inserts: readonly NewFinanceTransaction[],
     recordIds: readonly string[],
+    billDueDate: string,
   ): Promise<readonly FinanceTransaction[]>;
   deleteTransaction(scope: FinanceScope, transactionId: string): Promise<void>;
   findTransactions(

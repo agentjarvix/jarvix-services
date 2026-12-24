@@ -206,6 +206,7 @@ export class InMemoryFinances implements IFinanceRepository
     scope: FinanceScope,
     inserts: readonly NewFinanceTransaction[],
     recordIds: readonly string[],
+    billDueDate: string,
   ): Promise<readonly FinanceTransaction[]>
   {
     const recorded: FinanceTransaction[] = [];
@@ -213,7 +214,7 @@ export class InMemoryFinances implements IFinanceRepository
     {
       const found = await this.getTransaction(scope, id);
       if (found?.status !== "SCHEDULED") continue;
-      const changed: FinanceTransaction = { ...found, status: "RECORDED" };
+      const changed: FinanceTransaction = { ...found, status: "RECORDED", billDueDate };
       await this.updateTransaction(scope, changed);
       recorded.push(changed);
     }
@@ -244,7 +245,10 @@ export class InMemoryFinances implements IFinanceRepository
         && (filter.statuses === undefined || filter.statuses.includes(transaction.status))
         && (filter.accountId === undefined
           || transaction.fromAccountId === filter.accountId || transaction.toAccountId === filter.accountId)
-        && (filter.billDueDate === undefined || transaction.billDueDate === filter.billDueDate)
+        && (filter.billDueFrom === undefined
+          || (transaction.billDueDate !== null && transaction.billDueDate >= filter.billDueFrom))
+        && (filter.billDueTo === undefined
+          || (transaction.billDueDate !== null && transaction.billDueDate <= filter.billDueTo))
         && (filter.text === undefined
           || transaction.description.toLowerCase().includes(filter.text.toLowerCase()))
       ).sort((first, second) => second.date.localeCompare(first.date)).slice(0, filter.limit),

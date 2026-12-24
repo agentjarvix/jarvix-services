@@ -7,6 +7,7 @@ import { type BillPurchase, type BillPurchaseMatch, matchBillPurchases } from ".
 import type { CashbookAudience } from "./cashbook-audience.ts";
 import { saveAccountIn } from "./finance-operations.ts";
 import { accountNotFound, accountsOf, openCashbook } from "./finance-support.ts";
+import { addMonths, daysBetween } from "./local-date.ts";
 import { done, type Outcome, refuse } from "./outcome.ts";
 
 export interface CardBillInput
@@ -77,12 +78,7 @@ export class CardBillOperations
     const first = dates[0];
     const last = dates[dates.length - 1];
     if (first === undefined || last === undefined) return refuse("The bill has no purchases.");
-    const scheduled = await this.repository.findTransactions(audience.scope, input.cashbookId, {
-      statuses: ["SCHEDULED"],
-      accountId: card.id,
-      billDueDate: input.billDueDate,
-      limit: 1000,
-    });
+    const scheduled = await this.scheduledNear(audience, input);
     const told = await this.repository.findTransactions(audience.scope, input.cashbookId, {
       from: first,
       to: last,
@@ -121,14 +117,7 @@ export class CardBillOperations
     }
     const category = await this.category(audience, input);
     if (!category.ok) return category;
-    const scheduledIds = new Set(
-      (await this.repository.findTransactions(audience.scope, input.cashbookId, {
-        statuses: ["SCHEDULED"],
-        accountId: input.cardAccountId,
-        billDueDate: input.billDueDate,
-        limit: 1000,
-      })).map(({ id }) => id),
-    );
+    const scheduledIds = new Set((await this.scheduledNear(audience, input)).map(({ id }) => id));
     const inserts: NewFinanceTransaction[] = [];
     const recordIds = new Set<string>();
     for (const { index, purchase, match } of plan.purchases)
@@ -168,7 +157,35 @@ export class CardBillOperations
         });
       }
     }
-    return done({ recorded: await this.repository.applyCardBill(audience.scope, inserts, [...recordIds]) });
+    return done({
+      recorded: await this.repository.applyCardBill(
+        audience.scope,
+        inserts,
+        [...recordIds],
+        input.billDueDate,
+      ),
+    });
+  }
+
+  /**
+   * The installments scheduled for the bill of the PDF and for the bills before and after it: banks differ about which
+   * bill a purchase belongs to, so what the bill says wins. The nearest bill comes first.
+   */
+  private async scheduledNear(
+    audience: CashbookAudience,
+    input: CardBillInput,
+  ): Promise<readonly FinanceTransaction[]>
+  {
+    const found = await this.repository.findTransactions(audience.scope, input.cashbookId, {
+      statuses: ["SCHEDULED"],
+      accountId: input.cardAccountId,
+      billDueFrom: addMonths(input.billDueDate, -1),
+      billDueTo: addMonths(input.billDueDate, 1),
+      limit: 1000,
+    });
+    const distance = (transaction: FinanceTransaction): number =>
+      Math.abs(daysBetween(input.billDueDate, transaction.billDueDate ?? input.billDueDate));
+    return [...found].sort((first, second) => distance(first) - distance(second));
   }
 
   private async category(audience: CashbookAudience, input: ConfirmCardBillInput): Promise<Outcome<string>>

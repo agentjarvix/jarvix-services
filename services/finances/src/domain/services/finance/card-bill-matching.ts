@@ -62,6 +62,18 @@ export function matchBillPurchases(
   const taken = new Set<string>();
   return purchases.map((purchase): BillPurchaseMatch =>
   {
+    const sameAmount = told.filter((candidate) =>
+      !taken.has(candidate.id) && candidate.amountCents === purchase.amountCents
+    );
+    // A purchase already told, the same day for the same amount and place, is that one before any installment.
+    const alike = sameAmount.find((candidate) =>
+      candidate.date === purchase.date && sameDescription(candidate.description, purchase.description)
+    );
+    if (alike !== undefined)
+    {
+      taken.add(alike.id);
+      return { kind: "TOLD", transactionId: alike.id };
+    }
     const installments = scheduled.filter((candidate) =>
       !taken.has(candidate.id) && candidate.amountCents === purchase.amountCents
     );
@@ -72,17 +84,6 @@ export function matchBillPurchases(
     {
       taken.add(sure.id);
       return { kind: "INSTALLMENT", transactionId: sure.id };
-    }
-    const sameAmount = told.filter((candidate) =>
-      !taken.has(candidate.id) && candidate.amountCents === purchase.amountCents
-    );
-    const alike = sameAmount.find((candidate) =>
-      candidate.date === purchase.date && sameDescription(candidate.description, purchase.description)
-    );
-    if (alike !== undefined)
-    {
-      taken.add(alike.id);
-      return { kind: "TOLD", transactionId: alike.id };
     }
     const maybe = [
       ...installments,

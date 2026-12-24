@@ -279,6 +279,7 @@ it("confirms a card bill all or nothing", async () =>
     scope,
     [transaction(cashbook.id, { status: "RECORDED", fromAccountId: bank.id, toAccountId: bank.id })],
     [scheduled.id],
+    "2026-12-20",
   )).rejects.toThrow();
   expect((await finances.getTransaction(scope, scheduled.id))?.status).toBe("SCHEDULED");
   const recorded = await finances.applyCardBill(
@@ -290,10 +291,17 @@ it("confirms a card bill all or nothing", async () =>
       amountCents: 4590,
     })],
     [scheduled.id],
+    "2027-01-20",
   );
   expect(recorded).toHaveLength(2);
   expect((await finances.getTransaction(scope, scheduled.id))?.status).toBe("RECORDED");
-  expect(await finances.findTransactions(scope, cashbook.id, { billDueDate: "2026-12-20", limit: 10 }))
+  expect(
+    await finances.findTransactions(scope, cashbook.id, {
+      billDueFrom: "2026-12-20",
+      billDueTo: "2026-12-20",
+      limit: 10,
+    }),
+  )
     .toHaveLength(1);
 });
 

@@ -401,12 +401,17 @@ export class PostgreSqlFinances implements IFinanceRepository
     scope: FinanceScope,
     inserts: readonly NewFinanceTransaction[],
     recordIds: readonly string[],
+    billDueDate: string,
   ): Promise<readonly FinanceTransaction[]>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
       const recorded = recordIds.length === 0 ? [] : (await transaction.updateTable("financeTransaction")
-        .set({ status: "RECORDED" }).where("id", "in", [...recordIds]).where("status", "=", "SCHEDULED")
+        .set({ status: "RECORDED", billDueDate }).where("id", "in", [...recordIds]).where(
+          "status",
+          "=",
+          "SCHEDULED",
+        )
         .returning(transactionColumns).execute()).map(transactionOf);
       return [...recorded, ...await insertAll(transaction, inserts)];
     });
@@ -447,9 +452,13 @@ export class PostgreSqlFinances implements IFinanceRepository
           ])
         );
       }
-      if (filter.billDueDate !== undefined)
+      if (filter.billDueFrom !== undefined)
       {
-        query = query.where(sql<boolean>`bill_due_date = ${filter.billDueDate}::date`);
+        query = query.where(sql<boolean>`bill_due_date >= ${filter.billDueFrom}::date`);
+      }
+      if (filter.billDueTo !== undefined)
+      {
+        query = query.where(sql<boolean>`bill_due_date <= ${filter.billDueTo}::date`);
       }
       if (filter.text !== undefined)
       {
