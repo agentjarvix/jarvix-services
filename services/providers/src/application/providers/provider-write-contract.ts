@@ -48,3 +48,17 @@ interface ProviderSourceRejected
   readonly refusal: z.infer<typeof ProviderSourceRefusalResultSchema>;
 }
 export type ProviderSourceResult = ProviderSourceSuccess | ProviderSourceRejected;
+
+/** What a live source needs of the canonical writer: one call for the candidates of one read. */
+export interface ProviderSourceWriteOptions
+{
+  readonly signal?: AbortSignal;
+}
+
+export interface ProviderSourceWriter
+{
+  write(
+    values: readonly ProviderSourceRequest[],
+    options?: ProviderSourceWriteOptions,
+  ): Promise<readonly ProviderSourceResult[]>;
+}

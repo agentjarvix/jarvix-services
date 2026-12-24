@@ -1,10 +1,12 @@
 import type { ProviderIdentifier } from "../../entities/provider/provider-facts.ts";
 import type { Provider } from "../../entities/provider/provider.ts";
 import type {
+  ProviderDiscoveryCandidate,
   ProviderPage,
   ProviderSearchCriteria,
   ProviderSearchLimits,
   ProviderSearchLocation,
+  ProviderSearchPreferences,
   ProviderSearchResult,
   ProviderSearchSignals,
   ProviderSourceOrdering,
@@ -29,4 +31,17 @@ export interface IProviderRepository
   sourcePage(system: string, view: string, cursor: string | null, size: number): Promise<ProviderPage>;
   closeSourceView(view: string): Promise<void>;
   delete(providerId: string, deletedAt: string): Promise<Provider>;
+}
+
+/** What a search asks of the catalog about the Providers its live sources found. */
+export interface IProviderDiscoveryFilter
+{
+  /** Which discovered candidates the criteria, the location and the preferences still admit; one search for all. */
+  filterProviderDiscovery<Candidate extends ProviderDiscoveryCandidate>(
+    candidates: readonly Candidate[],
+    criteria: ProviderSearchCriteria,
+    location: ProviderSearchLocation,
+    preferences: ProviderSearchPreferences,
+    timeoutMs: number,
+  ): Promise<Candidate[]>;
 }
