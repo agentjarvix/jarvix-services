@@ -10,10 +10,10 @@ export function inScope<Result>(
   operation: (transaction: Kysely<DB>) => Promise<Result>,
 ): Promise<Result>
 {
-  ApplicationIdSchema.parse(scope.applicationId);
-  ApplicationIdSchema.parse(scope.tenantId);
   return database.transaction().execute(async (transaction) =>
   {
+    ApplicationIdSchema.parse(scope.applicationId);
+    ApplicationIdSchema.parse(scope.tenantId);
     await sql`SELECT set_config('app.application_id', ${scope.applicationId}, true),
       set_config('app.tenant_id', ${scope.tenantId}, true)`.execute(transaction);
     return operation(transaction);
