@@ -20,7 +20,7 @@ export default defineConfig({
           // Files share the run's PostgreSQL, each file with its own database.
           fileParallelism: false,
           root: "services/cities-of-world",
-          include: ["test/**/*.test.ts"],
+          include: ["test/**/*.test.ts", "persistence/postgresql/test/**/*.test.ts"],
           environment: "node",
           hookTimeout: 300000,
           testTimeout: 60000,

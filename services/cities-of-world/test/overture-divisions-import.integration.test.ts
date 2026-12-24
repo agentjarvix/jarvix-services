@@ -1,5 +1,5 @@
 import { Mastra } from "@mastra/core/mastra";
-import { PostgresStore } from "@mastra/pg";
+import { PostgresStoreVNext } from "@mastra/pg";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
@@ -163,10 +163,13 @@ it.each([
     plugins: [new CamelCasePlugin()],
   });
   const ownershipPool = new pg.Pool({ connectionString: environment.connectionUrl("cities_owner") });
-  const storage = new PostgresStore({
+  const loaderUrl = environment.connectionUrl("cities_loader_login");
+  const storage = new PostgresStoreVNext({
     id: "divisions-test",
-    connectionString: environment.connectionUrl("cities_owner"),
-    schemaName: "divisions_test",
+    schemaName: "mastra",
+    disableInit: true,
+    connectionString: loaderUrl,
+    observability: { connectionString: loaderUrl, schemaName: "mastra" },
   });
   const regions = new PostgreSqlRegions(database);
   let wikidataQueries = 0;
@@ -230,7 +233,6 @@ it.each([
   const tick = async () => (await schedule.createRun()).start({ inputData: {} });
   try
   {
-    await storage.init();
     const country = await database.insertInto("region").values({ name: "Brasil", kind: "COUNTRY" })
       .returning("id").executeTakeFirstOrThrow();
     const state = await database.insertInto("region").values({
