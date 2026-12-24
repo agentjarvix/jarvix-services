@@ -71,6 +71,7 @@ const preferences: PreferenceRecord[] = [];
 const sizes: ToolResultSize[] = [];
 let server: Server;
 let url: URL;
+let applicationUrl: URL;
 
 beforeAll(async () =>
 {
@@ -159,6 +160,7 @@ beforeAll(async () =>
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port");
   url = new URL(`http://127.0.0.1:${String(address.port)}/mcp`);
+  applicationUrl = new URL(`http://127.0.0.1:${String(address.port)}/mcp/application`);
 });
 
 afterAll(async () =>
@@ -283,8 +285,6 @@ it("does not gate a tool by the run of the call", async () =>
     expect(tools.map(({ name }) => name).sort()).toEqual([
       "promote_web_candidate",
       "provider_search",
-      "record_channel_verification",
-      "record_work_contacts",
       "set_provider_preference",
     ]);
     await client.close();
@@ -361,8 +361,8 @@ it("refuses to record a Channel answer for a Provider the catalog does not hold,
 {
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
-    new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { ...viaEnvoy, "x-envoy-run": "SOMETHING-NEW" } },
+    new StreamableHTTPClientTransport(applicationUrl, {
+      requestInit: { headers: { ...direct, "x-envoy-run": "SOMETHING-NEW" } },
     }),
   );
   const result = await client.callTool({
@@ -384,4 +384,82 @@ it("leaves a Provider that refused a work out of that work's searches only, the 
   await callSearch({ ...viaEnvoy, "x-envoy-work": otherWork });
   await callSearch(viaEnvoy);
   expect(searches.map(({ avoided }) => avoided.includes(refusedProvider))).toEqual([true, false, false]);
+});
+
+async function toolsOn(path: URL, headers: Record<string, string>): Promise<string[]>
+{
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(path, { requestInit: { headers } }));
+  try
+  {
+    return (await client.listTools()).tools.map(({ name }) => name).sort();
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+it("offers the model only the model-facing tools at /mcp and the application only its two write tools at /mcp/application", async () =>
+{
+  expect(await toolsOn(url, direct)).toEqual([
+    "promote_web_candidate",
+    "provider_search",
+    "set_provider_preference",
+  ]);
+  expect(await toolsOn(applicationUrl, direct)).toEqual([
+    "record_channel_verification",
+    "record_work_contacts",
+  ]);
+});
+
+it("serves the application path with the same access check, calls its tools there, and refuses a model tool on it", async () =>
+{
+  expect(await status({ "x-envoy-tenant": "tenant-a" })).toBe(401);
+  const unauthenticated = await fetch(applicationUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  expect(unauthenticated.status).toBe(401);
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers: direct } }),
+  );
+  try
+  {
+    const worked = await client.callTool({
+      name: "record_work_contacts",
+      arguments: {
+        workReference: "0199e000-0000-7000-8000-000000000009",
+        forPerson: "person-1",
+        contacts: [{
+          providerId: "019b1000-0000-7000-8000-0000000000cc",
+          replied: false,
+          firstReplyMinutes: null,
+          selected: true,
+          result: null,
+          contactOutcome: null,
+        }],
+      },
+    });
+    expect(worked.isError).not.toBe(true);
+    const refused = await client.callTool({ name: "provider_search", arguments: searchArguments });
+    expect(refused.isError).toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  const model = new Client({ name: "test", version: "0.0.0" });
+  await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
+  try
+  {
+    const absent = await model.callTool({ name: "record_work_contacts", arguments: {} });
+    expect(absent.isError).toBe(true);
+  }
+  finally
+  {
+    await model.close();
+  }
 });

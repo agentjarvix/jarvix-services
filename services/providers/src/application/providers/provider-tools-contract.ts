@@ -109,15 +109,15 @@ export const WorkContactSchema = z.strictObject({
   ),
   selected: z.boolean().describe("Whether the work chose this Provider."),
   result: z.enum(["RESOLVED", "FAILED", "CANCELLED"]).nullable().describe(
-    "How the work ended with this Provider; null exactly when selected is false.",
+    "How the work ended with this Provider; null until the work closes, and always null for a Provider that was not chosen.",
   ),
   contactOutcome: z.enum(["CLOSED", "WRONG_NUMBER", "REFUSED"]).nullable().describe(
     "What the Provider's answer said of the contact itself: CLOSED (no longer in business), WRONG_NUMBER (not the Provider's number) or REFUSED (will not do this work); null when it said none.",
   ),
 }).refine((contact) => contact.replied === (contact.firstReplyMinutes !== null), {
   error: "firstReplyMinutes is given exactly when replied is true",
-}).refine((contact) => contact.selected === (contact.result !== null), {
-  error: "result is given exactly when selected is true",
+}).refine((contact) => contact.result === null || contact.selected, {
+  error: "result is given only for a selected Provider; a chosen one has none until the work closes",
 });
 export type WorkContact = z.infer<typeof WorkContactSchema>;
 

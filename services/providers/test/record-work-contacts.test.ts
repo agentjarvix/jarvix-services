@@ -118,7 +118,6 @@ it("refuses the shapes the application must not send", () =>
     { ...base, contacts: [] },
     { ...base, contacts: [contact(first, { replied: false, firstReplyMinutes: 3 })] },
     { ...base, contacts: [contact(first, { replied: true, firstReplyMinutes: null })] },
-    { ...base, contacts: [contact(first, { selected: true, result: null })] },
     { ...base, contacts: [contact(first, { selected: false, result: "RESOLVED" })] },
     { ...base, contacts: [contact(first, { contactOutcome: "WRONG_PERSON" })] },
     { ...base, contacts: [contact(first), contact(first)] },
@@ -129,4 +128,12 @@ it("refuses the shapes the application must not send", () =>
     expect(RecordWorkContactsToolInputSchema.safeParse(input).success, JSON.stringify(input)).toBe(false);
   }
   expect(RecordWorkContactsToolInputSchema.safeParse(base).success).toBe(true);
+  // Chosen while the work is open, the result coming only when it closes.
+  for (const chosen of [
+    contact(first, { selected: true }),
+    contact(first, { selected: true, result: "RESOLVED" }),
+  ])
+  {
+    expect(RecordWorkContactsToolInputSchema.safeParse({ ...base, contacts: [chosen] }).success).toBe(true);
+  }
 });

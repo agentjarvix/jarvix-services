@@ -39,10 +39,18 @@ async function answered(
 }
 
 /**
- * The tools offered to one call, for the application, tenant and person it names. The run of the call is information
+ * The tools offered to a run's model, at /mcp, for the application, tenant and person the call names. The run of the call is information
  * only: no tool is offered or refused because of it.
  */
-export function registerProviderTools(
+/** Registers one set of tools on the server of a call. */
+export type ToolRegistration = (
+  server: McpServer,
+  caller: ProviderToolCaller,
+  tools: IProviderTools,
+  log: ResultLog,
+) => void;
+
+export function registerModelProviderTools(
   server: McpServer,
   caller: ProviderToolCaller,
   tools: IProviderTools,
@@ -68,6 +76,19 @@ export function registerProviderTools(
         ...await tools.promoteWebCandidate(caller, input),
       })),
   );
+}
+
+/**
+ * The tools only the application calls, at /mcp/application: they record what the application knows and what the
+ * Channel answered, and no model is ever offered them.
+ */
+export function registerApplicationProviderTools(
+  server: McpServer,
+  caller: ProviderToolCaller,
+  tools: IProviderTools,
+  log: ResultLog,
+): void
+{
   server.registerTool(
     "record_channel_verification",
     {
