@@ -118,6 +118,12 @@ export const AmountSchema = z.number().positive().max(1_000_000_000_000).refine(
   error: "At most two decimals",
 });
 
+/** An amount a bill shows, which is negative when it gives money back; never zero. */
+export const SignedAmountSchema = z.number().min(-1_000_000_000_000).max(1_000_000_000_000).refine(
+  (amount) => amount !== 0 && hasCentsPrecision(amount),
+  { error: "Not zero, with at most two decimals" },
+);
+
 export function cents(amount: number): number
 {
   return toCents(amount);

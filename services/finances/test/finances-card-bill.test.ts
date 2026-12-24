@@ -66,6 +66,31 @@ describe("criterion 11: the card bill in PDF", () =>
     expect((await balances(harness, person, book.id)).get("Cartão")).toBe(425.9);
   });
 
+  it("brings a refund of the bill in as a negative line, so the total is the one in the PDF", async () =>
+  {
+    const { book, card } = await cardWorld("Fatura estorno");
+    const input = {
+      cashbookId: book.id,
+      cardAccountId: card.id,
+      billDueDate: "2026-12-20",
+      purchases: [
+        { date: "2026-11-12", amount: 100, description: "Mercado Central" },
+        { date: "2026-11-14", amount: -30, description: "Estorno Mercado Central" },
+      ],
+    };
+    const plan = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", input));
+    expect(plan.total).toBe(70);
+    await call(harness, person, "confirm_card_bill", { ...input, approvedTotal: 70, ok: true });
+    // The card owes what the bill shows.
+    expect((await balances(harness, person, book.id)).get("Cartão")).toBe(70);
+    const found = await transactionsOf(harness, person, book.id);
+    expect(found.map(({ amount }) => amount).sort((a, b) => a - b)).toEqual([30, 100]);
+    expect(found.find(({ amount }) => amount === 30)?.toAccountId).toBe(card.id);
+    // The same bill again finds both told, and adds nothing.
+    const again = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", input));
+    expect(again.purchases.map(({ match }) => match)).toEqual(["TOLD", "TOLD"]);
+  });
+
   it("refuses a total other than the one the person saw", async () =>
   {
     const { book, card } = await cardWorld("Fatura total");

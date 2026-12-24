@@ -3,6 +3,7 @@ import {
   AccountViewSchema,
   AmountSchema,
   CashbookViewSchema,
+  SignedAmountSchema,
   TransactionViewSchema,
 } from "./finance-views.ts";
 
@@ -112,7 +113,9 @@ export const CashbookIdInputSchema = z.strictObject({ cashbookId: IdSchema });
 
 const BillPurchaseSchema = z.strictObject({
   date: DateSchema,
-  amount: AmountSchema,
+  amount: SignedAmountSchema.describe(
+    "The amount as the bill shows it: positive for a purchase, negative for money the bill gives back, such as a refund.",
+  ),
   description: z.string().trim().min(1).max(500),
 });
 

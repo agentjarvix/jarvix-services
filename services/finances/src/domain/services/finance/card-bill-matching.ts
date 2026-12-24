@@ -1,6 +1,6 @@
 import type { FinanceTransaction } from "../../entities/finance/finance-transaction.ts";
 
-/** One purchase read from a card bill. */
+/** One line read from a card bill. A purchase is positive; money the bill gives back, such as a refund, is negative. */
 export interface BillPurchase
 {
   readonly date: string;
@@ -57,13 +57,17 @@ export function matchBillPurchases(
   purchases: readonly BillPurchase[],
   scheduled: readonly FinanceTransaction[],
   told: readonly FinanceTransaction[],
+  cardAccountId: string,
 ): readonly BillPurchaseMatch[]
 {
   const taken = new Set<string>();
   return purchases.map((purchase): BillPurchaseMatch =>
   {
+    // A line that gives money back is compared with what went back to the card, a purchase with what the card paid.
+    const gives = purchase.amountCents < 0;
     const sameAmount = told.filter((candidate) =>
-      !taken.has(candidate.id) && candidate.amountCents === purchase.amountCents
+      !taken.has(candidate.id) && candidate.amountCents === Math.abs(purchase.amountCents)
+      && (gives ? candidate.toAccountId === cardAccountId : candidate.fromAccountId === cardAccountId)
     );
     // A purchase already told, the same day for the same amount and place, is that one before any installment.
     const alike = sameAmount.find((candidate) =>
@@ -74,9 +78,11 @@ export function matchBillPurchases(
       taken.add(alike.id);
       return { kind: "TOLD", transactionId: alike.id };
     }
-    const installments = scheduled.filter((candidate) =>
-      !taken.has(candidate.id) && candidate.amountCents === purchase.amountCents
-    );
+    const installments = gives
+      ? []
+      : scheduled.filter((candidate) =>
+        !taken.has(candidate.id) && candidate.amountCents === purchase.amountCents
+      );
     const sure = installments.find((candidate) =>
       sameDescription(candidate.description, purchase.description)
     );

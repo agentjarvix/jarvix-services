@@ -86,7 +86,7 @@ export class CardBillOperations
       accountId: card.id,
       limit: 5000,
     });
-    const matches = matchBillPurchases(input.purchases, scheduled, told);
+    const matches = matchBillPurchases(input.purchases, scheduled, told, card.id);
     const purchases = input.purchases.map((purchase, index): PlannedPurchase => ({
       index,
       purchase,
@@ -139,12 +139,14 @@ export class CardBillOperations
       }
       else
       {
+        // A line that gives money back goes the other way, from the category to the card, for the amount it returns.
+        const gives = purchase.amountCents < 0;
         inserts.push({
           cashbookId: input.cashbookId,
           date: purchase.date,
-          amountCents: purchase.amountCents,
-          fromAccountId: input.cardAccountId,
-          toAccountId: category.value,
+          amountCents: Math.abs(purchase.amountCents),
+          fromAccountId: gives ? category.value : input.cardAccountId,
+          toAccountId: gives ? input.cardAccountId : category.value,
           description: purchase.description,
           tags: [],
           status: "RECORDED",

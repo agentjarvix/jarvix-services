@@ -74,6 +74,7 @@ it("tells a purchase already told from a new one and from one that may be the sa
     ],
     [],
     told,
+    "card",
   );
   expect(matches).toEqual([
     { kind: "TOLD", transactionId: "t1" },
@@ -92,6 +93,7 @@ it("matches an installment once, even for two equal purchases", () =>
     ],
     scheduled,
     [],
+    "card",
   );
   expect(matches.map(({ kind }) => kind)).toEqual(["INSTALLMENT", "NEW"]);
 });
