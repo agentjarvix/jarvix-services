@@ -1,0 +1,96 @@
+---
+id: b1aa5084-7fe7-40ab-85f5-9a9eb2456c69
+title: Functional Modules Runtime
+status: draft
+---
+# Jarvix Services
+
+## Purpose and authority
+
+The services that bring subjects, such as cities, providers, reminders and finances. Each
+one offers its functions through MCP to the agents and applications that need them.
+
+This document holds only what the user decided and what is still open. No agent
+decides anything here: agents bring facts, options and recommendations.
+
+Jarvix Envoy, `jarvix-envoy/docs/jarvix-envoy.spec.md`, owns how to deal with people. These
+services own subjects: their data, rules and functions.
+
+## Decided
+
+- They are separate from Jarvix Assistant and from Jarvix Envoy. They have no agent, and
+  talking with people belongs to Envoy.
+- Each service offers its functions through MCP to the agents that need them. Examples:
+- The world's cities are a service of their own, `cities-of-world`. It keeps the load of
+  the cities, and it answers which city a name refers to for whoever asks, such as Jarvix
+  Assistant when a person says where they live.
+- The providers service depends on `cities-of-world`. The provider catalog and its
+  ingestion, which belong to the current Jarvix, go to it: Overture's businesses and the
+  companies of the Receita, which stay off.
+- The providers service also takes the whole search, as in the current Jarvix: the
+  catalog, Google Places and the web, joined in one answer, with the monthly limit of the
+  free usage. The application says in which cities to search.
+- A person's history with a provider, and the providers that person no longer wants, are
+  kept in the service, separated by tenant.
+- What one application learns about a provider helps the others, as it does between
+  people in the current Jarvix. A provider that closed, or whose number is wrong, leaves
+  everyone's search. The count of cases that went well or badly breaks ties for everyone,
+  and never says whose they were. The rest of a history with a provider is private.
+- Each service evolves on its own. It has its own data, tests, version and deploy, and it
+  asks another one only through that one's functions. All of them live in one repository.
+- An application, or another service, enters with an access issued by the same external
+  provider that Envoy uses. The service only checks it, by the open standards. In our
+  deploy it is Keycloak, with the realm `jarvix`.
+- Each request says the tenant. The service keeps the data of each tenant under the
+  application that asked, so an application never reaches the data of another one. When
+  Envoy asks on behalf of an application, it says which one, and a service accepts that
+  only from the callers it was set to trust.
+- The current Jarvix serves people until Envoy's proofs pass. Then production changes all
+  at once.
+- One agent is responsible for all the services, starting with cities and providers. They
+  are built now, at the same time as Envoy. What the current Jarvix does in cities,
+  providers and reminders moves before Envoy's proofs.
+- Reminders come here as they were built in the current Jarvix. Envoy reminds someone
+  only when this capability is turned on for it.
+- Routines, such as a summary every Monday, belong to the reminders service. At the set
+  time it calls Envoy, which talks to the person.
+- Charging, generating a Pix and confirming a payment belong to the finances service or
+  to the application, never to Envoy.
+- Their code lives in a repository of its own, `jarvix-services`. It is open to pull
+  requests, as `jarvix-capabilities` is. It starts private and opens together with Envoy,
+  under the same license.
+- They are built one at a time. What works in the current Jarvix is copied, with its
+  tests.
+
+## Decisions to make
+
+- The services of the first version, one by one, and what each one does.
+- Whether each service can be turned on per application and per tenant, as in Envoy.
+- How a service tells others that something happened, such as a bill that is due.
+- Whether services have screens of their own or only MCP.
+- Technical components and hosting.
+- What moves from the current Jarvix, and with which data.
+
+## Verified facts
+
+They limit the options. They are not decisions. Checked in December 2026.
+
+- The current Jarvix has Reminders and Provider Search done. Their specifications are in
+  `jarvix-assistant/docs/product`. Reminders already has lists, assignees, due dates,
+  alerts and recurrence.
+- Finances, `jarvix-assistant/docs/product/finances.spec.md`, is specified and marked
+  ready. No finance code was found in the agent or in the SDK.
+- The provider catalog is loaded by a service of its own, `microservices/ingester`.
+- No MCP server was found in the code of the agent, the ingester or the SDK.
+- A provider's profile exists only in Elasticsearch. PostgreSQL keeps its identity keys
+  and the cities. None of them has an owner. The history with a provider belongs to a
+  person's or a Group's Cases.
+- The cities are used outside the search for providers: for where a person lives and for
+  the city of a Case.
+- The loads and the search for providers and cities use no model. Reminders use one only
+  to understand a message.
+- Google Places is limited to its free usage, 1,000 requests a month in total.
+- There are no ratings of providers. The ranking reads a count of community
+  recommendations that nothing writes.
+- Mastra can publish several MCP servers from one service, one for each module. This is
+  in its documentation and was not tested.
