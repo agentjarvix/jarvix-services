@@ -12,15 +12,12 @@ import {
 } from "./support/mcp-harness.ts";
 
 const modelTools = [
-  "attach_receipt",
   "change_transaction_category",
   "confirm_card_bill",
   "delete_transaction",
-  "export_cashbook",
   "find_transactions",
   "get_balances",
   "get_monthly_summary",
-  "get_receipt",
   "list_cashbooks",
   "offer_monthly_summary",
   "pay_bill",

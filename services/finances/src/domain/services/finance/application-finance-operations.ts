@@ -1,10 +1,16 @@
 import type { Cashbook } from "../../entities/finance/cashbook.ts";
 import type { FinanceAccount } from "../../entities/finance/finance-account.ts";
 import type { FinanceTransaction } from "../../entities/finance/finance-transaction.ts";
-import type { FinanceScope, IFinanceRepository } from "../../repositories/finance/i-finance-repository.ts";
+import type {
+  ChangeDecision,
+  FinanceScope,
+  IFinanceRepository,
+  RefundDecision,
+} from "../../repositories/finance/i-finance-repository.ts";
 import { saveAccountIn, type SaveAccountInput } from "./finance-operations.ts";
 import { accountNotFound, accountsOf } from "./finance-support.ts";
 import { done, type Outcome, refuse } from "./outcome.ts";
+import { refundableCents, refundedCents } from "./refunds.ts";
 
 export interface SendTransactionInput
 {
@@ -116,61 +122,81 @@ export class ApplicationFinanceOperations
    */
   async refund(scope: FinanceScope, input: RefundInput): Promise<Outcome<SentTransaction>>
   {
-    const again = await this.repository.findByExternalId(scope, input.externalId);
-    if (again !== null) return done({ transaction: again, created: false });
-    const original = await this.repository.findByExternalId(scope, input.originalExternalId);
-    if (original === null || original.status !== "RECORDED" || original.refundOfId !== null)
-    {
-      return refuse("There is no recorded transaction with that id to give back.");
-    }
-    if (original.fromAccountId === null || original.toAccountId === null)
-    {
-      return refuse("This one has no accounts.");
-    }
-    const returned = (await this.repository.findRefunds(scope, original.id))
-      .filter(({ status }) => status === "RECORDED")
-      .reduce((total, { amountCents }) => total + amountCents, 0);
-    if (input.amountCents > original.amountCents - returned)
-    {
-      return refuse("The refund is more than what was not given back yet.");
-    }
-    return done(
-      await this.repository.saveApplicationTransaction(scope, {
-        cashbookId: original.cashbookId,
-        date: input.date,
-        amountCents: input.amountCents,
-        fromAccountId: original.toAccountId,
-        toAccountId: original.fromAccountId,
-        description: input.description,
-        tags: original.tags,
-        status: "RECORDED",
-        origin: "APPLICATION",
-        externalId: input.externalId,
-        refundOfId: original.id,
-        billDueDate: null,
-        reminderId: null,
-        createdById: null,
-      }),
+    const saved = await this.repository.saveRefund(
+      scope,
+      input.originalExternalId,
+      input.externalId,
+      (original, refunds): RefundDecision =>
+      {
+        if (original === null || original.status !== "RECORDED" || original.refundOfId !== null)
+        {
+          return { kind: "REFUSED", refused: "There is no recorded transaction with that id to give back." };
+        }
+        if (original.fromAccountId === null || original.toAccountId === null)
+        {
+          return { kind: "REFUSED", refused: "This one has no accounts." };
+        }
+        if (input.amountCents > refundableCents(original, refunds))
+        {
+          return { kind: "REFUSED", refused: "The refund is more than what was not given back yet." };
+        }
+        return {
+          kind: "INSERT",
+          transaction: {
+            cashbookId: original.cashbookId,
+            date: input.date,
+            amountCents: input.amountCents,
+            fromAccountId: original.toAccountId,
+            toAccountId: original.fromAccountId,
+            description: input.description,
+            tags: original.tags,
+            status: "RECORDED",
+            origin: "APPLICATION",
+            externalId: input.externalId,
+            refundOfId: original.id,
+            billDueDate: null,
+            reminderId: null,
+            createdById: null,
+          },
+        };
+      },
     );
+    return saved.kind === "REFUSED"
+      ? refuse(saved.refused)
+      : done({ transaction: saved.transaction, created: saved.created });
   }
 
-  /** The amount and the date of what the application sent change only through the application. */
+  /**
+   * The amount and the date of what the application sent change only through the application. An amount cannot go below
+   * what was already given back of it.
+   */
   async change(
     scope: FinanceScope,
     externalId: string,
     change: SentChange,
   ): Promise<Outcome<FinanceTransaction>>
   {
-    const found = await this.repository.findByExternalId(scope, externalId);
-    if (found === null) return refuse("There is no transaction with that id.");
-    if (found.refundOfId !== null || found.status === "CANCELLED") return refuse("This one is not changed.");
-    const changed: FinanceTransaction = {
-      ...found,
-      ...(change.date === undefined ? {} : { date: change.date }),
-      ...(change.amountCents === undefined ? {} : { amountCents: change.amountCents }),
-    };
-    await this.repository.updateTransaction(scope, changed);
-    return done(changed);
+    const saved = await this.repository.changeSent(scope, externalId, (found, refunds): ChangeDecision =>
+    {
+      if (found === null) return { kind: "REFUSED", refused: "There is no transaction with that id." };
+      if (found.refundOfId !== null || found.status === "CANCELLED")
+      {
+        return { kind: "REFUSED", refused: "This one is not changed." };
+      }
+      if (change.amountCents !== undefined && change.amountCents < refundedCents(refunds))
+      {
+        return { kind: "REFUSED", refused: "The amount cannot be lower than what was already given back." };
+      }
+      return {
+        kind: "UPDATE",
+        transaction: {
+          ...found,
+          ...(change.date === undefined ? {} : { date: change.date }),
+          ...(change.amountCents === undefined ? {} : { amountCents: change.amountCents }),
+        },
+      };
+    });
+    return saved.kind === "REFUSED" ? refuse(saved.refused) : done(saved.transaction);
   }
 
   private async tenantCashbook(scope: FinanceScope, cashbookId: string): Promise<Outcome<Cashbook>>

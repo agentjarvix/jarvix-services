@@ -1,12 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   CurrencyAnswerSchema,
-  ExportAnswerSchema,
   InstallmentsAnswerSchema,
   NeedsReminderAnswerSchema,
   OfferAnswerSchema,
-  ReceiptAnswerSchema,
-  ReceiptContentAnswerSchema,
   SavedBillAnswerSchema,
   SummaryAnswerSchema,
 } from "./support/answers.ts";
@@ -251,67 +248,6 @@ describe("criterion 4: a bill with a due date", () =>
   });
 });
 
-describe("criterion 5: a receipt", () =>
-{
-  it("keeps the photo with what was read from it, for as long as the transaction lives", async () =>
-  {
-    const book = await openedCashbook(harness, person, { owner: "ME", name: "Recibos", currency: "BRL" });
-    const bank = await account(harness, person, book.id, "Banco", "MONEY");
-    const food = await account(harness, person, book.id, "Mercado", "EXPENSE");
-    const spent = await transaction(harness, person, {
-      cashbookId: book.id,
-      date: "2026-12-20",
-      amount: 87.35,
-      fromAccountId: bank.id,
-      toAccountId: food.id,
-      description: "Mercado Central",
-      status: "RECORDED",
-    });
-    const photo = Buffer.from("not-really-a-jpeg");
-    const attached = ReceiptAnswerSchema.parse(
-      await call(harness, person, "attach_receipt", {
-        transactionId: spent.id,
-        fileName: "nota.jpg",
-        contentType: "image/jpeg",
-        contentBase64: photo.toString("base64"),
-        readAmount: 87.35,
-        readDate: "2026-12-20",
-        readMerchant: "Mercado Central",
-      }),
-    );
-    expect(attached.receipt).toMatchObject({
-      readAmount: 87.35,
-      readDate: "2026-12-20",
-      readMerchant: "Mercado Central",
-    });
-    const kept = ReceiptContentAnswerSchema.parse(
-      await call(harness, person, "get_receipt", { receiptId: attached.receipt.id }),
-    );
-    expect(Buffer.from(kept.contentBase64, "base64").equals(photo)).toBe(true);
-    // Someone who does not open the cashbook neither reads the receipt nor attaches one.
-    expect(
-      refusal(
-        await call(harness, privateCall("person-2"), "get_receipt", { receiptId: attached.receipt.id }),
-      ),
-    )
-      .toBeDefined();
-    expect(
-      refusal(
-        await call(harness, privateCall("person-2"), "attach_receipt", {
-          transactionId: spent.id,
-          fileName: "x.jpg",
-          contentType: "image/jpeg",
-          contentBase64: photo.toString("base64"),
-        }),
-      ),
-    ).toBeDefined();
-    // The copy goes with the transaction.
-    await call(harness, person, "delete_transaction", { transactionId: spent.id });
-    expect(refusal(await call(harness, person, "get_receipt", { receiptId: attached.receipt.id })))
-      .toBeDefined();
-  });
-});
-
 describe("criterion 6: one currency in each cashbook", () =>
 {
   it("keeps dollars in a dollar cashbook, and no total mixes currencies", async () =>
@@ -461,67 +397,6 @@ describe("criterion 7: summaries and questions", () =>
       await call(harness, person, "offer_monthly_summary", { cashbookId: book.id }),
     );
     expect(answer.offered).toBe(false);
-  });
-});
-
-describe("criterion 8: the export", () =>
-{
-  it("returns every transaction of the cashbook in the period with its receipts, as a spreadsheet", async () =>
-  {
-    const book = await openedCashbook(harness, person, { owner: "ME", name: "Reembolso", currency: "BRL" });
-    const bank = await account(harness, person, book.id, "Banco", "MONEY");
-    const travel = await account(harness, person, book.id, "Viagem", "EXPENSE");
-    const trips = await account(harness, person, book.id, "Táxi", "EXPENSE", { parentAccountId: travel.id });
-    const taxi = await transaction(harness, person, {
-      cashbookId: book.id,
-      date: "2026-11-10",
-      amount: 32.5,
-      fromAccountId: bank.id,
-      toAccountId: trips.id,
-      description: "=cmd|' /C calc'!A0",
-      status: "RECORDED",
-    });
-    await transaction(harness, person, {
-      cashbookId: book.id,
-      date: "2026-11-20",
-      amount: 10,
-      fromAccountId: bank.id,
-      toAccountId: travel.id,
-      description: "Almoço, com vírgula",
-      status: "RECORDED",
-    });
-    await transaction(harness, person, {
-      cashbookId: book.id,
-      date: "2026-12-05",
-      amount: 99,
-      fromAccountId: bank.id,
-      toAccountId: travel.id,
-      description: "Fora do período",
-      status: "RECORDED",
-    });
-    await call(harness, person, "attach_receipt", {
-      transactionId: taxi.id,
-      fileName: "taxi.jpg",
-      contentType: "image/jpeg",
-      contentBase64: Buffer.from("x").toString("base64"),
-    });
-    const exported = ExportAnswerSchema.parse(
-      await call(harness, person, "export_cashbook", {
-        cashbookId: book.id,
-        from: "2026-11-01",
-        to: "2026-11-30",
-      }),
-    );
-    expect(exported.transactionCount).toBe(2);
-    expect(exported.receipts.map(({ fileName }) => fileName)).toEqual(["taxi.jpg"]);
-    const rows = exported.spreadsheet.split("\n");
-    expect(rows).toHaveLength(3);
-    expect(exported.spreadsheet).toContain("Viagem › Táxi");
-    expect(exported.spreadsheet).toContain("taxi.jpg");
-    expect(exported.spreadsheet).toContain("\"Almoço, com vírgula\"");
-    // A cell a spreadsheet would read as a formula stays text.
-    expect(exported.spreadsheet).toContain("'=cmd");
-    expect(exported.spreadsheet).not.toContain("Fora do período");
   });
 });
 

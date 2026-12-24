@@ -57,6 +57,45 @@ export interface ApplicationTransactionSaved
   readonly created: boolean;
 }
 
+/** The decision of work done while the original transaction is locked: refused, or what to write. */
+export interface LockedRefusal
+{
+  readonly kind: "REFUSED";
+  readonly refused: string;
+}
+
+export interface RefundToInsert
+{
+  readonly kind: "INSERT";
+  readonly transaction: NewFinanceTransaction;
+}
+
+export interface ChangeToWrite
+{
+  readonly kind: "UPDATE";
+  readonly transaction: FinanceTransaction;
+}
+
+export type RefundDecision = LockedRefusal | RefundToInsert;
+export type ChangeDecision = LockedRefusal | ChangeToWrite;
+
+/** What a refund came to: refused, or kept (created false when it was kept before). */
+export interface RefundKept extends ApplicationTransactionSaved
+{
+  readonly kind: "SAVED";
+}
+
+export type RefundSaved = LockedRefusal | RefundKept;
+
+/** What a change came to: refused, or the transaction as written. */
+export interface ChangeKept
+{
+  readonly kind: "SAVED";
+  readonly transaction: FinanceTransaction;
+}
+
+export type ChangeSaved = LockedRefusal | ChangeKept;
+
 export interface IFinanceRepository
 {
   listCashbooks(scope: FinanceScope, owners: CashbookOwners): Promise<readonly Cashbook[]>;
@@ -83,9 +122,24 @@ export interface IFinanceRepository
     scope: FinanceScope,
     transaction: NewFinanceTransaction,
   ): Promise<ApplicationTransactionSaved>;
+  /**
+   * Saves a refund in ONE transaction that locks the original first, so two refunds sent at once are decided one after the
+   * other, each seeing the one before. A refund already kept under its own id is returned as it is, without asking.
+   */
+  saveRefund(
+    scope: FinanceScope,
+    originalExternalId: string,
+    refundExternalId: string,
+    decide: (original: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => RefundDecision,
+  ): Promise<RefundSaved>;
+  /** Changes what the application sent in ONE transaction that locks it first, seeing the refunds made against it. */
+  changeSent(
+    scope: FinanceScope,
+    externalId: string,
+    decide: (found: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => ChangeDecision,
+  ): Promise<ChangeSaved>;
   getTransaction(scope: FinanceScope, transactionId: string): Promise<FinanceTransaction | null>;
   findByExternalId(scope: FinanceScope, externalId: string): Promise<FinanceTransaction | null>;
-  findRefunds(scope: FinanceScope, originalId: string): Promise<readonly FinanceTransaction[]>;
   updateTransaction(scope: FinanceScope, transaction: FinanceTransaction): Promise<void>;
   /** One card bill confirmed, all or nothing: the purchases that enter, and the scheduled ones that become recorded. */
   applyCardBill(

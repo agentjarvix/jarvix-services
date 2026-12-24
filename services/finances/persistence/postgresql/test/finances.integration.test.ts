@@ -332,3 +332,56 @@ it("gives the runtime login no more than the tables and no way to lift the isola
   await expect(runtime.query("DROP TABLE public.cashbook")).rejects.toThrow();
   await expect(runtime.query("SET ROLE finances_owner")).rejects.toThrow();
 });
+
+it("decides refunds sent at the same time one after the other, so together they never exceed the payment", async () =>
+{
+  const { cashbook, bank, income } = await world("Estornos");
+  await finances.saveApplicationTransaction(
+    scope,
+    transaction(cashbook.id, {
+      status: "RECORDED",
+      origin: "APPLICATION",
+      externalId: "pay-r",
+      fromAccountId: income.id,
+      toAccountId: bank.id,
+      amountCents: 10000,
+    }),
+  );
+  const refund = (id: string, amountCents: number) =>
+    finances.saveRefund(scope, "pay-r", id, (original, refunds) =>
+    {
+      const given = refunds.reduce((total, { amountCents: cents }) => total + cents, 0);
+      if (original === null || amountCents > original.amountCents - given)
+      {
+        return { kind: "REFUSED", refused: "more" };
+      }
+      return {
+        kind: "INSERT",
+        transaction: transaction(cashbook.id, {
+          status: "RECORDED",
+          origin: "APPLICATION",
+          externalId: id,
+          refundOfId: original.id,
+          fromAccountId: bank.id,
+          toAccountId: income.id,
+          amountCents,
+        }),
+      };
+    });
+  const results = await Promise.all(
+    Array.from({ length: 6 }, (_, index) => refund(`refund-${String(index)}`, 3000)),
+  );
+  expect(results.filter(({ kind }) => kind === "SAVED")).toHaveLength(3);
+  expect(results.filter(({ kind }) => kind === "REFUSED")).toHaveLength(3);
+  const kept = await finances.findTransactions(scope, cashbook.id, { limit: 20 });
+  expect(
+    kept.filter(({ refundOfId }) => refundOfId !== null).reduce(
+      (total, { amountCents }) => total + amountCents,
+      0,
+    ),
+  )
+    .toBe(9000);
+  // The same refund sent again is the one kept.
+  const again = await refund("refund-0", 3000);
+  expect(again.kind === "SAVED" && again.created).toBe(false);
+});

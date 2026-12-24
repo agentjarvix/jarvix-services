@@ -3,12 +3,8 @@ import {
   AccountViewSchema,
   AmountSchema,
   CashbookViewSchema,
-  ReceiptViewSchema,
   TransactionViewSchema,
 } from "./finance-views.ts";
-
-/** A receipt's copy is at most this many bytes. */
-export const maximumReceiptBytes = 10 * 1024 * 1024;
 
 export const IdSchema = z.uuid();
 export const DateSchema = z.iso.date();
@@ -105,16 +101,6 @@ export const FindTransactionsInputSchema = z.strictObject({
   text: z.string().trim().min(1).nullable().optional(),
 });
 
-export const AttachReceiptInputSchema = z.strictObject({
-  transactionId: IdSchema,
-  fileName: z.string().trim().min(1).max(200),
-  contentType: z.string().trim().min(1).max(100),
-  contentBase64: z.string().min(1).max(Math.ceil(maximumReceiptBytes * 4 / 3) + 4),
-  readAmount: AmountSchema.nullable().optional(),
-  readDate: DateSchema.nullable().optional(),
-  readMerchant: z.string().trim().min(1).max(200).nullable().optional(),
-});
-
 export const GetBalancesInputSchema = z.strictObject({
   cashbookId: IdSchema,
   from: DateSchema.nullable().optional(),
@@ -123,8 +109,6 @@ export const GetBalancesInputSchema = z.strictObject({
 
 export const MonthlySummaryInputSchema = z.strictObject({ cashbookId: IdSchema, month: MonthSchema });
 export const CashbookIdInputSchema = z.strictObject({ cashbookId: IdSchema });
-export const ExportInputSchema = z.strictObject({ cashbookId: IdSchema, from: DateSchema, to: DateSchema });
-export const ReceiptIdInputSchema = z.strictObject({ receiptId: IdSchema });
 
 const BillPurchaseSchema = z.strictObject({
   date: DateSchema,
@@ -232,16 +216,6 @@ export const DeletedOutputSchema = z.strictObject({
   deleted: z.boolean().optional(),
   refused: RefusedSchema,
 });
-export const ReceiptOutputSchema = z.strictObject({
-  receipt: ReceiptViewSchema.optional(),
-  refused: RefusedSchema,
-});
-export const ReceiptContentOutputSchema = z.strictObject({
-  receipt: ReceiptViewSchema.optional(),
-  contentBase64: z.string().optional(),
-  refused: RefusedSchema,
-});
-
 export const BalancesOutputSchema = z.strictObject({
   currency: z.string().optional(),
   accounts: z.array(z.strictObject({ account: AccountViewSchema, amount: z.number() })).optional(),
@@ -266,15 +240,6 @@ export const MonthlySummaryOutputSchema = z.strictObject({
 export const SummaryOfferOutputSchema = z.strictObject({
   offered: z.boolean().optional(),
   month: z.string().optional(),
-  refused: RefusedSchema,
-});
-
-export const ExportOutputSchema = z.strictObject({
-  fileName: z.string().optional(),
-  contentType: z.string().optional(),
-  spreadsheet: z.string().optional(),
-  transactionCount: z.int().optional(),
-  receipts: z.array(ReceiptViewSchema).optional(),
   refused: RefusedSchema,
 });
 

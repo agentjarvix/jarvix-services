@@ -4,6 +4,7 @@ import { matchBillPurchases } from "../src/domain/services/finance/card-bill-mat
 import { billDueDateFor, consecutiveBillDueDates } from "../src/domain/services/finance/card-bill.ts";
 import { addMonths, lastDayOfMonth } from "../src/domain/services/finance/local-date.ts";
 import { hasCentsPrecision, toCents } from "../src/domain/services/finance/money.ts";
+import { refundableCents, refundedCents } from "../src/domain/services/finance/refunds.ts";
 
 it("puts a purchase in the bill that closes after it, due on the bill's day", () =>
 {
@@ -93,4 +94,16 @@ it("matches an installment once, even for two equal purchases", () =>
     [],
   );
   expect(matches.map(({ kind }) => kind)).toEqual(["INSTALLMENT", "NEW"]);
+});
+
+it("lets a payment be given back only up to what was not given back yet", () =>
+{
+  const payment = recorded("p", "2026-11-20", 10000, "Mensalidade");
+  const refund = (id: string, amountCents: number, status: FinanceTransaction["status"] = "RECORDED") =>
+    recorded(id, "2026-12-10", amountCents, "Reembolso", status);
+  expect(refundableCents(payment, [])).toBe(10000);
+  expect(refundableCents(payment, [refund("a", 3000), refund("b", 4000)])).toBe(3000);
+  // A cancelled refund gave nothing back.
+  expect(refundableCents(payment, [refund("a", 3000), refund("b", 4000, "CANCELLED")])).toBe(7000);
+  expect(refundedCents([refund("a", 3000), refund("b", 4000)])).toBe(7000);
 });

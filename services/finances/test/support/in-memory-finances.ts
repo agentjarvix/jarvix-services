@@ -12,9 +12,13 @@ import type {
   AccountFlow,
   ApplicationTransactionSaved,
   CashbookOwners,
+  ChangeDecision,
+  ChangeSaved,
   FinanceScope,
   IFinanceRepository,
   Period,
+  RefundDecision,
+  RefundSaved,
   TransactionFilter,
 } from "../../src/domain/repositories/finance/i-finance-repository.ts";
 import { opens } from "../../src/domain/services/finance/cashbook-audience.ts";
@@ -139,6 +143,45 @@ export class InMemoryFinances implements IFinanceRepository
     return Promise.resolve({ transaction: created, created: true });
   }
 
+  saveRefund(
+    scope: FinanceScope,
+    originalExternalId: string,
+    refundExternalId: string,
+    decide: (original: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => RefundDecision,
+  ): Promise<RefundSaved>
+  {
+    const transactions = this.tenant(scope).transactions;
+    const again = transactions.find(({ externalId }) => externalId === refundExternalId);
+    if (again !== undefined) return Promise.resolve({ kind: "SAVED", transaction: again, created: false });
+    const original = transactions.find(({ externalId }) => externalId === originalExternalId) ?? null;
+    const decision = decide(
+      original,
+      original === null ? [] : transactions.filter(({ refundOfId }) => refundOfId === original.id),
+    );
+    if (decision.kind === "REFUSED") return Promise.resolve(decision);
+    const created: FinanceTransaction = { ...decision.transaction, id: randomUUID() };
+    transactions.push(created);
+    return Promise.resolve({ kind: "SAVED", transaction: created, created: true });
+  }
+
+  changeSent(
+    scope: FinanceScope,
+    externalId: string,
+    decide: (found: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => ChangeDecision,
+  ): Promise<ChangeSaved>
+  {
+    const transactions = this.tenant(scope).transactions;
+    const found = transactions.find((candidate) => candidate.externalId === externalId) ?? null;
+    const decision = decide(
+      found,
+      found === null ? [] : transactions.filter(({ refundOfId }) => refundOfId === found.id),
+    );
+    if (decision.kind === "REFUSED") return Promise.resolve(decision);
+    const index = transactions.findIndex(({ id }) => id === decision.transaction.id);
+    if (index >= 0) transactions[index] = decision.transaction;
+    return Promise.resolve({ kind: "SAVED", transaction: decision.transaction });
+  }
+
   getTransaction(scope: FinanceScope, transactionId: string): Promise<FinanceTransaction | null>
   {
     return Promise.resolve(this.tenant(scope).transactions.find(({ id }) => id === transactionId) ?? null);
@@ -148,13 +191,6 @@ export class InMemoryFinances implements IFinanceRepository
   {
     return Promise.resolve(
       this.tenant(scope).transactions.find((found) => found.externalId === externalId) ?? null,
-    );
-  }
-
-  findRefunds(scope: FinanceScope, originalId: string): Promise<readonly FinanceTransaction[]>
-  {
-    return Promise.resolve(
-      this.tenant(scope).transactions.filter(({ refundOfId }) => refundOfId === originalId),
     );
   }
 

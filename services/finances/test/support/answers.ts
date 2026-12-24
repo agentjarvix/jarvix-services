@@ -21,16 +21,6 @@ export const SavedBillAnswerSchema = z.looseObject({
 
 export const NeedsReminderAnswerSchema = z.looseObject({ needsReminder: z.boolean() });
 
-export const ReceiptAnswerSchema = z.looseObject({
-  receipt: z.looseObject({
-    id: z.string(),
-    readAmount: z.number().nullable(),
-    readDate: z.string().nullable(),
-    readMerchant: z.string().nullable(),
-  }),
-});
-
-export const ReceiptContentAnswerSchema = z.looseObject({ contentBase64: z.string() });
 export const CurrencyAnswerSchema = z.looseObject({ currency: z.string() });
 
 const CategoryTotalSchema = z.looseObject({ category: NamedOnly, total: z.number() });
@@ -45,12 +35,6 @@ export const SummaryAnswerSchema = z.looseObject({
 });
 
 export const OfferAnswerSchema = z.looseObject({ offered: z.boolean(), month: z.string().optional() });
-
-export const ExportAnswerSchema = z.looseObject({
-  spreadsheet: z.string(),
-  transactionCount: z.int(),
-  receipts: z.array(z.looseObject({ fileName: z.string() })),
-});
 
 export const CardBillPlanAnswerSchema = z.looseObject({
   total: z.number(),

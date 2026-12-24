@@ -172,6 +172,62 @@ describe("criterion 15: a payment undone, and a refund", () =>
   });
 });
 
+describe("criterion 15, the sum rule: refunds together never exceed the payment", () =>
+{
+  const refund = (externalId: string, amount: number) =>
+    call(harness, application, "refund_transaction", {
+      originalExternalId: "pay-s",
+      externalId,
+      date: "2026-12-10",
+      amount,
+    }, "APPLICATION");
+
+  it("refuses the refund that, with the ones before it, would give back more than was paid", async () =>
+  {
+    const world = await tenantWorld("Academia soma");
+    await send(world, "pay-s", "2026-11-20", 100);
+    expect(refusal(await refund("r1", 60))).toBeUndefined();
+    expect(refusal(await refund("r2", 50))).toBeDefined();
+    expect(refusal(await refund("r3", 40))).toBeUndefined();
+    expect(refusal(await refund("r4", 1))).toBeDefined();
+    expect((await balances(harness, manager, world.book.id)).get("Banco")).toBe(0);
+  });
+
+  it("refuses lowering what the application sent below what was already given back", async () =>
+  {
+    const world = await tenantWorld("Academia soma 2");
+    await send(world, "pay-s2", "2026-11-20", 100);
+    await call(harness, application, "refund_transaction", {
+      originalExternalId: "pay-s2",
+      externalId: "r-s2",
+      date: "2026-12-10",
+      amount: 60,
+    }, "APPLICATION");
+    expect(
+      refusal(
+        await call(
+          harness,
+          application,
+          "change_sent_transaction",
+          { externalId: "pay-s2", amount: 50 },
+          "APPLICATION",
+        ),
+      ),
+    ).toBeDefined();
+    expect(
+      refusal(
+        await call(
+          harness,
+          application,
+          "change_sent_transaction",
+          { externalId: "pay-s2", amount: 60 },
+          "APPLICATION",
+        ),
+      ),
+    ).toBeUndefined();
+  });
+});
+
 describe("criterion 16: a person changes only the category of what the application sent", () =>
 {
   it("changes the category, and is refused when changing its amount, date or anything else", async () =>

@@ -13,9 +13,13 @@ import type {
   AccountFlow,
   ApplicationTransactionSaved,
   CashbookOwners,
+  ChangeDecision,
+  ChangeSaved,
   FinanceScope,
   IFinanceRepository,
   Period,
+  RefundDecision,
+  RefundSaved,
   TransactionFilter,
 } from "../../../domain/repositories/finance/i-finance-repository.ts";
 import type { DB } from "../generated/database.ts";
@@ -323,6 +327,45 @@ export class PostgreSqlFinances implements IFinanceRepository
     });
   }
 
+  saveRefund(
+    scope: FinanceScope,
+    originalExternalId: string,
+    refundExternalId: string,
+    decide: (original: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => RefundDecision,
+  ): Promise<RefundSaved>
+  {
+    return inScope(this.database, scope, async (database) =>
+    {
+      // The original is locked until this transaction ends: a refund sent at the same time waits, then sees this one.
+      const original = await lockedByExternalId(database, originalExternalId);
+      const again = await database.selectFrom("financeTransaction").select(transactionColumns)
+        .where("externalId", "=", refundExternalId).executeTakeFirst();
+      if (again !== undefined) return { kind: "SAVED", transaction: transactionOf(again), created: false };
+      const decision = decide(original, original === null ? [] : await refundsOf(database, original.id));
+      if (decision.kind === "REFUSED") return decision;
+      const [inserted] = await insertAll(database, [decision.transaction]);
+      if (inserted === undefined) throw new Error("The refund was not kept");
+      return { kind: "SAVED", transaction: inserted, created: true };
+    });
+  }
+
+  changeSent(
+    scope: FinanceScope,
+    externalId: string,
+    decide: (found: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => ChangeDecision,
+  ): Promise<ChangeSaved>
+  {
+    return inScope(this.database, scope, async (database) =>
+    {
+      const found = await lockedByExternalId(database, externalId);
+      const decision = decide(found, found === null ? [] : await refundsOf(database, found.id));
+      if (decision.kind === "REFUSED") return decision;
+      await database.updateTable("financeTransaction").set(newTransactionValues(decision.transaction))
+        .where("id", "=", decision.transaction.id).execute();
+      return { kind: "SAVED", transaction: decision.transaction };
+    });
+  }
+
   getTransaction(scope: FinanceScope, transactionId: string): Promise<FinanceTransaction | null>
   {
     return inScope(this.database, scope, async (transaction) =>
@@ -341,17 +384,6 @@ export class PostgreSqlFinances implements IFinanceRepository
         .where("externalId", "=", externalId).executeTakeFirst();
       return row === undefined ? null : transactionOf(row);
     });
-  }
-
-  findRefunds(scope: FinanceScope, originalId: string): Promise<readonly FinanceTransaction[]>
-  {
-    return inScope(
-      this.database,
-      scope,
-      async (transaction) =>
-        (await transaction.selectFrom("financeTransaction").select(transactionColumns)
-          .where("refundOfId", "=", originalId).orderBy("id").execute()).map(transactionOf),
-    );
   }
 
   async updateTransaction(scope: FinanceScope, changed: FinanceTransaction): Promise<void>
@@ -534,6 +566,23 @@ const receiptSummaryColumns = [
   sql<string | null>`read_date::text`.as("readDate"),
   "readMerchant",
 ] as const;
+
+/** The transaction the application sent under an id, locked for this transaction's life, or null. */
+async function lockedByExternalId(
+  database: Kysely<DB>,
+  externalId: string,
+): Promise<FinanceTransaction | null>
+{
+  const row = await database.selectFrom("financeTransaction").select(transactionColumns)
+    .where("externalId", "=", externalId).forUpdate().executeTakeFirst();
+  return row === undefined ? null : transactionOf(row);
+}
+
+async function refundsOf(database: Kysely<DB>, originalId: string): Promise<readonly FinanceTransaction[]>
+{
+  return (await database.selectFrom("financeTransaction").select(transactionColumns)
+    .where("refundOfId", "=", originalId).execute()).map(transactionOf);
+}
 
 async function insertAll(
   database: Kysely<DB>,

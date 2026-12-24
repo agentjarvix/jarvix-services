@@ -2,12 +2,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { IFinanceRepository } from "../../domain/repositories/finance/i-finance-repository.ts";
 import { CardBillOperations } from "../../domain/services/finance/card-bill-operations.ts";
 import type { CashbookAudience } from "../../domain/services/finance/cashbook-audience.ts";
-import { transactionsCsv } from "../../domain/services/finance/export-csv.ts";
 import { type CategoryTotal, FinanceOperations } from "../../domain/services/finance/finance-operations.ts";
 import { fromCents } from "../../domain/services/finance/money.ts";
 import {
   AccountOutputSchema,
-  AttachReceiptInputSchema,
   BalancesOutputSchema,
   CardBillPlanOutputSchema,
   CashbookIdInputSchema,
@@ -17,19 +15,13 @@ import {
   ChangeCategoryInputSchema,
   ConfirmCardBillInputSchema,
   DeletedOutputSchema,
-  ExportInputSchema,
-  ExportOutputSchema,
   FindTransactionsInputSchema,
   GetBalancesInputSchema,
-  maximumReceiptBytes,
   MonthlySummaryInputSchema,
   MonthlySummaryOutputSchema,
   NoInputSchema,
   PayBillInputSchema,
   PlanCardBillInputSchema,
-  ReceiptContentOutputSchema,
-  ReceiptIdInputSchema,
-  ReceiptOutputSchema,
   RecordInstallmentsInputSchema,
   SaveAccountInputSchema,
   SaveCashbookInputSchema,
@@ -45,7 +37,6 @@ import {
   answered,
   cashbookView,
   cents,
-  receiptView,
   type Refused,
   transactionView,
 } from "./finance-views.ts";
@@ -301,34 +292,6 @@ export function registerFinanceTools(
           }),
         ))));
 
-  server.registerTool("attach_receipt", {
-    description:
-      "Keep the photo of a receipt or invoice with a transaction, with the amount, date and merchant read from it. The service keeps its own copy for as long as the transaction lives.",
-    inputSchema: AttachReceiptInputSchema,
-    outputSchema: ReceiptOutputSchema,
-  }, (input) =>
-    sized(log, "attach_receipt", () =>
-      withPerson(audience, async (opened) =>
-      {
-        const content = Buffer.from(input.contentBase64, "base64");
-        if (content.byteLength === 0 || content.byteLength > maximumReceiptBytes)
-        {
-          return { refused: "A receipt is from 1 byte to 10 MiB." };
-        }
-        return answered(
-          await operations.attachReceipt(opened, {
-            transactionId: input.transactionId,
-            fileName: input.fileName,
-            contentType: input.contentType,
-            content,
-            ...(input.readAmount == null ? {} : { readAmountCents: cents(input.readAmount) }),
-            ...(input.readDate == null ? {} : { readDate: input.readDate }),
-            ...(input.readMerchant == null ? {} : { readMerchant: input.readMerchant }),
-          }),
-          (receipt) => ({ receipt: receiptView(receipt) }),
-        );
-      })));
-
   server.registerTool("get_balances", {
     description:
       "How much each account and category holds, computed from the recorded transactions, for all time or a period: money kept, money owed, what came in by income category, what went out by expense category. Answers \"quanto tenho na conta?\" and \"quanto gastei com mercado em novembro?\".",
@@ -396,48 +359,6 @@ export function registerFinanceTools(
               answered(await operations.offerMonthlySummary(opened, input.cashbookId), (offer) => ({
                 offered: offer.offered,
                 ...(offer.month === undefined ? {} : { month: offer.month }),
-              })),
-          ),
-      ),
-  );
-
-  server.registerTool("export_cashbook", {
-    description:
-      "Export the transactions of a cashbook in a period as a spreadsheet (CSV), for a reimbursement or an accountant, with the names of their receipts; fetch each receipt's copy with get_receipt.",
-    inputSchema: ExportInputSchema,
-    outputSchema: ExportOutputSchema,
-  }, (input) =>
-    sized(log, "export_cashbook", () =>
-      withPerson(audience, async (opened) =>
-        answered(
-          await operations.export(opened, input.cashbookId, { from: input.from, to: input.to }),
-          ({ cashbook, transactions, receipts, accounts }) => ({
-            fileName: `${cashbook.name}-${input.from}-${input.to}.csv`,
-            contentType: "text/csv",
-            spreadsheet: transactionsCsv(cashbook.currency, transactions, accounts, receipts),
-            transactionCount: transactions.length,
-            receipts: receipts.map(receiptView),
-          }),
-        ))));
-
-  server.registerTool(
-    "get_receipt",
-    {
-      description: "The kept copy of a receipt, as base64, for an export or to show it again.",
-      inputSchema: ReceiptIdInputSchema,
-      outputSchema: ReceiptContentOutputSchema,
-    },
-    (input) =>
-      sized(
-        log,
-        "get_receipt",
-        () =>
-          withPerson(
-            audience,
-            async (opened) =>
-              answered(await operations.openReceipt(opened, input.receiptId), (receipt) => ({
-                receipt: receiptView(receipt),
-                contentBase64: Buffer.from(receipt.content).toString("base64"),
               })),
           ),
       ),
