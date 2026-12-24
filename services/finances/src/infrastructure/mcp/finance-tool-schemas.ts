@@ -1,8 +1,10 @@
+import { McpFileSchema } from "@jarvix/sdk/mcp";
 import { z } from "zod";
 import {
   AccountViewSchema,
   AmountSchema,
   CashbookViewSchema,
+  ReceiptViewSchema,
   SignedAmountSchema,
   TransactionViewSchema,
 } from "./finance-views.ts";
@@ -272,5 +274,39 @@ export const CardBillPlanOutputSchema = z.strictObject({
     candidateIds: z.array(z.uuid()).optional(),
   })).optional(),
   unclear: z.array(z.int()).optional(),
+  refused: RefusedSchema,
+});
+
+export const AttachReceiptInputSchema = z.strictObject({
+  transactionId: IdSchema,
+  file: McpFileSchema.describe(
+    "The photo or PDF of the receipt, which the client fills in from the file the person sent.",
+  ),
+  readAmount: AmountSchema.nullable().optional().describe(
+    "The amount read from the receipt, when it was read.",
+  ),
+  readDate: DateSchema.nullable().optional().describe("The date read from the receipt, when it was read."),
+  readMerchant: z.string().trim().min(1).max(200).nullable().optional().describe(
+    "The merchant read from the receipt, when it was read.",
+  ),
+});
+export const ReceiptIdInputSchema = z.strictObject({ receiptId: IdSchema });
+export const ExportCashbookInputSchema = z.strictObject({
+  cashbookId: IdSchema,
+  from: DateSchema.describe("The first day of the period."),
+  to: DateSchema.describe("The last day of the period."),
+  locale: z.string().trim().min(2).max(35).nullable().optional().describe(
+    "The person's language, such as pt-BR, for the titles of the spreadsheet. English when it is not one of pt, es or en.",
+  ),
+});
+// The file is in the result's content, never in these outputs: a client that does not take it apart would show the
+// model the whole file.
+export const ReceiptOutputSchema = z.strictObject({
+  receipt: ReceiptViewSchema.optional(),
+  refused: RefusedSchema,
+});
+export const ExportOutputSchema = z.strictObject({
+  fileName: z.string().optional(),
+  receipts: z.number().int().optional().describe("How many receipt files the archive holds."),
   refused: RefusedSchema,
 });

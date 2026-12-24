@@ -14,6 +14,7 @@ import type { IFinanceRepository } from "../../domain/repositories/finance/i-fin
 import type { IReceiptStorage } from "../../domain/repositories/finance/i-receipt-storage.ts";
 import type { ISpreadsheetWriter } from "../../domain/repositories/finance/i-spreadsheet-writer.ts";
 import { registerApplicationFinanceTools } from "./finance-application-tools.ts";
+import { registerFinanceFileTools } from "./finance-file-tools.ts";
 import { registerFinanceTools } from "./finance-tools.ts";
 import { financesAudience } from "./finances-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
@@ -68,7 +69,9 @@ export function createFinancesMcpServer(
     }, tools);
     return server;
   }
-  registerFinanceTools(server, financesAudience(caller), tools);
+  const audience = financesAudience(caller);
+  registerFinanceTools(server, audience, tools);
+  registerFinanceFileTools(server, audience, tools);
   return server;
 }
 
@@ -128,7 +131,11 @@ async function answer(
   // Stateless: one server and one transport for each call, so nothing from one person reaches another's call.
   const server = createFinancesMcpServer(caller, dependencies, surface);
   // Without a session id generator the transport keeps no session.
-  const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+  const transport = new StreamableHTTPServerTransport({
+    enableJsonResponse: true,
+    // A file travels as base64, a third larger than itself; the SDK refuses more than 4 MiB unless it is told.
+    maxRequestBodySize: 2 * dependencies.fileLimitBytes,
+  });
   response.on("close", () =>
   {
     void transport.close();
