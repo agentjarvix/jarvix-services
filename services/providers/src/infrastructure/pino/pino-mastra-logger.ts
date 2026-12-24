@@ -6,7 +6,7 @@ export class PinoMastraLogger extends MastraLogger
 {
   constructor(private readonly logger: Logger)
   {
-    super({ name: "ingester" });
+    super({ name: "providers" });
   }
 
   debug(message: string, ...arguments_: unknown[]): void
