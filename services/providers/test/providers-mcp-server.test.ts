@@ -24,6 +24,9 @@ const cityId = "0199d000-0000-7000-8000-000000000011";
 const personId = "0199d000-0000-7000-8000-0000000000a1";
 const closedForTenantA = "019b1000-0000-7000-8000-0000000000aa";
 const closedForTenantB = "019b1000-0000-7000-8000-0000000000bb";
+const refusedProvider = "019b1000-0000-7000-8000-0000000000cc";
+const refusedWork = "0199e000-0000-7000-8000-000000000001";
+const otherWork = "0199e000-0000-7000-8000-000000000002";
 
 const city: CityRegion = {
   id: cityId,
@@ -82,12 +85,13 @@ beforeAll(async () =>
       return Promise.resolve();
     },
     preferences: () => Promise.resolve({ preferredProviderIds: [], avoidedProviderIds: [] }),
-    read: (scope) =>
+    read: (scope, _requester, _groupId, workReference) =>
       Promise.resolve({
         contributions: new Map(),
         anonymous: new Map(),
         closedProviderIds: historyOf(scope),
-        refusedProviderIds: [],
+        // A refusal belongs to its work: only a search of that work reads it.
+        refusedProviderIds: workReference === refusedWork ? [refusedProvider] : [],
       }),
   };
   let scope: ProviderHistoryScope = { applicationId: "", tenantId: "" };
@@ -107,10 +111,10 @@ beforeAll(async () =>
     },
     history: {
       ...history,
-      read: (readScope, requester, groupId, caseReference) =>
+      read: (readScope, requester, groupId, workReference) =>
       {
         scope = readScope;
-        return history.read(readScope, requester, groupId, caseReference);
+        return history.read(readScope, requester, groupId, workReference);
       },
     },
     live: {
@@ -367,4 +371,13 @@ it("refuses to record a Channel answer for a Provider the catalog does not hold,
   });
   expect(result.isError).toBe(true);
   await client.close();
+});
+
+it("leaves a Provider that refused a work out of that work's searches only, the work coming from the call's header", async () =>
+{
+  searches.length = 0;
+  await callSearch({ ...viaEnvoy, "x-envoy-work": refusedWork });
+  await callSearch({ ...viaEnvoy, "x-envoy-work": otherWork });
+  await callSearch(viaEnvoy);
+  expect(searches.map(({ avoided }) => avoided.includes(refusedProvider))).toEqual([true, false, false]);
 });
