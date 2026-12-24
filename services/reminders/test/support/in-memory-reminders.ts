@@ -119,7 +119,19 @@ export class InMemoryReminders implements IReminderRepository
     if (found === null) throw new Error("The Reminder is not available to these owners");
     const done = new Reminder({ ...found.reminder.toJSON(), completedAt: new Date().toISOString() });
     this.tenant(scope).reminders.set(done.id, done);
-    return { reminder: done, next: null };
+    // Only a daily recurrence has a next occurrence here; what the store computes for each kind is proved on PostgreSQL.
+    const { recurrence, dueDate } = done;
+    if (recurrence?.frequency !== "DAILY" || dueDate === null) return { reminder: done, next: null };
+    const day = new Date(`${dueDate}T00:00:00Z`);
+    day.setUTCDate(day.getUTCDate() + recurrence.interval);
+    const next = new Reminder({
+      ...done.toJSON(),
+      id: randomUUID(),
+      dueDate: day.toISOString().slice(0, 10),
+      completedAt: null,
+    });
+    this.tenant(scope).reminders.set(next.id, next);
+    return { reminder: done, next };
   }
 
   async delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>
