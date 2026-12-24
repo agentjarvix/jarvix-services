@@ -1,0 +1,127 @@
+---
+id: e3dc3875-3aba-4bd7-84ed-3aaabba111a3
+title: Finances
+status: ready
+---
+# Finances
+
+## Purpose and authority
+
+The finances service records the money that comes in and goes out for a Person, a
+Group or a tenant, such as a gym. It answers questions about it, summarizes it and
+exports it, including for reimbursement. The model follows Bkper: every movement goes
+from one finance account to another, and balances are always computed from the
+movements. The user never sees accounting terms.
+
+The service keeps the cashbooks, the transactions and the balances, and offers its
+functions through MCP. Envoy talks with people: it understands what they say by text,
+audio, photo or PDF, asks what is missing and calls the service. An application without
+Envoy may use the service too.
+
+[Jarvix Services](jarvix-services.spec.md) owns what every service shares, such as
+access, tenants and notices. [Reminders](reminders.spec.md) owns bill reminders and
+routines.
+
+The first version only keeps control of the money. It is built after the services' MCP
+door, the access check and the move of Reminders, and production does not wait for it to
+change from the current Jarvix to Envoy.
+
+## Decided
+
+### Words the user sees
+
+| Model | User sees | Examples |
+| --- | --- | --- |
+| Cashbook | caixa | caixa da casa, caixa pessoal, caixa da empresa |
+| Finance account where money is kept or owed | conta | Nubank, dinheiro, cartão de crédito, cartão da empresa |
+| Finance account that classifies income or expense | categoria, entrada or saída | salário, mercado, combustível |
+| Debt on a card | fatura | fatura de dezembro |
+
+### Cashbooks
+
+- A Cashbook belongs to a Person, to a Group or to the tenant itself, and has one
+  currency. Envoy chooses it by context ("cartão da empresa" goes to the company
+  cashbook, "mercado" to the family Group's) and asks only when it is ambiguous.
+- A purchase in another currency goes to a Cashbook in that currency; a Person who
+  buys in dollars in Paraguay has a dollar cashbook. Money changed between
+  currencies leaves one Cashbook and enters the other.
+
+### Finance accounts and transactions
+
+- A finance account is a money account (bank, cash, amount to receive), a debt
+  account (credit card, loan, amount to pay), an income category or an expense
+  category. Categories may have subcategories ("Carro › Combustível").
+- A Transaction has a date, an amount, a from-account, a to-account, a description,
+  tags and attachments. Examples: salary is income → bank; a card purchase is card →
+  expense; paying the card bill is bank → card; a transfer is bank → bank.
+- From what the Person says, Envoy fills the accounts using the Cashbook's history
+  and asks only when unsure. Until then the Transaction is a draft and counts in no
+  balance.
+- Accounts and categories are created as needed, with plain names.
+
+### Installments, bills and receipts
+
+- **Installments:** "10x de 300" becomes ten scheduled expenses of 300, one in each
+  card bill, so each month shows what is committed.
+- **Bills:** a bill with a due date ("condomínio de 800 vence dia 10") becomes a
+  scheduled expense and gets a [Reminder](reminders.spec.md) before it is due. When
+  the Person says it was paid, it becomes a recorded expense.
+- **Receipts:** a receipt or invoice photo is read for amount, date and merchant,
+  confirmed when unsure, and kept on the Transaction. The service keeps its own copy, so
+  the receipt lasts as long as the Transaction.
+
+### Card bill in PDF
+
+- A Person sends the PDF of a card bill, and its purchases enter the Cashbook.
+- Before anything is recorded, Envoy shows the total and asks for an OK. Without it,
+  nothing is recorded.
+- A purchase that the Person had already told does not enter twice. Neither does an
+  installment already scheduled for that bill: it becomes a recorded expense. When it is
+  not clear whether two purchases are the same, Envoy asks.
+
+### Questions, summaries and export
+
+- Envoy answers questions such as "quanto gastei com mercado em novembro?" and "quanto
+  tenho na conta?" from computed balances.
+- **Monthly summary:** income and expenses by category for the month. Envoy offers
+  it once, at the end of the first month with Transactions; if accepted, it becomes a
+  monthly recurring Reminder. It can always be asked for.
+- **Export:** a Cashbook's Transactions for a period, with their receipts, as a
+  spreadsheet, for reimbursement or for an accountant.
+- Changing, deleting and correcting happen in conversation.
+
+## Acceptance criteria
+
+1. "Gastei 50 no almoço com o cartão da empresa" records a 50 expense from the company
+   card to a meal category in the company cashbook; an ambiguous request makes Envoy
+   ask.
+2. A draft never changes a balance; a recorded Transaction always does, and balances
+   are never stored apart from Transactions.
+3. "Comprei a geladeira em 10x de 300" creates ten scheduled 300 expenses in ten
+   consecutive card bills.
+4. A bill with a due date gets a Reminder before it is due and becomes a recorded
+   expense when the Person says it was paid.
+5. A receipt photo yields amount, date and merchant on the Transaction, with the
+   photo attached.
+6. A purchase in dollars is recorded in a dollar cashbook; no total mixes currencies.
+7. The monthly summary is offered once and then sent only if accepted; questions
+   about any period are answered from the Transactions.
+8. Exporting a period returns every Transaction of the Cashbook in that period with
+   its receipts.
+9. No message shows accounting terms such as debit, credit, asset or liability.
+10. A Group's Cashbooks are visible to the Group's members only, and a Person's
+    Cashbooks only to that Person.
+11. The PDF of a card bill shows its total and asks for an OK; with it, every purchase of
+    the bill is in the Cashbook, and without it nothing changes.
+12. A bill that has a purchase already told, or an installment already scheduled, adds
+    neither of them again.
+
+## Decisions to make
+
+- Who sees and changes a Cashbook of the tenant itself.
+
+## Non-goals
+
+Bank or card integration; bank statement import; charging, Pix and confirming payments,
+which stay in the application for now; autonomous payments; budgets and goals;
+investments; tax returns and bookkeeping.

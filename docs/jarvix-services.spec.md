@@ -86,7 +86,10 @@ services own subjects: their data, rules and functions.
   works for any application, even one that does not use Envoy, and never speaks on behalf
   of a customer by itself.
 - Charging, generating a Pix and confirming a payment belong to the finances service or
-  to the application, never to Envoy.
+  to the application, never to Envoy. For now they stay in the application.
+- The finances service comes after the MCP door, the access check and the move of
+  reminders. Its first version only keeps control of the money, as in
+  `docs/finances.spec.md`. Production does not wait for it to change.
 - Their code lives in a repository of its own, `jarvix-services`. It is open to pull
   requests, as `jarvix-capabilities` is. It starts private and opens together with Envoy,
   under the same license.
@@ -95,7 +98,7 @@ services own subjects: their data, rules and functions.
 
 ## Decisions to make
 
-- The services of the first version, one by one, and what each one does.
+- Other services of the first version, besides cities, providers, reminders and finances.
 - Where each service runs in production, before its first deploy.
 - What the services need to be offered as infrastructure to others, such as signing up,
   charging and availability, before they open to them.
@@ -104,11 +107,11 @@ services own subjects: their data, rules and functions.
 
 They limit the options. They are not decisions. Checked in December 2026.
 
-- The current Jarvix has Reminders and Provider Search done. Their specifications are in
-  `jarvix-assistant/docs/product`. Reminders already has lists, assignees, due dates,
-  alerts and recurrence.
-- Finances, `jarvix-assistant/docs/product/finances.spec.md`, is specified and marked
-  ready. No finance code was found in the agent or in the SDK.
+- The current Jarvix has Reminders and Provider Search done. Their specifications are
+  `docs/reminders.spec.md` and the ones in `docs/providers`. Reminders already has lists,
+  assignees, due dates, alerts and recurrence.
+- Finances, `docs/finances.spec.md`, is specified and marked ready. No finance code was
+  found in the agent or in the SDK.
 - The provider catalog is loaded by a service of its own, `microservices/ingester`.
 - No MCP server was found in the code of the agent, the ingester or the SDK.
 - A provider's profile exists only in Elasticsearch. PostgreSQL keeps its identity keys
