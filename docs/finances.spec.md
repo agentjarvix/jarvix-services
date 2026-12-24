@@ -49,7 +49,11 @@ change from the current Jarvix to Envoy.
 - **The tenant's own Cashbook** opens for a Person only when the application says, in that
   call, that this Person may see and change it. The service keeps no list of these people
   the front desk or the manager of the network.
+  - The application says it to Envoy too, in its settings, and Envoy repeats it in each call
+    that it makes to the service.
 - The application itself may also write in the tenant's Cashbook, on nobody's behalf.
+- In a group's conversation, only that Group's Cashbooks open, because everyone there reads
+  the answer. A Person's own Cashbooks and the tenant's open only in private.
 
 ### Finance accounts and transactions
 
@@ -141,7 +145,9 @@ change from the current Jarvix to Envoy.
 12. A bill that has a purchase already told, or an installment already scheduled, adds
     neither of them again.
 13. A Person whom the application did not name in the call neither sees nor changes the
-    tenant's Cashbook, and loses it as soon as the application stops naming them.
+    tenant's Cashbook, and loses it as soon as the application stops naming them. In a
+    group, it does not open even for a Person who was named, and neither do that Person's
+    own Cashbooks.
 14. The same payment sent twice by an application is one Transaction.
 15. A payment undone leaves every balance as if it had never come in. A payment of November
     partly refunded in December leaves November's total as it was, and December has the
