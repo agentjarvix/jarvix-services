@@ -46,6 +46,11 @@ change from the current Jarvix to Envoy.
   buys in dollars in Paraguay has a dollar cashbook. Money changed between
   currencies leaves one Cashbook and enters the other.
 
+- **The tenant's own Cashbook** opens for a Person only when the application says, in that
+  call, that this Person may see and change it. The service keeps no list of these people
+  the front desk or the manager of the network.
+- The application itself may also write in the tenant's Cashbook, on nobody's behalf.
+
 ### Finance accounts and transactions
 
 - A finance account is a money account (bank, cash, amount to receive), a debt
@@ -70,6 +75,18 @@ change from the current Jarvix to Envoy.
   confirmed when unsure, and kept on the Transaction. The service keeps its own copy, so
   the receipt lasts as long as the Transaction.
 
+### Transactions sent by an application
+
+- An application may send its own Transactions to the tenant's Cashbook, such as each
+  and sending it again does not duplicate it.
+- **A payment recorded by mistake:** its Transaction is cancelled and counts in no balance,
+  because the money never came in.
+- **Money that came in and went back,** by a refund or a dispute, whole or in part: it is a
+  new Transaction, going out on the day it went back, with the amount returned and linked
+  to the original. The original does not change, so a past month keeps its total.
+- A Person may change the category of these Transactions. Their amount and date change only
+  through the application, so that the two never disagree.
+
 ### Card bill in PDF
 
 - A Person sends the PDF of a card bill, and its purchases enter the Cashbook.
@@ -88,7 +105,15 @@ change from the current Jarvix to Envoy.
   monthly recurring Reminder. It can always be asked for.
 - **Export:** a Cashbook's Transactions for a period, with their receipts, as a
   spreadsheet, for reimbursement or for an accountant.
-- Changing, deleting and correcting happen in conversation.
+- Changing, deleting and correcting happen in conversation, except what only the
+  application may change.
+
+### Screens
+
+- They come in the version after the first, embedded in the application, made for the phone
+  and in the colors that the application gives, with no second login.
+- Until then, an application may show the Cashbook on a screen of its own, with the
+  service's functions.
 
 ## Acceptance criteria
 
@@ -115,10 +140,14 @@ change from the current Jarvix to Envoy.
     the bill is in the Cashbook, and without it nothing changes.
 12. A bill that has a purchase already told, or an installment already scheduled, adds
     neither of them again.
-
-## Decisions to make
-
-- Who sees and changes a Cashbook of the tenant itself.
+13. A Person whom the application did not name in the call neither sees nor changes the
+    tenant's Cashbook, and loses it as soon as the application stops naming them.
+14. The same payment sent twice by an application is one Transaction.
+15. A payment undone leaves every balance as if it had never come in. A payment of November
+    partly refunded in December leaves November's total as it was, and December has the
+    amount that went back.
+16. A Person changes the category of a Transaction sent by an application, and is refused
+    when changing its amount or date.
 
 ## Non-goals
 
@@ -127,4 +156,4 @@ change from the current Jarvix to Envoy.
 
 Bank or card integration; bank statement import; charging, Pix and confirming payments,
 which stay in the application for now; autonomous payments; budgets and goals;
-investments; tax returns and bookkeeping.
+investments; tax returns and bookkeeping. Screens are not in the first version.
