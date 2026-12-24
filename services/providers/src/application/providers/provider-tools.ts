@@ -77,14 +77,15 @@ export class ProviderTools implements IProviderTools
     {
       throw new ProviderToolRefusal("Only a person can state a Provider preference: this call names none.");
     }
-    if ((input.target === "GROUP") !== (input.groupId != null))
+    // The Group is the one the call names, never one the model gives: a private chat has none to state a preference for.
+    if (input.target === "GROUP" && caller.groupId === undefined)
     {
       throw new ProviderToolRefusal(
-        "Give groupId with target GROUP and only then: call again with the Group's id or PERSON.",
+        "This conversation is not in a Group, so there is no Group to state a preference for: use PERSON.",
       );
     }
-    const owner = input.target === "GROUP" && input.groupId != null
-      ? { kind: "GROUP" as const, id: input.groupId }
+    const owner = input.target === "GROUP" && caller.groupId !== undefined
+      ? { kind: "GROUP" as const, id: caller.groupId }
       : { kind: "PERSON" as const, id: caller.personId };
     await this.history.setPreference(
       { applicationId: caller.applicationId, tenantId: caller.tenantId },

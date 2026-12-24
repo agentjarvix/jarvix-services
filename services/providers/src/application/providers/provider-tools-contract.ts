@@ -48,10 +48,7 @@ export const SetProviderPreferenceToolInputSchema = z.strictObject({
     "PREFER when the person wants the Provider ranked first among equals; AVOID when the Provider must never be offered; null to forget the preference.",
   ),
   target: z.enum(["PERSON", "GROUP"]).describe(
-    "PERSON when the preference is the person's own; GROUP when the person states it for one of their Groups.",
-  ),
-  groupId: z.string().trim().min(1).max(200).nullable().optional().describe(
-    "With target GROUP, the id of that Group; null for PERSON.",
+    "PERSON when the preference is the person's own; GROUP when the person states it for the Group this conversation is in. The Group is the conversation's, never named here.",
   ),
 });
 export type SetProviderPreferenceToolInput = z.infer<typeof SetProviderPreferenceToolInputSchema>;

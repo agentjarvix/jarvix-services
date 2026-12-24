@@ -12,6 +12,7 @@ import { WebProviderPromoter } from "../src/application/providers/web-provider-p
 import type { CityRegion } from "../src/domain/repositories/cities/i-cities.ts";
 import type {
   IProviderHistoryRepository,
+  ProviderCaseOwner,
   ProviderHistoryScope,
 } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
 import { providersMcpHttpServer } from "../src/infrastructure/mcp/providers-mcp-server.ts";
@@ -53,7 +54,16 @@ interface SearchRecord
   readonly avoided: readonly string[];
 }
 
+interface PreferenceRecord
+{
+  readonly scope: ProviderHistoryScope;
+  readonly owner: ProviderCaseOwner;
+  readonly providerId: string;
+  readonly preference: "PREFER" | "AVOID" | null;
+}
+
 const searches: SearchRecord[] = [];
+const preferences: PreferenceRecord[] = [];
 const sizes: ToolResultSize[] = [];
 let server: Server;
 let url: URL;
@@ -64,7 +74,11 @@ beforeAll(async () =>
   const history: IProviderHistoryRepository = {
     record: vi.fn(),
     erasePerson: vi.fn(),
-    setPreference: vi.fn(),
+    setPreference: (scope, owner, providerId, preference) =>
+    {
+      preferences.push({ scope, owner, providerId, preference });
+      return Promise.resolve();
+    },
     preferences: () => Promise.resolve({ preferredProviderIds: [], avoidedProviderIds: [] }),
     read: (scope) =>
       Promise.resolve({
@@ -277,4 +291,58 @@ it("refuses to promote an id this tenant was never given, as the tool's own answ
   });
   expect(result.isError).toBe(true);
   await client.close();
+});
+
+async function setPreference(
+  headers: Record<string, string>,
+  input: Record<string, unknown>,
+): Promise<boolean>
+{
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+  try
+  {
+    const result = await client.callTool({ name: "set_provider_preference", arguments: input });
+    return result.isError !== true;
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+it("refuses a Group preference in a call that names no Group, and never takes the Group from the model", async () =>
+{
+  preferences.length = 0;
+  const providerId = "019b1000-0000-7000-8000-0000000000cc";
+  expect(await setPreference(direct, { providerId, preference: "AVOID", target: "GROUP" })).toBe(false);
+  // A Group the model names is not an input of the tool.
+  expect(
+    await setPreference(direct, { providerId, preference: "AVOID", target: "GROUP", groupId: "g-other" }),
+  )
+    .toBe(false);
+  expect(preferences).toEqual([]);
+});
+
+it("lands a Group preference on the Group of the call only, and a person's on the person", async () =>
+{
+  preferences.length = 0;
+  const providerId = "019b1000-0000-7000-8000-0000000000cc";
+  const inGroup = { ...direct, "x-envoy-group": "group-1" };
+  expect(await setPreference(inGroup, { providerId, preference: "AVOID", target: "GROUP" })).toBe(true);
+  expect(await setPreference(inGroup, { providerId, preference: "PREFER", target: "PERSON" })).toBe(true);
+  expect(preferences).toEqual([
+    {
+      scope: { applicationId: "app-1", tenantId: "tenant-a" },
+      owner: { kind: "GROUP", id: "group-1" },
+      providerId,
+      preference: "AVOID",
+    },
+    {
+      scope: { applicationId: "app-1", tenantId: "tenant-a" },
+      owner: { kind: "PERSON", id: personId },
+      providerId,
+      preference: "PREFER",
+    },
+  ]);
 });
