@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "node --import tsx src/main.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p persistence/postgresql/tsconfig.json"
   },
   "dependencies": {
@@ -11,6 +12,7 @@
     "@modelcontextprotocol/sdk": "1.32.3",
     "kysely": "0.29.10",
     "pg": "8.23.1",
+    "pino": "10.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

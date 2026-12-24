@@ -151,23 +151,32 @@ export class InMemoryReminders implements IReminderRepository
     return Promise.resolve(0);
   }
 
+  /** What a sweep test sets: the tenants with something due, the one whose sweep fails and the notices to send. */
+  dueScopes: readonly ReminderScope[] = [];
+  failingTenant: string | null = null;
+  dueNotices: readonly ReminderNotice[] = [];
+  readonly attempted: string[] = [];
+
   scopesDue(): Promise<readonly ReminderScope[]>
   {
-    return Promise.resolve([]);
+    return Promise.resolve(this.dueScopes);
   }
 
-  sweep(): Promise<number>
+  sweep(scope: ReminderScope): Promise<number>
   {
-    return Promise.resolve(0);
+    return scope.tenantId === this.failingTenant
+      ? Promise.reject(new Error("broken tenant"))
+      : Promise.resolve(2);
   }
 
   noticesDue(): Promise<readonly ReminderNotice[]>
   {
-    return Promise.resolve([]);
+    return Promise.resolve(this.dueNotices);
   }
 
-  noticeAttempted(): Promise<void>
+  noticeAttempted(scope: ReminderScope, noticeId: string): Promise<void>
   {
+    this.attempted.push(`${scope.tenantId}:${noticeId}`);
     return Promise.resolve();
   }
 
