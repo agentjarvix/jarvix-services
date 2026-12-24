@@ -54,6 +54,9 @@ services own subjects: their data, rules and functions.
 - The cities and the provider catalog of today are copied, not loaded again, because the
   index changes. The current Jarvix keeps its own until production changes. The copy is
   brought up to date on that day, and the old one is deleted after the new one works.
+- The current Jarvix's ingester ends when production changes. Each of its loads becomes
+  part of the service that owns the data, and still runs apart from the process that
+  answers requests.
 - The current Jarvix serves people until Envoy's proofs pass. Then production changes all
   at once.
 - One agent is responsible for all the services, starting with cities and providers. They
