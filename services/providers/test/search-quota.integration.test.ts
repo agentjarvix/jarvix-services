@@ -11,16 +11,19 @@ import {
 
 let database: DatabaseEnvironment;
 let pool: pg.Pool;
+let owner: pg.Pool;
 
 beforeAll(async () =>
 {
   database = await startDatabaseEnvironment();
   pool = new pg.Pool({ connectionString: database.connectionUrl("providers"), max: 4 });
+  owner = new pg.Pool({ connectionString: database.connectionUrl("providers_owner"), max: 1 });
 }, 300000);
 
 afterAll(async () =>
 {
   await pool.end();
+  await owner.end();
   await database.stop();
 }, 300000);
 
@@ -40,7 +43,7 @@ it("counts Tavily reservations up to the cap and stops for the month once the pr
   expect(first).not.toBeNull();
   expect(await quota.reserve(2)).not.toBeNull();
   expect(await quota.reserve(2)).toBeNull();
-  await pool.query("TRUNCATE public.tavily_quota");
+  await owner.query("TRUNCATE public.tavily_quota");
   const again = await quota.reserve(5);
   if (again === null) throw new Error("Expected a reservation");
   await quota.exhaust(again);
