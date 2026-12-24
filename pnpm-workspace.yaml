@@ -1,0 +1,12 @@
+packages:
+  - services/*
+  - libraries/*
+
+allowBuilds:
+  esbuild@0.28.2: true
+  dprint: true
+  cpu-features: false
+  protobufjs: false
+  ssh2: false
+  unrs-resolver: false
+  "@mastra/core": false

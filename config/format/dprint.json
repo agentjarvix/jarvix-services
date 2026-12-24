@@ -1,0 +1,33 @@
+{
+  "$schema": "https://dprint.dev/schemas/v0.json",
+  "lineWidth": 110,
+  "indentWidth": 2,
+  "typescript": {
+    "bracePosition": "nextLine",
+    "nextControlFlowPosition": "nextLine",
+    "operatorPosition": "nextLine",
+    "quoteStyle": "alwaysDouble",
+    "semicolons": "always",
+    "trailingCommas": "onlyMultiLine",
+    "arrowFunction.useParentheses": "force",
+    "module.sortImportDeclarations": "caseInsensitive",
+    "exportDeclaration.sortNamedExports": "caseInsensitive",
+    "importDeclaration.sortNamedImports": "caseInsensitive"
+  },
+  "json": {},
+  "includes": [
+    "../../services/**/*.{ts,json}",
+    "../../libraries/**/*.{ts,json}",
+    "../../config/**/*.{js,ts,json}",
+    "../../package.json"
+  ],
+  "excludes": [
+    "**/node_modules",
+    "**/dist",
+    "../../services/*/src/infrastructure/postgresql/generated"
+  ],
+  "plugins": [
+    "https://plugins.dprint.dev/typescript-0.104.2.wasm",
+    "https://plugins.dprint.dev/json-0.28.3.wasm"
+  ]
+}
