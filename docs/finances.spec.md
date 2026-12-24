@@ -50,7 +50,9 @@ change from the current Jarvix to Envoy.
   call, that this Person may see and change it. The service keeps no list of these people
   the front desk or the manager of the network.
   - The application says it to Envoy too, in its settings, and Envoy repeats it in each call
-    that it makes to the service.
+    that it makes to the service in a private conversation with that Person.
+  - Work opened for that Person does not open it, because the work also talks with other
+    people.
 - The application itself may also write in the tenant's Cashbook, on nobody's behalf.
 - In a group's conversation, only that Group's Cashbooks open, because everyone there reads
   the answer. A Person's own Cashbooks and the tenant's open only in private.
@@ -168,7 +170,7 @@ change from the current Jarvix to Envoy.
 13. A Person whom the application did not name in the call neither sees nor changes the
     tenant's Cashbook, and loses it as soon as the application stops naming them. In a
     group, it does not open even for a Person who was named, and neither do that Person's
-    own Cashbooks.
+    own Cashbooks. Work opened for a Person who was named does not open it either.
 14. The same payment sent twice by an application is one Transaction.
 15. A payment undone leaves every balance as if it had never come in. A payment of November
     partly refunded in December leaves November's total as it was, and December has the
