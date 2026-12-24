@@ -1,6 +1,7 @@
 import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { remindersMcpHttpServer } from "../src/infrastructure/mcp/reminders-mcp-server.ts";
+import { InMemoryReminders } from "./support/in-memory-reminders.ts";
 
 /** Accesses made for this run, each naming the application it was issued to, so none is written in the code. */
 const applicationOf = new Map<string, string>([["access-of-app-a", "app-a"], ["access-of-envoy", "envoy"]]);
@@ -19,7 +20,14 @@ let close: () => Promise<void>;
 
 beforeAll(async () =>
 {
-  const server = remindersMcpHttpServer({ verify, trustedClients: new Set(["envoy"]), log: () => undefined });
+  const server = remindersMcpHttpServer({
+    verify,
+    trustedClients: new Set(["envoy"]),
+    log: () => undefined,
+    reminders: new InMemoryReminders(),
+    now: () => new Date(),
+    timeZone: "America/Sao_Paulo",
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port");

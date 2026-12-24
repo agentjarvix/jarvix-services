@@ -88,6 +88,17 @@ export interface ReminderNotice
   readonly attempts: number;
 }
 
+/** What an input of a group shows as a pending item, offered to its sender. */
+export interface ReminderOffer
+{
+  readonly senderId: string;
+  readonly groupId: string;
+  readonly sourceMessageId: string;
+  readonly title: string;
+  readonly status: string | null;
+  readonly listName: string;
+}
+
 export interface ReminderWindow
 {
   readonly start: string;
@@ -143,6 +154,11 @@ export interface IReminderRepository
     owners: readonly ReminderOwner[],
     window: ReminderWindow,
   ): Promise<readonly ReminderAlert[]>;
+  /**
+   * Offer what an input of a group shows as a pending item to its sender: a notice to the application, which asks them.
+   * Offered again before it is delivered, it is rewritten; an input already offered offers nothing more.
+   */
+  offer(scope: ReminderScope, offer: ReminderOffer): Promise<boolean>;
   /** A person's time zone changed: work out their unsent alerts again; how many Reminders it touched. */
   rescheduleRecipient(
     scope: ReminderScope,

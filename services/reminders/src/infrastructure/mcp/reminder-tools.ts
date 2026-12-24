@@ -1,0 +1,636 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { Reminder } from "../../domain/entities/reminder/reminder.ts";
+import type {
+  IReminderRepository,
+  ReminderEntry,
+  ReminderRecipient,
+} from "../../domain/repositories/reminder/i-reminder-repository.ts";
+import type { ReminderAudience } from "./reminders-audience.ts";
+import { type ResultLog, sized } from "./tool-result-size.ts";
+
+/** A query returns at most this many Reminders. */
+const maximumFoundReminders = 50;
+
+/** What a tool needs besides the caller: the store, the clock, the time zone and where results are logged. */
+export interface ReminderToolDependencies
+{
+  readonly reminders: IReminderRepository;
+  readonly now: () => Date;
+  /** The time zone of a person's local dates and times, as the application did not give one. */
+  readonly timeZone: string;
+  readonly log: ResultLog;
+}
+
+const ReminderMomentAlertInputSchema = z.strictObject({
+  kind: z.enum(["AT", "BEFORE_DUE"]).describe(
+    "AT alerts at a local date and time; BEFORE_DUE alerts a number of minutes before the due date and time.",
+  ),
+  at: z.iso.datetime({ local: true, precision: -1 }).nullable().optional().describe(
+    "For AT: the local date and time in the person's timezone, such as 2026-12-25T09:00. null for BEFORE_DUE.",
+  ),
+  offsetMinutes: z.int().nonnegative().nullable().optional().describe(
+    "For BEFORE_DUE: how many minutes before the due date and time, such as 1440 for one day before; with no due time it fires at 9:00 on that day. null for AT.",
+  ),
+  insistUntilConfirmed: z.boolean().nullable().optional().describe(
+    "true only when the person asked Jarvix to insist until they confirm.",
+  ),
+});
+
+const ReminderTalkAlertInputSchema = z.strictObject({
+  kind: z.literal("WHEN_TALKING").describe(
+    "Alerts the person the next time they talk with someone, as in \"quando eu falar com o Carlos\".",
+  ),
+  targetPersonId: z.string().min(1).max(200).nullable().optional().describe(
+    "The id of the person they will talk with; exactly one of targetPersonId and targetProviderId.",
+  ),
+  targetProviderId: z.string().min(1).max(200).nullable().optional().describe(
+    "The id of the provider they will talk with.",
+  ),
+  targetName: z.string().trim().min(1).describe("The name of whom they will talk with."),
+});
+
+const ReminderAlertInputSchema = z.union([ReminderMomentAlertInputSchema, ReminderTalkAlertInputSchema]);
+
+const ReminderRecurrenceInputSchema = z.strictObject({
+  frequency: z.enum(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"]),
+  interval: z.int().min(1).max(999_999_999).describe(
+    "Every how many days, weeks, months or years, such as 6 with MONTHLY for every six months.",
+  ),
+  weekdays: z.array(z.int().min(1).max(7)).min(1).nullable().optional().describe(
+    "For WEEKLY only: the weekdays, 1 Monday to 7 Sunday; null for every other frequency or the due date's weekday.",
+  ),
+  until: z.iso.date().nullable().optional().describe(
+    "The last local day it may repeat on; null when it has no end.",
+  ),
+});
+
+/** The fields of a Reminder that save_reminder can remove. */
+const clearableReminderFields = [
+  "notes",
+  "section",
+  "priority",
+  "parent",
+  "dueDate",
+  "dueTime",
+  "alerts",
+  "recurrence",
+  "links",
+  "tags",
+  "assignee",
+] as const;
+type ClearableReminderField = (typeof clearableReminderFields)[number];
+
+export const SaveReminderInputSchema = z.strictObject({
+  reminderId: z.uuid().nullable().optional().describe(
+    "The id of a Reminder from find_reminders or save_reminder results, to change it; null to create a Reminder.",
+  ),
+  listId: z.uuid().nullable().optional().describe(
+    "The id of the list, from find_reminders results or the lists resource; null when newListName names a new list or the Reminder keeps its list.",
+  ),
+  newListName: z.string().trim().min(1).nullable().optional().describe(
+    "The name of a new list, in the person's language, only when no list fits; null otherwise.",
+  ),
+  title: z.string().trim().min(1).nullable().optional().describe(
+    "What to do, buy or remember; required for a new Reminder. Null with newListName to create only the list.",
+  ),
+  notes: z.string().trim().min(1).nullable().optional(),
+  section: z.string().trim().min(1).nullable().optional().describe(
+    "A section of the list, such as \"Feira\".",
+  ),
+  links: z.array(z.string().trim().min(1)).nullable().optional(),
+  tags: z.array(z.string().trim().min(1)).nullable().optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH"]).nullable().optional(),
+  flagged: z.boolean().nullable().optional(),
+  parentId: z.uuid().nullable().optional().describe(
+    "The id of the Reminder this one is a subtask of, on the same list.",
+  ),
+  dueDate: z.iso.date().nullable().optional().describe("The local due date, such as 2026-12-25."),
+  dueTime: z.iso.time({ precision: -1 }).nullable().optional().describe("The local due time, such as 09:00."),
+  alerts: z.array(ReminderAlertInputSchema).nullable().optional().describe(
+    "Every alert of the Reminder; a timed reminder alerts at its time. Given, it replaces the Reminder's alerts; null keeps them.",
+  ),
+  recurrence: ReminderRecurrenceInputSchema.nullable().optional().describe(
+    "How the Reminder repeats, from its due date; null keeps it as it is.",
+  ),
+  dailySummary: z.boolean().nullable().optional().describe(
+    "true for the person's requested summary of each day's Reminders: a DAILY Reminder alerting at the requested time.",
+  ),
+  assigneeId: z.string().min(1).max(200).nullable().optional().describe(
+    "The id of the member of the list's group the Reminder is assigned to, whom alone its alerts then reach; null keeps its assignee.",
+  ),
+  recipient: z.record(z.string(), z.json()).nullable().optional().describe(
+    "Whom Jarvix writes to at the Reminder's alert when it is not the person or their group, as the application resolved them; null when the Reminder is for the person or their group.",
+  ),
+  caseId: z.uuid().nullable().optional().describe("The case this Reminder belongs to; null keeps it."),
+  clear: z.array(z.enum(clearableReminderFields)).nullable().optional().describe(
+    "Fields the person asked to remove from the Reminder, such as dueDate for \"esse não tem mais data\", or recurrence with alerts together when they ask to stop being reminded of a recurring one; null removes nothing.",
+  ),
+});
+export type SaveReminderInput = z.infer<typeof SaveReminderInputSchema>;
+
+export const ReminderIdInputSchema = z.strictObject({
+  reminderId: z.uuid().describe("The id of the Reminder, from find_reminders or save_reminder results."),
+});
+
+export const FindRemindersInputSchema = z.strictObject({
+  listId: z.uuid().nullable().optional().describe("Only this list."),
+  status: z.enum(["OPEN", "COMPLETED", "ALL"]).describe("Open Reminders, completed ones or both."),
+  dueFrom: z.iso.date().nullable().optional().describe("The first local due date, inclusive."),
+  dueTo: z.iso.date().nullable().optional().describe("The last local due date, inclusive."),
+  text: z.string().trim().min(1).nullable().optional().describe("Words found in the title or notes."),
+});
+
+export const OfferReminderInputSchema = z.strictObject({
+  sourceMessageId: z.string().min(1).max(200).describe("The id of the input whose images are offered."),
+  title: z.string().trim().min(1).describe(
+    "The suggested title of the pending item the images show, in the group's language, such as \"Retornar ao lead João sobre o orçamento\".",
+  ),
+  status: z.string().trim().min(1).nullable().describe(
+    "The last status the images show, such as \"cliente pediu desconto e aguarda resposta\"; null when they show none.",
+  ),
+  listName: z.string().trim().min(1).describe(
+    "The name of the group's list it would go on: a fitting list, or the group's default list name in its language when none fits.",
+  ),
+});
+
+type ReminderAlertInput = z.infer<typeof ReminderAlertInputSchema>;
+type ReminderAlert = Reminder["alerts"][number];
+type ReminderRecurrenceInput = z.infer<typeof ReminderRecurrenceInputSchema>;
+/** What the person said about a Reminder, as the entity takes it. */
+type ReminderContent = Parameters<Reminder["edit"]>[1];
+
+/** A value the caller may send as null, since strict tool schemas require every key: null means not given. */
+function given<Value>(value: Value | null | undefined): Value | undefined
+{
+  return value ?? undefined;
+}
+
+/**
+ * An alert as the entity takes it: only the fields of its kind, whatever the caller filled in for the others.
+ */
+function reminderAlert(alert: ReminderAlertInput): ReminderAlert
+{
+  if (alert.kind === "WHEN_TALKING")
+  {
+    const personId = given(alert.targetPersonId);
+    const providerId = given(alert.targetProviderId);
+    return {
+      kind: "WHEN_TALKING",
+      ...(personId === undefined ? {} : { targetPersonId: personId }),
+      ...(providerId === undefined ? {} : { targetProviderId: providerId }),
+      targetName: alert.targetName,
+      insistUntilConfirmed: false,
+    };
+  }
+  const insistUntilConfirmed = alert.insistUntilConfirmed === true;
+  const at = given(alert.at);
+  const offsetMinutes = given(alert.offsetMinutes);
+  if (alert.kind === "AT") return { kind: "AT", ...(at === undefined ? {} : { at }), insistUntilConfirmed };
+  return {
+    kind: "BEFORE_DUE",
+    ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
+    insistUntilConfirmed,
+  };
+}
+
+/** A recurrence as the entity takes it, without the fields the caller left null. */
+function reminderRecurrence(recurrence: ReminderRecurrenceInput): NonNullable<Reminder["recurrence"]>
+{
+  const weekdays = given(recurrence.weekdays);
+  const until = given(recurrence.until);
+  return {
+    frequency: recurrence.frequency,
+    interval: recurrence.interval,
+    ...(weekdays === undefined ? {} : { weekdays }),
+    ...(until === undefined ? {} : { until }),
+  };
+}
+
+/** Whether a call gives a value to a field it may also clear. */
+function givesValue(input: SaveReminderInput, field: ClearableReminderField): boolean
+{
+  const values = {
+    notes: input.notes,
+    section: input.section,
+    priority: input.priority,
+    parent: input.parentId,
+    dueDate: input.dueDate,
+    dueTime: input.dueTime,
+    alerts: input.alerts,
+    recurrence: input.recurrence,
+    links: input.links,
+    tags: input.tags,
+    assignee: input.assigneeId,
+  } satisfies Record<ClearableReminderField, unknown>;
+  return given(values[field]) !== undefined;
+}
+
+/** The speaker's local date and time at an instant, as YYYY-MM-DDTHH:mm. */
+export function localMoment(now: Date, timeZone: string): string
+{
+  return now.toLocaleString("sv-SE", { timeZone }).replace(" ", "T").slice(0, 16);
+}
+
+/** The local date and time an alert fires, as YYYY-MM-DDTHH:mm, or null when it has no moment. */
+function localAlertMoment(reminder: Reminder, alert: ReminderAlert): string | null
+{
+  if (alert.at !== undefined) return alert.at.slice(0, 16);
+  if (alert.offsetMinutes === undefined || reminder.dueDate === null) return null;
+  // The due wall clock read as if it were UTC, so subtracting minutes stays on the same wall clock. With no due time,
+  // the alert fires at 9:00 on the day it falls on.
+  const due = Date.parse(`${reminder.dueDate}T${reminder.dueTime?.slice(0, 5) ?? "09:00"}:00Z`);
+  const moment = new Date(due - alert.offsetMinutes * 60 * 1000).toISOString();
+  return reminder.dueTime === null ? `${moment.slice(0, 10)}T09:00` : moment.slice(0, 16);
+}
+
+/** Whether a Reminder has alerts and every one of them is already past for the speaker. */
+function onlyPastAlerts(reminder: Reminder, localNowMoment: string): boolean
+{
+  return reminder.alerts.length > 0
+    && reminder.alerts.every((alert) =>
+    {
+      const moment = localAlertMoment(reminder, alert);
+      return moment !== null && moment <= localNowMoment;
+    });
+}
+
+const ModelAlertSchema = z.strictObject({
+  kind: z.enum(["AT", "BEFORE_DUE", "WHEN_TALKING"]),
+  at: z.string().optional(),
+  offsetMinutes: z.int().optional(),
+  whenTalkingTo: z.string().optional(),
+  insistUntilConfirmed: z.boolean(),
+});
+
+/** A Reminder as the caller sees it, compact: its id is what complete and delete take. */
+const ModelReminderSchema = z.strictObject({
+  id: z.uuid(),
+  title: z.string(),
+  listId: z.uuid(),
+  list: z.string(),
+  /** "personal" for a person's own list, "group" for a group's. */
+  owner: z.enum(["personal", "group"]),
+  notes: z.string().optional(),
+  section: z.string().optional(),
+  dueDate: z.string().optional(),
+  dueTime: z.string().optional(),
+  alerts: z.array(ModelAlertSchema).optional(),
+  recurrence: z.strictObject({
+    frequency: z.string(),
+    interval: z.int(),
+    weekdays: z.array(z.int()).readonly().optional(),
+    until: z.string().optional(),
+  }).optional(),
+  dailySummary: z.literal(true).optional(),
+  assigneeId: z.string().optional(),
+  caseId: z.uuid().optional(),
+  /** Whether Jarvix writes to someone outside the conversation at the Reminder's alert, for the person. */
+  writesToSomeone: z.literal(true).optional(),
+  completedAt: z.string().optional(),
+});
+type ModelReminder = z.infer<typeof ModelReminderSchema>;
+
+function modelReminder(entry: ReminderEntry): ModelReminder
+{
+  const reminder = entry.reminder;
+  return {
+    id: reminder.id,
+    title: reminder.title,
+    listId: entry.list.id,
+    list: entry.list.name,
+    owner: entry.list.ownerKind === "GROUP" ? "group" : "personal",
+    ...(reminder.notes === null ? {} : { notes: reminder.notes }),
+    ...(reminder.section === null ? {} : { section: reminder.section }),
+    ...(reminder.dueDate === null ? {} : { dueDate: reminder.dueDate }),
+    ...(reminder.dueTime === null ? {} : { dueTime: reminder.dueTime }),
+    ...(reminder.alerts.length === 0
+      ? {}
+      : {
+        alerts: reminder.alerts.map((alert) => ({
+          kind: alert.kind,
+          ...(alert.at === undefined ? {} : { at: alert.at }),
+          ...(alert.offsetMinutes === undefined ? {} : { offsetMinutes: alert.offsetMinutes }),
+          ...(alert.targetName === undefined ? {} : { whenTalkingTo: alert.targetName }),
+          insistUntilConfirmed: alert.insistUntilConfirmed,
+        })),
+      }),
+    ...(reminder.recurrence === null ? {} : { recurrence: reminder.recurrence }),
+    ...(reminder.dailySummary ? { dailySummary: true as const } : {}),
+    ...(reminder.assigneeId === null ? {} : { assigneeId: reminder.assigneeId }),
+    ...(reminder.caseId === null ? {} : { caseId: reminder.caseId }),
+    ...(reminder.recipient === null ? {} : { writesToSomeone: true as const }),
+    ...(reminder.completedAt === null ? {} : { completedAt: reminder.completedAt }),
+  };
+}
+
+const SaveReminderOutputSchema = z.strictObject({
+  saved: z.boolean(),
+  reason: z.enum(["NOT_IN_THE_FUTURE"]).optional(),
+  reminder: ModelReminderSchema.optional(),
+  /** The list a call created with no Reminder in it. */
+  list: z.strictObject({ id: z.uuid(), name: z.string() }).optional(),
+  refused: z.string().optional(),
+});
+const CompleteReminderOutputSchema = z.strictObject({
+  completed: z.boolean(),
+  reminder: ModelReminderSchema.optional(),
+  /** The due date of the next occurrence a recurring Reminder's completion created. */
+  nextDueDate: z.string().optional(),
+  refused: z.string().optional(),
+});
+const DeleteReminderOutputSchema = z.strictObject({ deleted: z.boolean(), refused: z.string().optional() });
+const FindRemindersOutputSchema = z.strictObject({
+  reminders: z.array(ModelReminderSchema).readonly(),
+  refused: z.string().optional(),
+});
+const OfferReminderOutputSchema = z.strictObject({ offered: z.boolean(), refused: z.string().optional() });
+
+const noPersonRefusal =
+  "Reminders are kept for an identified person, in their own conversation or their group's.";
+const unknownReminderRefusal =
+  "That id is not a Reminder of this person or group. Call find_reminders and use its id.";
+const unknownListRefusal = "That id is not a list of this person or group.";
+
+/** Why a call's clear cannot apply, or undefined when it can. */
+function clearRefusal(input: SaveReminderInput, previous: Reminder | null): string | undefined
+{
+  const cleared = given(input.clear) ?? [];
+  const both = cleared.filter((field) => givesValue(input, field));
+  if (both.length > 0)
+  {
+    return `Invalid input: ${both.join(", ")} given and cleared at once; give a value or clear it, not both.`;
+  }
+  const keepsRecurrence = !cleared.includes("recurrence")
+    && (given(input.recurrence) !== undefined || (previous?.recurrence ?? null) !== null);
+  if (cleared.includes("dueDate") && keepsRecurrence)
+  {
+    return "A recurring Reminder keeps a due date: clear its recurrence too, or give another due date.";
+  }
+  return undefined;
+}
+
+/**
+ * The content the caller asked for: what it gave, over what the Reminder already had, without what it cleared. A
+ * cleared due date takes its time and the alerts counted from it along; a cleared recurrence ends a daily summary.
+ */
+function reminderContent(
+  input: SaveReminderInput,
+  givenAlerts: readonly ReminderAlert[] | undefined,
+  previous: Reminder | null,
+  title: string,
+  parentReminderId: string | null,
+): ReminderContent
+{
+  const cleared = new Set<ClearableReminderField>(given(input.clear) ?? []);
+  const undated = cleared.has("dueDate");
+  const alerts = cleared.has("alerts") ? [] : givenAlerts ?? previous?.alerts ?? [];
+  const givenRecurrence = given(input.recurrence);
+  const recurrence = cleared.has("recurrence")
+    ? null
+    : givenRecurrence === undefined
+    ? previous?.recurrence ?? null
+    : reminderRecurrence(givenRecurrence);
+  return {
+    title,
+    notes: cleared.has("notes") ? null : given(input.notes) ?? previous?.notes ?? null,
+    section: cleared.has("section") ? null : given(input.section) ?? previous?.section ?? null,
+    links: cleared.has("links") ? [] : given(input.links) ?? previous?.links ?? [],
+    tags: cleared.has("tags") ? [] : given(input.tags) ?? previous?.tags ?? [],
+    priority: cleared.has("priority") ? null : given(input.priority) ?? previous?.priority ?? null,
+    flagged: given(input.flagged) ?? previous?.flagged ?? false,
+    parentReminderId: cleared.has("parent") ? null : parentReminderId,
+    dueDate: undated ? null : given(input.dueDate) ?? previous?.dueDate ?? null,
+    dueTime: undated || cleared.has("dueTime") ? null : given(input.dueTime) ?? previous?.dueTime ?? null,
+    alerts: undated ? alerts.filter((alert) => alert.kind !== "BEFORE_DUE") : alerts,
+    recurrence,
+    dailySummary: recurrence === null ? false : given(input.dailySummary) ?? previous?.dailySummary ?? false,
+    assigneeId: cleared.has("assignee") ? null : given(input.assigneeId) ?? previous?.assigneeId ?? null,
+    recipient: given(input.recipient) ?? previous?.recipient ?? null,
+    caseId: given(input.caseId) ?? previous?.caseId ?? null,
+  };
+}
+
+/**
+ * Who an alert reaches and in which time zone: the actor, for the owner of the list. The service knows no members of
+ * a group, so a group's alerts reach the person who writes them.
+ */
+function recipientsOf(audience: ReminderAudience, timeZone: string): readonly ReminderRecipient[]
+{
+  return audience.owners.map((owner) => ({ ownerId: owner.id, recipientId: audience.actorId, timeZone }));
+}
+
+/** The tools of the reminders service, for one call's person or group. */
+export function registerReminderTools(
+  server: McpServer,
+  audience: ReminderAudience | null,
+  dependencies: ReminderToolDependencies,
+): void
+{
+  const { reminders, now, timeZone, log } = dependencies;
+
+  server.registerTool("save_reminder", {
+    description:
+      "Create a Reminder, or change one by its id: something to do, buy, pick up or remember, with or without a due date, on one Reminder list. Choose the list by what the Reminder is, or name a new list when none fits; a list asked for with nothing in it yet is created by its name alone, with no title. A Reminder to be reminded of at a moment has an alert at that moment. A Group's Reminder may be assigned to a member by id. A Reminder already completed or a change it does not allow is refused with the reason.",
+    inputSchema: SaveReminderInputSchema,
+    outputSchema: SaveReminderOutputSchema,
+  }, (input) =>
+    sized(log, "save_reminder", async () =>
+    {
+      if (audience === null) return { saved: false, refused: noPersonRefusal };
+      let previous: ReminderEntry | null = null;
+      const reminderId = given(input.reminderId);
+      const listId = given(input.listId);
+      const newListName = given(input.newListName);
+      if (listId !== undefined && newListName !== undefined)
+      {
+        return {
+          saved: false,
+          refused: "Give either listId for a list or newListName for a new list, not both.",
+        };
+      }
+      if (reminderId !== undefined)
+      {
+        previous = await reminders.read(audience.scope, audience.owners, reminderId);
+        if (previous === null) return { saved: false, refused: unknownReminderRefusal };
+      }
+      let targetListId = previous?.reminder.listId;
+      if (listId !== undefined)
+      {
+        const lists = await reminders.lists(audience.scope, audience.owners);
+        if (!lists.some((list) => list.id === listId)) return { saved: false, refused: unknownListRefusal };
+        targetListId = listId;
+      }
+      else if (newListName !== undefined)
+      {
+        const named = await reminders.listNamed(audience.scope, audience.owner, newListName);
+        // A new list asked for with nothing in it yet is created on its own.
+        if (previous === null && given(input.title) === undefined)
+        {
+          return { saved: true, list: { id: named.id, name: named.name } };
+        }
+        targetListId = named.id;
+      }
+      if (targetListId === undefined)
+      {
+        return { saved: false, refused: "Choose a list by its id, or name a new list." };
+      }
+      const title = given(input.title) ?? previous?.reminder.title;
+      if (title === undefined) return { saved: false, refused: "A new Reminder needs a title." };
+      let parentReminderId = previous?.reminder.parentReminderId ?? null;
+      const parentId = given(input.parentId);
+      if (parentId !== undefined)
+      {
+        if (await reminders.read(audience.scope, audience.owners, parentId) === null)
+        {
+          return { saved: false, refused: unknownReminderRefusal };
+        }
+        parentReminderId = parentId;
+      }
+      const clearing = clearRefusal(input, previous?.reminder ?? null);
+      if (clearing !== undefined) return { saved: false, refused: clearing };
+      const givenAlerts = given(input.alerts)?.map(reminderAlert);
+      const content = reminderContent(
+        input,
+        givenAlerts,
+        previous?.reminder ?? null,
+        title,
+        parentReminderId,
+      );
+      let candidate: Reminder;
+      try
+      {
+        candidate = previous === null
+          ? Reminder.create(targetListId, content, audience.actorId, now().toISOString())
+          : previous.reminder.edit(targetListId, content);
+      }
+      catch (error)
+      {
+        if (error instanceof z.ZodError)
+        {
+          return { saved: false, refused: error.issues.map((issue) => issue.message).join(" ") };
+        }
+        throw error;
+      }
+      if (previous !== null && previous.reminder.completedAt !== null)
+      {
+        return { saved: false, refused: "That Reminder is already completed." };
+      }
+      // An alert is only ever scheduled for a moment still to come.
+      const timingChanged = given(input.alerts) !== undefined || given(input.dueDate) !== undefined
+        || given(input.dueTime) !== undefined;
+      if (timingChanged && onlyPastAlerts(candidate, localMoment(now(), timeZone)))
+      {
+        return {
+          saved: false,
+          reason: "NOT_IN_THE_FUTURE" as const,
+          refused: "Every alert of this Reminder is already past: ask the person for a later moment.",
+        };
+      }
+      const saved = await reminders.save(
+        audience.scope,
+        audience.owners,
+        candidate,
+        recipientsOf(audience, timeZone),
+      );
+      const entry = await reminders.read(audience.scope, audience.owners, saved.id);
+      if (entry === null) throw new Error("The saved Reminder is not available to this caller");
+      return { saved: true, reminder: modelReminder(entry) };
+    }));
+
+  server.registerTool("complete_reminder", {
+    description:
+      "Mark a Reminder done, by its id, when the person says it is done, such as \"feito\" or \"comprei\". Its alerts still to come are cancelled, and it is kept as completed. A recurring Reminder completes only this occurrence, and nextDueDate is the next one's due date.",
+    inputSchema: ReminderIdInputSchema,
+    outputSchema: CompleteReminderOutputSchema,
+  }, (input) =>
+    sized(log, "complete_reminder", async () =>
+    {
+      if (audience === null) return { completed: false, refused: noPersonRefusal };
+      const entry = await reminders.read(audience.scope, audience.owners, input.reminderId);
+      if (entry === null) return { completed: false, refused: unknownReminderRefusal };
+      const { next } = await reminders.complete(
+        audience.scope,
+        audience.owners,
+        entry.reminder.id,
+        localMoment(now(), timeZone).slice(0, 10),
+        recipientsOf(audience, timeZone),
+      );
+      const completed = await reminders.read(audience.scope, audience.owners, entry.reminder.id);
+      if (completed === null) throw new Error("The completed Reminder is not available to this caller");
+      return {
+        completed: true,
+        reminder: modelReminder(completed),
+        ...(next?.dueDate == null ? {} : { nextDueDate: next.dueDate }),
+      };
+    }));
+
+  server.registerTool("delete_reminder", {
+    description:
+      "Delete a Reminder, by its id, with its subtasks, when the person asks to remove it. Its alerts still to come are cancelled.",
+    inputSchema: ReminderIdInputSchema,
+    outputSchema: DeleteReminderOutputSchema,
+  }, (input) =>
+    sized(log, "delete_reminder", async () =>
+    {
+      if (audience === null) return { deleted: false, refused: noPersonRefusal };
+      const entry = await reminders.read(audience.scope, audience.owners, input.reminderId);
+      if (entry === null) return { deleted: false, refused: unknownReminderRefusal };
+      await reminders.delete(audience.scope, audience.owners, entry.reminder.id);
+      return { deleted: true };
+    }));
+
+  let limited: number | undefined;
+  server.registerTool("find_reminders", {
+    description:
+      "Find Reminders on this conversation's lists, such as what is due today or what is left to buy, to answer the person or to get the id of a Reminder to change, complete or delete. Each result has its id, its list and whose list it is.",
+    inputSchema: FindRemindersInputSchema,
+    outputSchema: FindRemindersOutputSchema,
+  }, (input) =>
+    sized(log, "find_reminders", async () =>
+    {
+      limited = undefined;
+      if (audience === null) return { reminders: [], refused: noPersonRefusal };
+      const listId = given(input.listId);
+      if (listId !== undefined)
+      {
+        const lists = await reminders.lists(audience.scope, audience.owners);
+        if (!lists.some((list) => list.id === listId)) return { reminders: [], refused: unknownListRefusal };
+      }
+      // One more than the limit is asked for, only to know whether the result was cut.
+      const found = await reminders.find(audience.scope, audience.owners, {
+        status: input.status,
+        ...(listId === undefined ? {} : { listId }),
+        ...(input.dueFrom == null ? {} : { dueFrom: input.dueFrom }),
+        ...(input.dueTo == null ? {} : { dueTo: input.dueTo }),
+        ...(input.text == null ? {} : { text: input.text }),
+      }, maximumFoundReminders + 1);
+      if (found.length > maximumFoundReminders) limited = maximumFoundReminders;
+      return { reminders: found.slice(0, maximumFoundReminders).map(modelReminder) };
+    }, () => limited));
+
+  server.registerTool("offer_reminder", {
+    description:
+      "Offer what this input's images with no words show as one pending item of the group: its sender is asked, in their own conversation, whether to keep it on the named list of the group, with the suggested title and the last status the images show. Call it at most once per input, for all of its images together.",
+    inputSchema: OfferReminderInputSchema,
+    outputSchema: OfferReminderOutputSchema,
+  }, (input) =>
+    sized(log, "offer_reminder", async () =>
+    {
+      if (audience === null || audience.owner.kind !== "GROUP")
+      {
+        return { offered: false, refused: "Only a group member's message is offered as a pending item." };
+      }
+      const offered = await reminders.offer(audience.scope, {
+        senderId: audience.actorId,
+        groupId: audience.owner.id,
+        sourceMessageId: input.sourceMessageId,
+        title: input.title,
+        status: input.status,
+        listName: input.listName,
+      });
+      // The group's list is there for the sender's yes, in their own conversation, to place the item on.
+      if (offered) await reminders.listNamed(audience.scope, audience.owner, input.listName);
+      return { offered };
+    }));
+}

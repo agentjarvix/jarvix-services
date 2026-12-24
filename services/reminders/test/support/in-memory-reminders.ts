@@ -1,0 +1,194 @@
+import { randomUUID } from "node:crypto";
+import { ReminderList } from "../../src/domain/entities/reminder/reminder-list.ts";
+import { Reminder } from "../../src/domain/entities/reminder/reminder.ts";
+import type {
+  CompletedReminder,
+  IReminderRepository,
+  ReminderAlert,
+  ReminderEntry,
+  ReminderFilter,
+  ReminderNotice,
+  ReminderOffer,
+  ReminderOwner,
+  ReminderScope,
+  ReminderTalkAlert,
+} from "../../src/domain/repositories/reminder/i-reminder-repository.ts";
+
+interface Tenant
+{
+  readonly lists: ReminderList[];
+  readonly reminders: Map<string, Reminder>;
+}
+
+/**
+ * The repository's contract kept in memory, keyed by the application and the tenant together, so a test of what the
+ * door and the tools do needs no database. What a test of the store proves is proved against PostgreSQL instead.
+ */
+export class InMemoryReminders implements IReminderRepository
+{
+  readonly offers: ReminderOffer[] = [];
+  private readonly tenants = new Map<string, Tenant>();
+
+  private tenant(scope: ReminderScope): Tenant
+  {
+    const key = JSON.stringify([scope.applicationId, scope.tenantId]);
+    const found = this.tenants.get(key);
+    if (found !== undefined) return found;
+    const created: Tenant = { lists: [], reminders: new Map() };
+    this.tenants.set(key, created);
+    return created;
+  }
+
+  private visible(scope: ReminderScope, owners: readonly ReminderOwner[]): readonly ReminderList[]
+  {
+    return this.tenant(scope).lists.filter((list) => owners.some((owner) => owner.id === list.ownerId));
+  }
+
+  private entry(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminder: Reminder,
+  ): ReminderEntry | null
+  {
+    const list = this.visible(scope, owners).find((item) => item.id === reminder.listId);
+    return list === undefined ? null : { reminder, list };
+  }
+
+  lists(scope: ReminderScope, owners: readonly ReminderOwner[]): Promise<readonly ReminderList[]>
+  {
+    return Promise.resolve(this.visible(scope, owners));
+  }
+
+  listNamed(scope: ReminderScope, owner: ReminderOwner, name: string): Promise<ReminderList>
+  {
+    const tenant = this.tenant(scope);
+    const existing = tenant.lists.find((list) =>
+      list.ownerId === owner.id && list.name.toLowerCase() === name.trim().toLowerCase()
+    );
+    if (existing !== undefined) return Promise.resolve(existing);
+    const list = new ReminderList({
+      id: randomUUID(),
+      name: name.trim(),
+      ownerId: owner.id,
+      ownerKind: owner.kind,
+      sections: [],
+      createdAt: new Date().toISOString(),
+    });
+    tenant.lists.push(list);
+    return Promise.resolve(list);
+  }
+
+  save(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminder: Reminder,
+  ): Promise<Reminder>
+  {
+    if (!this.visible(scope, owners).some((list) => list.id === reminder.listId))
+    {
+      return Promise.reject(new Error("The Reminder list is not available to these owners"));
+    }
+    this.tenant(scope).reminders.set(reminder.id, reminder);
+    return Promise.resolve(reminder);
+  }
+
+  read(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderId: string,
+  ): Promise<ReminderEntry | null>
+  {
+    const reminder = this.tenant(scope).reminders.get(reminderId);
+    return Promise.resolve(reminder === undefined ? null : this.entry(scope, owners, reminder));
+  }
+
+  async complete(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderId: string,
+  ): Promise<CompletedReminder>
+  {
+    const found = await this.read(scope, owners, reminderId);
+    if (found === null) throw new Error("The Reminder is not available to these owners");
+    const done = new Reminder({ ...found.reminder.toJSON(), completedAt: new Date().toISOString() });
+    this.tenant(scope).reminders.set(done.id, done);
+    return { reminder: done, next: null };
+  }
+
+  async delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>
+  {
+    if (await this.read(scope, owners, reminderId) === null) throw new Error("The Reminder is not available");
+    this.tenant(scope).reminders.delete(reminderId);
+  }
+
+  find(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    filter: ReminderFilter,
+    limit: number,
+  ): Promise<readonly ReminderEntry[]>
+  {
+    const entries: ReminderEntry[] = [];
+    for (const reminder of this.tenant(scope).reminders.values())
+    {
+      const entry = this.entry(scope, owners, reminder);
+      if (entry === null) continue;
+      if (filter.listId !== undefined && reminder.listId !== filter.listId) continue;
+      if (filter.status === "OPEN" && reminder.completedAt !== null) continue;
+      if (filter.status === "COMPLETED" && reminder.completedAt === null) continue;
+      entries.push(entry);
+    }
+    return Promise.resolve(entries.slice(0, limit));
+  }
+
+  alertsDue(): Promise<readonly ReminderAlert[]>
+  {
+    return Promise.resolve([]);
+  }
+
+  rescheduleRecipient(): Promise<number>
+  {
+    return Promise.resolve(0);
+  }
+
+  scopesDue(): Promise<readonly ReminderScope[]>
+  {
+    return Promise.resolve([]);
+  }
+
+  sweep(): Promise<number>
+  {
+    return Promise.resolve(0);
+  }
+
+  noticesDue(): Promise<readonly ReminderNotice[]>
+  {
+    return Promise.resolve([]);
+  }
+
+  noticeAttempted(): Promise<void>
+  {
+    return Promise.resolve();
+  }
+
+  offer(_scope: ReminderScope, offer: ReminderOffer): Promise<boolean>
+  {
+    this.offers.push(offer);
+    return Promise.resolve(true);
+  }
+
+  talkAlertsWaiting(): Promise<readonly ReminderTalkAlert[]>
+  {
+    return Promise.resolve([]);
+  }
+
+  advanceDailySummary(): Promise<boolean>
+  {
+    return Promise.resolve(false);
+  }
+
+  erasePerson(): Promise<number>
+  {
+    return Promise.resolve(0);
+  }
+}

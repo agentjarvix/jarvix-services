@@ -19,6 +19,19 @@ export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
   }),
 });
 
+/** The sender of an input of a group is offered a pending item, which the application asks them to keep. */
+export const ReminderOfferedEventSchema = EventEnvelopeSchema.extend({
+  event: z.literal("reminder.offered"),
+  payload: z.strictObject({
+    senderId: ApplicationIdSchema,
+    groupId: ApplicationIdSchema,
+    sourceMessageId: ApplicationIdSchema,
+    title: z.string().min(1),
+    status: z.string().min(1).nullable(),
+    listName: z.string().min(1),
+  }),
+});
+
 /** A daily summary, which is itself a recurring reminder, is due for one recipient. */
 export const DailySummaryDueEventSchema = EventEnvelopeSchema.extend({
   event: z.literal("reminder.daily_summary_due"),
@@ -46,6 +59,7 @@ export const ReminderEventSchema = z.discriminatedUnion("event", [
   ReminderDueEventSchema,
   DailySummaryDueEventSchema,
   RoutineDueEventSchema,
+  ReminderOfferedEventSchema,
 ]);
 
 export type ReminderEvent = z.infer<typeof ReminderEventSchema>;

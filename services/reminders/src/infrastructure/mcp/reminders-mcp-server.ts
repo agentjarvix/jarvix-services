@@ -10,6 +10,9 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
+import { registerReminderTools } from "./reminder-tools.ts";
+import { reminderAudience } from "./reminders-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
 /** What the reminders MCP server reads and writes, and where it logs each result's size. */
@@ -19,12 +22,21 @@ export interface RemindersMcpDependencies
   /** The client ids of the callers trusted to name any application, as Envoy is; from configuration. */
   readonly trustedClients: ReadonlySet<string>;
   readonly log: ResultLog;
+  readonly reminders: IReminderRepository;
+  readonly now: () => Date;
+  /** The time zone of local dates and times when the application gives none. */
+  readonly timeZone: string;
 }
 
-/** The tools and resources offered to one call. */
-export function createRemindersMcpServer(): McpServer
+/** The tools and resources offered to one call, for the person and group the caller names. */
+export function createRemindersMcpServer(
+  caller: ServiceCaller,
+  dependencies: RemindersMcpDependencies,
+): McpServer
 {
-  return new McpServer({ name: "reminders", version: "0.1.0" });
+  const server = new McpServer({ name: "reminders", version: "0.1.0" });
+  registerReminderTools(server, reminderAudience(caller), dependencies);
+  return server;
 }
 
 function header(request: IncomingMessage, name: string): string | undefined
@@ -80,7 +92,7 @@ async function answer(
     return;
   }
   // Stateless: one server and one transport for each call, so nothing from one person reaches another's call.
-  const server = createRemindersMcpServer();
+  const server = createRemindersMcpServer(caller, dependencies);
   // Without a session id generator the transport keeps no session.
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
   response.on("close", () =>

@@ -9,6 +9,7 @@ import type {
   ReminderEntry,
   ReminderFilter,
   ReminderNotice,
+  ReminderOffer,
   ReminderOwner,
   ReminderRecipient,
   ReminderScope,
@@ -80,6 +81,11 @@ interface TalkAlertRow
   readonly alertIndex: number;
   readonly recipientId: string;
   readonly idempotencyKey: string;
+}
+
+interface OfferedRow
+{
+  readonly offered: boolean;
 }
 
 interface RescheduledRow
@@ -376,6 +382,17 @@ export class PostgreSqlReminders implements IReminderRepository
           AND list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::text[])
         ORDER BY alert.due_at, alert.reminder_id, alert.idempotency_key`.execute(transaction);
       return rows.map((row) => ({ ...row, dueAt: instant(row.dueAt) }));
+    });
+  }
+
+  offer(scope: ReminderScope, offer: ReminderOffer): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<OfferedRow>`SELECT public.reminder_offer(${offer.senderId}, ${offer.groupId},
+        ${offer.sourceMessageId}, ${offer.title}, ${offer.status}, ${offer.listName}) AS offered`
+        .execute(transaction);
+      return rows[0]?.offered === true;
     });
   }
 

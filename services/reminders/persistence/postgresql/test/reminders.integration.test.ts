@@ -608,8 +608,9 @@ it("sweeps what is due with no recipients passed, notifying each alert once and 
   expect(await reminders.sweep(own, "2999-09-01T11:59:59Z", 100)).toBe(0);
   expect(await reminders.sweep(own, "2999-09-01T12:00:01Z", 100)).toBe(1);
   expect(await reminders.sweep(own, "2999-09-01T12:00:01Z", 100)).toBe(0);
+  // Its notice is still to be sent, so the scope is still due until the notice is delivered.
   expect((await reminders.scopesDue("2999-09-01T12:00:01Z")).filter((item) => item.tenantId === own.tenantId))
-    .toEqual([]);
+    .toEqual([own]);
   const [notice] = await reminders.noticesDue(own, "2999-09-01T12:00:01Z", 10);
   if (notice === undefined) throw new Error("The notice is missing");
   const event = ReminderEventSchema.parse(JSON.parse(notice.body));
@@ -622,6 +623,9 @@ it("sweeps what is due with no recipients passed, notifying each alert once and 
     insistUntilConfirmed: true,
   });
   expect(await reminders.noticesDue(otherTenant, "2999-09-01T12:00:01Z", 10)).toEqual([]);
+  await reminders.noticeAttempted(own, notice.id, true, "2999-09-01T12:00:02Z", null);
+  expect((await reminders.scopesDue("2999-09-01T12:00:03Z")).filter((item) => item.tenantId === own.tenantId))
+    .toEqual([]);
 });
 
 it("tells a daily summary's alert as its own event", async () =>
@@ -824,4 +828,34 @@ it("refuses a recipient larger than the contract allows for opaque JSON, in the 
     "UPDATE public.reminder SET recipient = $1::jsonb WHERE id = $2",
     [JSON.stringify(big), small.id],
   )).rejects.toThrow(/reminder_recipient_size_check/u);
+});
+
+it("offers a pending item once, rewrites it while it waits to be delivered and offers anew after it was delivered", async () =>
+{
+  const own = freshScope();
+  const offer = {
+    senderId: "sender-1",
+    groupId: "group-1",
+    title: "Voltar ao lead",
+    status: null,
+    listName: "Pendências",
+  };
+  expect(await reminders.offer(own, { ...offer, sourceMessageId: "message-1" })).toBe(true);
+  expect(await reminders.offer(own, { ...offer, sourceMessageId: "message-2", title: "Voltar ao lead João" }))
+    .toBe(true);
+  expect(await reminders.offer(own, { ...offer, sourceMessageId: "message-2", title: "Outra vez" })).toBe(
+    true,
+  );
+  const waiting = await reminders.noticesDue(own, "2999-01-01T00:00:00Z", 10);
+  expect(waiting).toHaveLength(1);
+  const event = ReminderEventSchema.parse(JSON.parse(waiting[0]?.body ?? ""));
+  expect(event.event).toBe("reminder.offered");
+  expect(event.payload).toMatchObject({
+    sourceMessageId: "message-1",
+    title: "Voltar ao lead João",
+    senderId: "sender-1",
+  });
+  await reminders.noticeAttempted(own, waiting[0]?.id ?? "", true, "2999-01-01T00:00:00Z", null);
+  expect(await reminders.offer(own, { ...offer, sourceMessageId: "message-3" })).toBe(true);
+  expect(await reminders.noticesDue(own, "2999-01-01T00:00:00Z", 10)).toHaveLength(1);
 });
