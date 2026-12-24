@@ -12,6 +12,9 @@ import { type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
+/** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
+const maxHeaderSize = 64 * 1024;
+
 /** How the door checks a call: the provider that issues the accesses, and the callers trusted to name any application. */
 export interface CitiesDoorConfiguration
 {
@@ -118,7 +121,7 @@ export function createCitiesDoor(
     dependencies.log({ status: 200, ...(caller.run === undefined ? {} : { run: caller.run }) });
     await answer(request, response, caller, dependencies);
   }
-  return createServer((request, response) =>
+  return createServer({ maxHeaderSize }, (request, response) =>
   {
     handle(request, response).catch(() =>
     {

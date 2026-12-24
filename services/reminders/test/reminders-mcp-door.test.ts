@@ -113,3 +113,25 @@ it("answers 404 anywhere but /mcp", async () =>
   const response = await fetch(url.replace("/mcp", "/other"));
   expect(response.status).toBe(404);
 });
+
+it("answers a call whose headers are about 20 KB, as Envoy's person, groups and members are", async () =>
+{
+  const groups = Array.from({ length: 200 }, (_, index) => `group-${String(index).padStart(60, "0")}`).join(
+    ",",
+  );
+  expect(groups.length).toBeGreaterThan(12_000);
+  const members = Array.from({ length: 150 }, (_, index) => `person-${String(index).padStart(60, "0")}`).join(
+    ",",
+  );
+  expect(groups.length + members.length).toBeGreaterThan(20_000);
+  expect(
+    await call({
+      authorization: "Bearer access-of-app-a",
+      "x-envoy-tenant": "t-1",
+      "x-envoy-person": "person-1",
+      "x-envoy-group": "group-1",
+      "x-envoy-person-groups": groups,
+      "x-envoy-group-members": members,
+    }),
+  ).toBe(200);
+});

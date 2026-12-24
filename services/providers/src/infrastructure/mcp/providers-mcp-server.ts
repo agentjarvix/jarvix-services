@@ -14,6 +14,9 @@ import type { IProviderTools } from "../../application/providers/provider-tools-
 import { registerProviderTools } from "./provider-tools-registration.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
+/** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
+const maxHeaderSize = 64 * 1024;
+
 /** What the service's MCP server reads and where it logs each result's size. */
 export interface ProvidersMcpDependencies
 {
@@ -107,7 +110,7 @@ async function answer(
 /** The HTTP server a run's client calls, at /mcp. */
 export function providersMcpHttpServer(dependencies: ProvidersMcpDependencies): Server
 {
-  return createServer((request, response) =>
+  return createServer({ maxHeaderSize }, (request, response) =>
   {
     if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
     {

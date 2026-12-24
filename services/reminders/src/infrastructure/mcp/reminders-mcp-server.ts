@@ -16,6 +16,9 @@ import { registerReminderTools } from "./reminder-tools.ts";
 import { reminderAudience } from "./reminders-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
+/** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
+const maxHeaderSize = 64 * 1024;
+
 /** What the reminders MCP server reads and writes, and where it logs each result's size. */
 export interface RemindersMcpDependencies
 {
@@ -110,7 +113,7 @@ async function answer(
 /** The HTTP server Envoy's client and the applications call, at /mcp. */
 export function remindersMcpHttpServer(dependencies: RemindersMcpDependencies): Server
 {
-  return createServer((request, response) =>
+  return createServer({ maxHeaderSize }, (request, response) =>
   {
     if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
     {
