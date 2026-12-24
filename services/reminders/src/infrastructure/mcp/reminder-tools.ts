@@ -372,6 +372,8 @@ const noPersonRefusal =
   "Reminders are kept for an identified person, in their own conversation or their group's.";
 const unknownReminderRefusal =
   "That id is not a Reminder of this person or group. Call find_reminders and use its id.";
+const assigneeRefusal =
+  "Only a member of the Group that owns the list can be assigned, and a personal list has no assignee.";
 const unknownListRefusal = "That id is not a list of this person or group.";
 
 /** Why a call's clear cannot apply, or undefined when it can. */
@@ -499,6 +501,16 @@ export function registerReminderTools(
           return { saved: false, refused: unknownReminderRefusal };
         }
         parentReminderId = parentId;
+      }
+      // Checked when the assignee or the list changes, so a Reminder whose assignee later left can still be edited.
+      const assigneeId = given(input.assigneeId);
+      if (
+        assigneeId !== undefined
+        && (assigneeId !== previous?.reminder.assigneeId || targetListId !== previous.reminder.listId)
+        && !await reminders.canAssign(audience.scope, targetListId, assigneeId)
+      )
+      {
+        return { saved: false, refused: assigneeRefusal };
       }
       const clearing = clearRefusal(input, previous?.reminder ?? null);
       if (clearing !== undefined) return { saved: false, refused: clearing };

@@ -163,6 +163,11 @@ export interface IReminderRepository
     completerToday: string,
     recipients: readonly ReminderRecipient[],
   ): Promise<CompletedReminder>;
+  /**
+   * Whether a person can be assigned on a list: only a group's list, and only a member of that group, as the
+   * application last told its members; a group whose members were never told accepts any assignee.
+   */
+  canAssign(scope: ReminderScope, listId: string, assigneeId: string): Promise<boolean>;
   /** Delete a Reminder with its subtasks. */
   delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>;
   find(

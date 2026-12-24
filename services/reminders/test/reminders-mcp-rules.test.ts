@@ -424,3 +424,50 @@ it("returns the undated Reminders with a due range only when asked to include th
   expect(await titles({ includeUndated: false })).toEqual(["atrasado", "hoje"]);
   expect(await titles({ includeUndated: true })).toEqual(["atrasado", "hoje", "sem data"]);
 });
+
+it("assigns a group's Reminder only to a member of that group, and a personal one to nobody, checking only when the assignee or the list changes (REM-024)", async () =>
+{
+  const tenant = `t-${randomUUID()}`;
+  const group = (members: string): Caller => ({
+    access: "access-of-app-a",
+    headers: {
+      "x-envoy-tenant": tenant,
+      "x-envoy-person": "person-1",
+      "x-envoy-group": "group-1",
+      "x-envoy-group-members": members,
+    },
+  });
+  const personal: Caller = {
+    access: "access-of-app-a",
+    headers: { "x-envoy-tenant": tenant, "x-envoy-person": "person-1" },
+  };
+  const refusedPersonal = await save(personal, { title: "Pessoal", assigneeId: "person-2" });
+  expect(refusedPersonal.saved).toBe(false);
+  expect(refusedPersonal.refused).toContain("personal list has no assignee");
+  const members = group("person-1,person-2");
+  expect(await save(members, { title: "De outro", assigneeId: "person-3" })).toMatchObject({ saved: false });
+  const assigned = await save(members, { title: "Da Ana", assigneeId: "person-2" });
+  expect(assigned.reminder).toMatchObject({ assigneeId: "person-2" });
+  // The assignee leaves the group: the Reminder can still be edited, and kept as assigned to them.
+  const left = group("person-1");
+  expect(await call(left, "save_reminder", { reminderId: assigned.reminder?.id, notes: "novo" }, SavedSchema))
+    .toMatchObject({ saved: true, reminder: { assigneeId: "person-2" } });
+  expect(
+    await call(
+      left,
+      "save_reminder",
+      { reminderId: assigned.reminder?.id, assigneeId: "person-2" },
+      SavedSchema,
+    ),
+  )
+    .toMatchObject({ saved: true });
+  expect(
+    await call(
+      left,
+      "save_reminder",
+      { reminderId: assigned.reminder?.id, assigneeId: "person-3" },
+      SavedSchema,
+    ),
+  )
+    .toMatchObject({ saved: false });
+});

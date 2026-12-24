@@ -107,6 +107,12 @@ interface ReminderIdRow
   readonly id: string;
 }
 
+interface ListOwnerRow
+{
+  readonly ownerKind: string;
+  readonly ownerId: string;
+}
+
 interface FiredTalkRow
 {
   readonly reminderId: string;
@@ -546,6 +552,19 @@ export class PostgreSqlReminders implements IReminderRepository
         recipientId: personId,
         timeZone: zoneOf(personId),
       }));
+    });
+  }
+
+  canAssign(scope: ReminderScope, listId: string, assigneeId: string): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const list = (await sql<ListOwnerRow>`SELECT owner_kind AS "ownerKind", owner_id AS "ownerId"
+        FROM public.reminder_list WHERE id = ${listId}`.execute(transaction)).rows[0];
+      if (list === undefined || list.ownerKind !== "GROUP") return false;
+      const members = (await sql<ChangedRow>`SELECT person_id AS "personId" FROM public.reminder_group_member
+        WHERE group_id = ${list.ownerId}`.execute(transaction)).rows;
+      return members.length === 0 || members.some((member) => member.personId === assigneeId);
     });
   }
 

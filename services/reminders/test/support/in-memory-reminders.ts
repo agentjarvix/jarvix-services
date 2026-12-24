@@ -144,6 +144,16 @@ export class InMemoryReminders implements IReminderRepository
     return { reminder: done, next };
   }
 
+  canAssign(scope: ReminderScope, listId: string, assigneeId: string): Promise<boolean>
+  {
+    const list = this.tenant(scope).lists.find((item) => item.id === listId);
+    if (list === undefined || list.ownerKind !== "GROUP") return Promise.resolve(false);
+    const members =
+      this.members.get(JSON.stringify([JSON.stringify([scope.applicationId, scope.tenantId]), list.ownerId]))
+        ?? [];
+    return Promise.resolve(members.length === 0 || members.includes(assigneeId));
+  }
+
   async delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>
   {
     if (await this.read(scope, owners, reminderId) === null) throw new Error("The Reminder is not available");

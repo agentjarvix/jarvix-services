@@ -1190,3 +1190,36 @@ it("fires the alerts waiting for whom the person talked with once each, only the
   )
     .toEqual([1]);
 });
+
+it("can assign only a member of the group that owns the list, and nobody on a personal list, and a next occurrence keeps its assignee only while it can still be assigned (REM-024, REM-020)", async () =>
+{
+  const own = freshScope();
+  const personal = await reminders.listNamed(own, person, "Pessoal");
+  const shared = await reminders.listNamed(own, group, "Compras");
+  expect(await reminders.canAssign(own, personal.id, memberId)).toBe(false);
+  // No members told: any assignee is accepted on a group's list.
+  expect(await reminders.canAssign(own, shared.id, memberId)).toBe(true);
+  await reminders.noteCaller(own, { personId, groupId, groupMemberIds: [personId] }, "America/Sao_Paulo");
+  expect(await reminders.canAssign(own, shared.id, personId)).toBe(true);
+  expect(await reminders.canAssign(own, shared.id, memberId)).toBe(false);
+  expect(await reminders.canAssign(otherTenant, shared.id, personId)).toBe(false);
+  const repeating = await reminders.save(
+    own,
+    [group],
+    Reminder.create(
+      shared.id,
+      content({
+        dueDate: "2999-09-10",
+        dueTime: null,
+        alerts: [],
+        recurrence: { frequency: "DAILY", interval: 1 },
+        assigneeId: memberId,
+      }),
+      personId,
+      created,
+    ),
+    recipients,
+  );
+  const { next } = await reminders.complete(own, [group], repeating.id, "2026-12-19", recipients);
+  expect(next?.assigneeId).toBeNull();
+});
