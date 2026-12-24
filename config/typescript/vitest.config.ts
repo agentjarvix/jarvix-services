@@ -18,10 +18,10 @@ const providersPostgresql = fileURLToPath(
 const providersElasticsearch = fileURLToPath(
   new URL(
     "../../services/providers/persistence/postgresql/support/elasticsearch-test-service.ts",
-        },
-      },
-      {
-        test: {
+    import.meta.url,
+  ),
+);
+
 const remindersPostgresql = fileURLToPath(
   new URL(
     "../../services/reminders/persistence/postgresql/support/postgresql-test-service.ts",

@@ -294,6 +294,9 @@ importers:
 
   services/reminders:
     dependencies:
+      '@jarvix/sdk':
+        specifier: file:../../vendor/jarvix-sdk-0.1.0-b76509e.tgz
+        version: file:vendor/jarvix-sdk-0.1.0-b76509e.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
       kysely:
         specifier: 0.29.10
         version: 0.29.10

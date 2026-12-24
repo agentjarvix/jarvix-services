@@ -1,0 +1,46 @@
+import { signWebhook, verifyWebhook } from "@jarvix/sdk/webhook";
+import { randomBytes, randomUUID } from "node:crypto";
+import { expect, it } from "vitest";
+import { type ReminderEvent, ReminderEventSchema } from "../src/application/notices/reminder-events.ts";
+import { deliverReminderEvent } from "../src/application/notices/reminder-notice-delivery.ts";
+
+/** A secret made for this run, so none is written in the code. */
+const secret = randomBytes(32).toString("base64");
+
+const event: ReminderEvent = {
+  id: "0199d2c0-7b1e-7c2a-8f3d-1a2b3c4d5e6f",
+  event: "reminder.due",
+  externalTenantId: randomUUID(),
+  sequence: null,
+  createdAt: "2026-12-24T12:00:00Z",
+  payload: {
+    reminderId: randomUUID(),
+    recipientId: randomUUID(),
+    title: "Levar o carro na oficina",
+    dueAt: "2026-12-24T12:00:00Z",
+    insistUntilConfirmed: false,
+    idempotencyKey: "reminder-alert:x:0:y:2026-12-24T12:00:00Z",
+  },
+};
+
+it("signs an event the application can verify and read back as the same event", () =>
+{
+  const body = JSON.stringify(event);
+  const headers = signWebhook({ id: event.id, body, secrets: [secret], sentAt: new Date() });
+  expect(ReminderEventSchema.parse(verifyWebhook({ headers, body, secret }))).toEqual(event);
+});
+
+it("refuses an event with a payload of another event", () =>
+{
+  expect(ReminderEventSchema.safeParse({ ...event, event: "reminder.routine_due" }).success).toBe(false);
+});
+
+it("never delivers to an address that is not public, and says when to try again", async () =>
+{
+  const now = new Date("2026-12-24T12:00:00Z");
+  const first = await deliverReminderEvent({ url: "https://127.0.0.1/hook", secrets: secret }, event, 0, now);
+  expect(first.delivery.failure).toBe("BLOCKED");
+  expect(first.retryAt).not.toBeNull();
+  const last = await deliverReminderEvent({ url: "https://127.0.0.1/hook", secrets: secret }, event, 8, now);
+  expect(last.retryAt).toBeNull();
+});
