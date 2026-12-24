@@ -12,6 +12,7 @@
     "@jarvix/sdk": "file:../../vendor/jarvix-sdk-0.1.0-7a30c9a.tgz",
     "@mastra/core": "1.91.0",
     "@mastra/pg": "1.41.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "fast-xml-parser": "5.12.1",
     "hono": "5.0.5",
     "hyparquet": "1.33.1",
@@ -23,6 +24,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "hyparquet-writer": "0.18.0"
+    "hyparquet-writer": "0.18.0",
+    "jose": "6.3.1"
   }
 }
