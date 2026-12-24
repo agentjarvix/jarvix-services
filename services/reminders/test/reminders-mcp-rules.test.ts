@@ -408,3 +408,19 @@ it("fires the alerts that wait for whom the caller talked with, once each, only 
     await client.close();
   }
 });
+
+it("returns the undated Reminders with a due range only when asked to include them, as a summary of what is pending does (REM-016, REM-021)", async () =>
+{
+  const caller = person();
+  await save(caller, { title: "atrasado", dueDate: "2998-12-30" });
+  await save(caller, { title: "hoje", dueDate: "2999-01-02" });
+  await save(caller, { title: "depois", dueDate: "2999-01-20" });
+  await save(caller, { title: "sem data" });
+  const titles = async (extra: Record<string, unknown>) =>
+    (await call(caller, "find_reminders", { status: "OPEN", dueTo: "2999-01-02", ...extra }, FoundSchema))
+      .reminders
+      .map((item) => item.title).sort();
+  expect(await titles({})).toEqual(["atrasado", "hoje"]);
+  expect(await titles({ includeUndated: false })).toEqual(["atrasado", "hoje"]);
+  expect(await titles({ includeUndated: true })).toEqual(["atrasado", "hoje", "sem data"]);
+});

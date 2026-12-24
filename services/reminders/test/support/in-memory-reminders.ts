@@ -165,6 +165,12 @@ export class InMemoryReminders implements IReminderRepository
       if (filter.listId !== undefined && reminder.listId !== filter.listId) continue;
       if (filter.status === "OPEN" && reminder.completedAt !== null) continue;
       if (filter.status === "COMPLETED" && reminder.completedAt === null) continue;
+      const due = reminder.dueDate;
+      const outside = due === null
+        ? filter.includeUndated !== true
+        : (filter.dueFrom !== undefined && due < filter.dueFrom)
+          || (filter.dueTo !== undefined && due > filter.dueTo);
+      if ((filter.dueFrom !== undefined || filter.dueTo !== undefined) && outside) continue;
       entries.push(entry);
     }
     return Promise.resolve(entries.slice(0, limit));

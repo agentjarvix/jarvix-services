@@ -138,6 +138,9 @@ export const FindRemindersInputSchema = z.strictObject({
   dueFrom: z.iso.date().nullable().optional().describe("The first local due date, inclusive."),
   dueTo: z.iso.date().nullable().optional().describe("The last local due date, inclusive."),
   text: z.string().trim().min(1).nullable().optional().describe("Words found in the title or notes."),
+  includeUndated: z.boolean().nullable().optional().describe(
+    "true to also return the Reminders with no due date, whatever the due range, as a summary of pending items does.",
+  ),
 });
 
 export const OfferReminderInputSchema = z.strictObject({
@@ -614,6 +617,7 @@ export function registerReminderTools(
         ...(input.dueFrom == null ? {} : { dueFrom: input.dueFrom }),
         ...(input.dueTo == null ? {} : { dueTo: input.dueTo }),
         ...(input.text == null ? {} : { text: input.text }),
+        ...(input.includeUndated === true ? { includeUndated: true } : {}),
       }, maximumFoundReminders + 1);
       if (found.length > maximumFoundReminders) limited = maximumFoundReminders;
       return { reminders: found.slice(0, maximumFoundReminders).map(modelReminder) };
