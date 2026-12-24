@@ -122,6 +122,9 @@ change from the current Jarvix to Envoy.
 
 ## Non-goals
 
+- Charging, generating a Pix and confirming a payment belong to the finances service or
+  to the application, never to Envoy. For now they stay in the application.
+
 Bank or card integration; bank statement import; charging, Pix and confirming payments,
 which stay in the application for now; autonomous payments; budgets and goals;
 investments; tax returns and bookkeeping.

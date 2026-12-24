@@ -1,14 +1,30 @@
 ---
 id: 0ffcc9ef-83f6-4565-9473-bdf5309f38fd
 title: Reminders
-status: done
+status: in_progress
 ---
 # Reminders
 
-> This Specification describes the current Jarvix, and [Jarvix Services](jarvix-services.spec.md) copies it. Where the
-> two differ, Jarvix Services wins. The status "done" means done in the current Jarvix.
-
 ## Purpose and authority
+
+Keeps the lists, tasks and reminders of a person or a group, and warns the application when
+something is due.
+
+The rules that all the services share, such as access and tenants, are in
+[Jarvix Services](jarvix-services.spec.md). Only the user decides.
+
+## Decided
+
+- Reminders come here as they were built in the current Jarvix. Envoy reminds someone
+  only when this capability is turned on for it.
+- Routines, such as a summary every Monday, belong to the reminders service.
+
+## What the current Jarvix does
+
+Everything below describes the current Jarvix, and is copied with its tests. Where it
+differs from what is decided above, what is above wins. The
+[Parity list](../../jarvix-envoy/docs/parity.md) has each rule and the test that proves it
+here.
 
 Jarvix keeps the reminders and tasks of a Person and of their Groups: things to do,
 buy, pick up or remember, with or without a date, once or recurring. A Person
@@ -21,7 +37,7 @@ Reminder needs a provider or a resolution, Jarvix offers to open a Case for it. 
 the Person's yes, the Case is linked to the Reminder: the lists show the Reminder
 with its Case in progress, and when the Case is resolved the Reminder is completed.
 
-## Decided
+## Rules
 
 ### Lists
 
