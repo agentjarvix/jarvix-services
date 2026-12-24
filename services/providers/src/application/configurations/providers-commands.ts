@@ -1,9 +1,12 @@
 import pg from "pg";
 import pino from "pino";
 import { ElasticsearchProviderRepository } from "../../infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
+import { CitiesMcpClient } from "../../infrastructure/mcp/cities-mcp-client.ts";
+import { createClientCredentialsToken } from "../../infrastructure/mcp/client-credentials-token.ts";
 import { copyProviders, type ProviderCopyResult } from "../../infrastructure/provider-copy/copy-providers.ts";
 import { assertCopyTargetDiffersFromSource } from "../../infrastructure/provider-copy/copy-target-guard.ts";
 import { ElasticsearchProviderCatalogSource } from "../../infrastructure/provider-copy/provider-catalog-source.ts";
+import { createProvidersLoader } from "./providers-loader.ts";
 
 function requiredVariable(name: string): string
 {
@@ -64,5 +67,49 @@ export async function runCopyProviders(): Promise<ProviderCopyResult>
   finally
   {
     await pool.end();
+  }
+}
+
+/**
+ * Loads the provider catalog from Overture every day, as a process of its own: it holds a login that writes the
+ * catalog and Mastra's runs, while the process that answers requests holds only a reader. It asks cities-of-world
+ * over the network, as the application and tenant it is configured with, and runs until it is stopped.
+ */
+export async function runLoad(shutdown: AbortSignal): Promise<void>
+{
+  const logger = pino({ name: "providers-loader", level: optionalVariable("LOG_LEVEL") ?? "info" });
+  const cities = new CitiesMcpClient(new URL(requiredVariable("PROVIDERS_CITIES_MCP_URL")), {
+    applicationId: requiredVariable("PROVIDERS_CITIES_APPLICATION_ID"),
+    tenantId: requiredVariable("PROVIDERS_CITIES_TENANT_ID"),
+    accessToken: createClientCredentialsToken({
+      tokenUrl: new URL(requiredVariable("PROVIDERS_ACCESS_TOKEN_URL")),
+      clientId: requiredVariable("PROVIDERS_ACCESS_CLIENT_ID"),
+      clientSecret: requiredVariable("PROVIDERS_ACCESS_CLIENT_SECRET"),
+    }),
+  });
+  const indexPrefix = optionalVariable("PROVIDERS_ELASTICSEARCH_INDEX_PREFIX");
+  const username = optionalVariable("PROVIDERS_ELASTICSEARCH_USERNAME");
+  const password = optionalVariable("PROVIDERS_ELASTICSEARCH_PASSWORD");
+  const loader = await createProvidersLoader({
+    databaseUrl: requiredVariable("PROVIDERS_LOADER_DATABASE_URL"),
+    elasticsearchUrl: requiredVariable("PROVIDERS_ELASTICSEARCH_URL"),
+    ...(indexPrefix === undefined ? {} : { elasticsearchIndexPrefix: indexPrefix }),
+    ...(username === undefined ? {} : { elasticsearchUsername: username }),
+    ...(password === undefined ? {} : { elasticsearchPassword: password }),
+    logger,
+    cities,
+  });
+  try
+  {
+    await loader.mastra.startWorkers();
+    await new Promise<void>((resolve) =>
+    {
+      if (shutdown.aborted) resolve();
+      shutdown.addEventListener("abort", () => resolve(), { once: true });
+    });
+  }
+  finally
+  {
+    await loader.close();
   }
 }
