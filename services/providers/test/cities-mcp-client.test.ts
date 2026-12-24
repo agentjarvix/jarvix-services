@@ -8,6 +8,8 @@ import { createClientCredentialsToken } from "../src/infrastructure/mcp/client-c
 
 const regionId = "0199d000-0000-7000-8000-000000000011";
 const digest = "a".repeat(64);
+const staleRegionId = "0199d000-0000-7000-8000-0000000000ee";
+const calls: string[] = [];
 const revision = { divisionId: "d1", release: "2026-11-19.0", boundaryDigest: digest };
 
 interface Seen
@@ -22,9 +24,21 @@ const seen: Seen[] = [];
 let server: Server;
 let url: URL;
 
-const ReadRegionsInput = z.strictObject({ ids: z.array(z.string()) });
-const ReadBoundariesInput = z.strictObject({ regionIds: z.array(z.string()) });
-const ClassifyPointsInput = z.strictObject({ requests: z.array(z.looseObject({ regionId: z.string() })) });
+const uuid = z.uuidv7();
+const ReadRegionsInput = z.strictObject({ ids: z.array(uuid).max(500) });
+const ReadBoundariesInput = z.strictObject({ regionIds: z.array(uuid).max(50) });
+const Revision = z.strictObject({
+  divisionId: z.string().min(1),
+  release: z.string().regex(/^\d{4}-\d{2}-\d{2}\.\d+$/u),
+  boundaryDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+const ClassifyPointsInput = z.strictObject({
+  requests: z.array(z.strictObject({
+    regionId: uuid,
+    revision: Revision,
+    points: z.array(z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)])).max(500),
+  })).max(50),
+});
 
 interface SeenHeaders
 {
@@ -38,6 +52,7 @@ function tools(headers: SeenHeaders): McpServer
   const mcp = new McpServer({ name: "cities", version: "0" });
   const record = (tool: string): void =>
   {
+    calls.push(tool);
     seen.push({
       authorization: headers.authorization,
       application: headers.application,
@@ -80,7 +95,10 @@ function tools(headers: SeenHeaders): McpServer
     ({ requests }) =>
     {
       record("classify_points");
-      const classifications = requests.map(({ regionId: id }) => ({ regionId: id, inside: [true, false] }));
+      const classifications = requests.map(({ regionId: id, points }) => ({
+        regionId: id,
+        inside: id === staleRegionId ? null : points.map(([longitude]) => longitude > 0),
+      }));
       return { content: [{ type: "text", text: "classified" }], structuredContent: { classifications } };
     },
   );
@@ -118,7 +136,11 @@ beforeAll(async () =>
 
 afterAll(async () =>
 {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await new Promise<void>((resolve) =>
+  {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
 });
 
 it("asks cities in one call for each batch, naming its application and tenant and sending its access", async () =>
@@ -143,7 +165,7 @@ it("asks cities in one call for each batch, naming its application and tenant an
   expect(boundaries[0]?.revision).toEqual(revision);
   const point = [-54.5, -25.5] as const;
   const classified = await cities.classifyPoints([{ regionId, revision, points: [point, point] }]);
-  expect(classified).toEqual([{ regionId, inside: [true, false] }]);
+  expect(classified).toEqual([{ regionId, inside: [false, false] }]);
   expect(seen.map((entry) => entry.tool)).toEqual(["read_regions", "read_boundaries", "classify_points"]);
   for (const entry of seen)
   {
@@ -185,6 +207,7 @@ it("keeps an access until shortly before it expires and never echoes the credent
       tokenUrl: new URL(`http://127.0.0.1:${String(address.port)}/token`),
       clientId: "id",
       clientSecret: "secret",
+      timeoutMs: 1000,
     },
     () => clock,
   );
@@ -205,8 +228,111 @@ it("keeps an access until shortly before it expires and never echoes the credent
     tokenUrl: new URL(`http://127.0.0.1:${String(refusedAddress.port)}/token`),
     clientId: "id",
     clientSecret: "secret",
+    timeoutMs: 1000,
   });
   await expect(failing()).rejects.toThrow(/401/u);
   await expect(failing()).rejects.not.toThrow(/secret/u);
   await new Promise<void>((resolve) => refused.close(() => resolve()));
+});
+
+function ids(count: number, offset = 0): string[]
+{
+  return Array.from(
+    { length: count },
+    (_, index) => `0199d000-0000-7000-8000-${String(offset + index).padStart(12, "0")}`,
+  );
+}
+
+function client(): CitiesMcpClient
+{
+  return new CitiesMcpClient(url, {
+    applicationId: "a",
+    tenantId: "t",
+    accessToken: () => Promise.resolve("x"),
+  });
+}
+
+it("splits a batch at the limits of the cities tools and joins the answers", async () =>
+{
+  calls.length = 0;
+  const cities = client();
+  expect(await cities.readRegions(ids(501))).toHaveLength(501);
+  expect(calls).toEqual(["read_regions", "read_regions"]);
+  calls.length = 0;
+  expect(await cities.readBoundaries(ids(120))).toHaveLength(120);
+  expect(calls).toEqual(["read_boundaries", "read_boundaries", "read_boundaries"]);
+  await cities.close();
+});
+
+it("splits points and requests at the limits, in point order, and a revision no longer current is null", async () =>
+{
+  calls.length = 0;
+  const cities = client();
+  const points = Array.from(
+    { length: 1200 },
+    (_, index): readonly [number, number] => [index % 2 === 0 ? 1 : -1, 0],
+  );
+  const [first, second] = await cities.classifyPoints([
+    { regionId, revision, points },
+    { regionId: staleRegionId, revision, points: [[1, 0]] },
+  ]);
+  expect(first?.inside).toHaveLength(1200);
+  expect(first?.inside?.slice(0, 4)).toEqual([true, false, true, false]);
+  expect(second).toEqual({ regionId: staleRegionId, inside: null });
+  expect(calls).toEqual(["classify_points"]);
+  calls.length = 0;
+  const many = ids(120).map((id) => ({ regionId: id, revision, points: [[1, 0]] as const }));
+  expect(await cities.classifyPoints(many)).toHaveLength(120);
+  expect(calls).toEqual(["classify_points", "classify_points", "classify_points"]);
+  await cities.close();
+});
+
+it("keeps one connection and sends the renewed access on each request", async () =>
+{
+  seen.length = 0;
+  let issued = 0;
+  const cities = new CitiesMcpClient(url, {
+    applicationId: "a",
+    tenantId: "t",
+    accessToken: () =>
+    {
+      issued += 1;
+      return Promise.resolve(`access-${String(issued)}`);
+    },
+  });
+  await cities.readRegions([regionId]);
+  await cities.readRegions([regionId]);
+  const tokens = seen.map((entry) => entry.authorization);
+  expect(new Set(tokens).size).toBe(tokens.length);
+  expect(tokens.at(-1)).toBe(`Bearer access-${String(issued)}`);
+  await cities.close();
+});
+
+it("shares one request between callers that find the access expired together, and times out", async () =>
+{
+  let asked = 0;
+  const slow = createServer((_request, response) =>
+  {
+    asked += 1;
+    setTimeout(() =>
+    {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ access_token: "shared", expires_in: 300 }));
+    }, 50);
+  });
+  await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+  const address = slow.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  const tokenUrl = new URL(`http://127.0.0.1:${String(address.port)}/token`);
+  const token = createClientCredentialsToken({
+    tokenUrl,
+    clientId: "id",
+    clientSecret: "s",
+    timeoutMs: 1000,
+  });
+  expect(await Promise.all([token(), token(), token()])).toEqual(["shared", "shared", "shared"]);
+  expect(asked).toBe(1);
+  const hurried = createClientCredentialsToken({ tokenUrl, clientId: "id", clientSecret: "s", timeoutMs: 5 });
+  await expect(hurried()).rejects.toThrow();
+  await new Promise<void>((resolve) => slow.close(() => resolve()));
 });

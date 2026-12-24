@@ -6,6 +6,8 @@ export interface ClientCredentialsConfiguration
   readonly tokenUrl: URL;
   readonly clientId: string;
   readonly clientSecret: string;
+  /** How long the provider has to answer one request. */
+  readonly timeoutMs: number;
 }
 
 const TokenResponseSchema = z.object({ access_token: z.string().min(1), expires_in: z.number().positive() });
@@ -26,9 +28,10 @@ export function createClientCredentialsToken(
 ): () => Promise<string>
 {
   let kept: KeptToken | undefined;
-  return async () =>
+  // Callers that find the access expired together wait for one request, not one each.
+  let renewing: Promise<string> | undefined;
+  async function renew(): Promise<string>
   {
-    if (kept !== undefined && kept.expiresAt - renewalMarginMs > now()) return kept.token;
     const response = await fetch(configuration.tokenUrl, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -37,6 +40,7 @@ export function createClientCredentialsToken(
         client_id: configuration.clientId,
         client_secret: configuration.clientSecret,
       }),
+      signal: AbortSignal.timeout(configuration.timeoutMs),
     });
     // The status only: the body may echo the credentials.
     if (!response.ok)
@@ -46,5 +50,14 @@ export function createClientCredentialsToken(
     const body = TokenResponseSchema.parse(await response.json());
     kept = { token: body.access_token, expiresAt: now() + body.expires_in * 1000 };
     return kept.token;
+  }
+  return async () =>
+  {
+    if (kept !== undefined && kept.expiresAt - renewalMarginMs > now()) return kept.token;
+    renewing ??= renew().finally(() =>
+    {
+      renewing = undefined;
+    });
+    return renewing;
   };
 }

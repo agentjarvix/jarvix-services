@@ -15,6 +15,13 @@ function requiredVariable(name: string): string
   return value;
 }
 
+function positiveInteger(name: string, fallback: number): number
+{
+  const value = Number(process.env[name]?.trim() || fallback);
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} is not a positive integer`);
+  return value;
+}
+
 function optionalVariable(name: string): string | undefined
 {
   const value = process.env[name]?.trim();
@@ -85,6 +92,7 @@ export async function runLoad(shutdown: AbortSignal): Promise<void>
       tokenUrl: new URL(requiredVariable("PROVIDERS_ACCESS_TOKEN_URL")),
       clientId: requiredVariable("PROVIDERS_ACCESS_CLIENT_ID"),
       clientSecret: requiredVariable("PROVIDERS_ACCESS_CLIENT_SECRET"),
+      timeoutMs: positiveInteger("PROVIDERS_ACCESS_TOKEN_TIMEOUT_MS", 10_000),
     }),
   });
   const indexPrefix = optionalVariable("PROVIDERS_ELASTICSEARCH_INDEX_PREFIX");
@@ -111,5 +119,6 @@ export async function runLoad(shutdown: AbortSignal): Promise<void>
   finally
   {
     await loader.close();
+    await cities.close();
   }
 }
