@@ -1,3 +1,4 @@
+import { CapabilitySettingsSchema } from "@jarvix/sdk/contract";
 import { type Kysely, sql } from "kysely";
 import { ReminderList } from "../../../domain/entities/reminder/reminder-list.ts";
 import { Reminder } from "../../../domain/entities/reminder/reminder.ts";
@@ -227,6 +228,8 @@ export class PostgreSqlReminders implements IReminderRepository
           throw new Error("A subtask belongs to a Reminder on the same list");
         }
       }
+      // Opaque JSON is bounded as the SDK contract bounds it: an object of at most 16 KiB and 20 levels.
+      CapabilitySettingsSchema.nullable().parse(reminder.recipient);
       const state = reminder.toJSON();
       const { id: _id, createdAt: _createdAt, createdById: _author, ...changes } = state;
       const columns = {

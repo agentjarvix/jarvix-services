@@ -803,3 +803,25 @@ it("refuses an empty id or one that is too long, and never asks for a uuid", asy
     "not-a-uuid",
   );
 });
+
+it("refuses a recipient larger than the contract allows for opaque JSON, in the store and in the table", async () =>
+{
+  const big = { note: "x".repeat(17 * 1024) };
+  const refused = async (): Promise<void> =>
+  {
+    const list = await reminders.listNamed(scope, person, "Grande");
+    await reminders.save(
+      scope,
+      [person],
+      Reminder.create(list.id, content({ recipient: big }), personId, created),
+      recipients,
+    );
+  };
+  await expect(refused()).rejects.toThrow();
+  const small = await save(person, { recipient: { note: "x".repeat(1024) } });
+  expect(small.recipient).toEqual({ note: "x".repeat(1024) });
+  await expect(admin.query(
+    "UPDATE public.reminder SET recipient = $1::jsonb WHERE id = $2",
+    [JSON.stringify(big), small.id],
+  )).rejects.toThrow(/reminder_recipient_size_check/u);
+});

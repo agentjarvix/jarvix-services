@@ -112,7 +112,7 @@ export class Reminder implements ReminderState
     dailySummary: z.boolean(),
     /** The member of the list's group this Reminder is assigned to, whom alone its alerts reach; null when unassigned. */
     assigneeId: ApplicationIdSchema.nullable(),
-    /** Whom Jarvix writes to at the Reminder's time when it is not its own audience; opaque, the caller's JSON. */
+    /** Whom Jarvix writes to at the Reminder's time when it is not its own audience; opaque, the caller's JSON; the store bounds it as the SDK's contract bounds opaque JSON. */
     recipient: z.json().nullable(),
     /** The case this Reminder belongs to; opaque, the caller's id. */
     caseId: z.uuid().nullable(),

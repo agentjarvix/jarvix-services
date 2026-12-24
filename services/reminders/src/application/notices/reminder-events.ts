@@ -1,3 +1,4 @@
+import { CapabilitySettingsSchema } from "@jarvix/sdk/contract";
 import { EventEnvelopeSchema } from "@jarvix/sdk/webhook";
 import { z } from "zod";
 import { ApplicationIdSchema } from "../../domain/services/reminder/application-id.ts";
@@ -13,7 +14,7 @@ export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
     insistUntilConfirmed: z.boolean(),
     idempotencyKey: z.string().min(1),
     assigneeId: ApplicationIdSchema.nullable(),
-    recipient: z.json().nullable(),
+    recipient: CapabilitySettingsSchema.nullable(),
     caseId: z.uuid().nullable(),
   }),
 });

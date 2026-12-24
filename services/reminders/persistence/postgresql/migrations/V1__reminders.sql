@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS public.reminder (
   daily_summary boolean NOT NULL DEFAULT false,
   assignee_id text
     CONSTRAINT reminder_assignee_id_check CHECK (length(assignee_id) BETWEEN 1 AND 200),
-  recipient jsonb,
+  -- The caller's opaque JSON object, as large as the SDK's contract allows opaque JSON (16 KiB).
+  recipient jsonb CONSTRAINT reminder_recipient_size_check CHECK (octet_length(recipient::text) <= 16384),
   case_id uuid,
   completed_at timestamp with time zone,
   created_by_id text
