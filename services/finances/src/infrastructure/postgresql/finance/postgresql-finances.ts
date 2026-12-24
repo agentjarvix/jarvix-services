@@ -1,4 +1,4 @@
-import { type Kysely, sql } from "kysely";
+import { type Kysely, type RawBuilder, sql } from "kysely";
 import { z } from "zod";
 import type { Cashbook, CashbookOwnerKind, NewCashbook } from "../../../domain/entities/finance/cashbook.ts";
 import type { FinanceAccount, NewFinanceAccount } from "../../../domain/entities/finance/finance-account.ts";
@@ -573,24 +573,39 @@ export class PostgreSqlFinances implements IFinanceRepository
     });
   }
 
-  erasePerson(scope: FinanceScope, personId: string): Promise<readonly string[]>
+  receiptKeysOfPerson(scope: FinanceScope, personId: string): Promise<readonly string[]>
   {
-    return inScope(this.database, scope, async (transaction) =>
-    {
-      const { rows } = await sql<ErasedRow>`SELECT public.finance_erase_person(${personId}) AS keys`.execute(
-        transaction,
-      );
-      return rows[0]?.keys ?? [];
-    });
+    return this.keys(scope, sql`SELECT public.finance_person_receipt_keys(${personId}) AS keys`);
   }
 
-  eraseGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>
+  receiptKeysOfGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>
+  {
+    return this.keys(scope, sql`SELECT public.finance_group_receipt_keys(${groupId}) AS keys`);
+  }
+
+  async erasePerson(scope: FinanceScope, personId: string): Promise<void>
+  {
+    await inScope(
+      this.database,
+      scope,
+      (transaction) => sql`SELECT public.finance_erase_person(${personId})`.execute(transaction),
+    );
+  }
+
+  async eraseGroup(scope: FinanceScope, groupId: string): Promise<void>
+  {
+    await inScope(
+      this.database,
+      scope,
+      (transaction) => sql`SELECT public.finance_erase_group(${groupId})`.execute(transaction),
+    );
+  }
+
+  private keys(scope: FinanceScope, query: RawBuilder<ErasedRow>): Promise<readonly string[]>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<ErasedRow>`SELECT public.finance_erase_group(${groupId}) AS keys`.execute(
-        transaction,
-      );
+      const { rows } = await query.execute(transaction);
       return rows[0]?.keys ?? [];
     });
   }

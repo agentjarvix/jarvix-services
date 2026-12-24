@@ -165,8 +165,12 @@ export interface IFinanceRepository
   addReceipt(scope: FinanceScope, receipt: NewReceipt): Promise<Receipt>;
   listReceipts(scope: FinanceScope, transactionIds: readonly string[]): Promise<readonly Receipt[]>;
   getReceipt(scope: FinanceScope, receiptId: string): Promise<Receipt | null>;
-  /** Erases a person: their own cashbooks leave with everything in them, and they are no one's author in the others. The keys of the receipts that went. */
-  erasePerson(scope: FinanceScope, personId: string): Promise<readonly string[]>;
-  /** Erases a group's cashbooks. The keys of the receipts that went. */
-  eraseGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>;
+  /** The keys of the receipt files in a person's own cashbooks. Read before the files are deleted and the rows erased. */
+  receiptKeysOfPerson(scope: FinanceScope, personId: string): Promise<readonly string[]>;
+  /** The keys of the receipt files in a group's cashbooks. */
+  receiptKeysOfGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>;
+  /** Erases a person: their own cashbooks leave with everything in them, and they are no one's author in the others. */
+  erasePerson(scope: FinanceScope, personId: string): Promise<void>;
+  /** Erases a group's cashbooks. */
+  eraseGroup(scope: FinanceScope, groupId: string): Promise<void>;
 }

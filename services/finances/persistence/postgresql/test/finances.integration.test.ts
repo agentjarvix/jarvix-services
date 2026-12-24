@@ -376,12 +376,14 @@ it("erases a person's own cashbooks with their receipts, and leaves the others' 
     readDate: null,
     readMerchant: null,
   });
-  expect(await finances.erasePerson(otherTenant, "gone")).toEqual([]);
-  expect(await finances.erasePerson(scope, "gone")).toEqual(["app/t/gone/1"]);
+  expect(await finances.receiptKeysOfPerson(otherTenant, "gone")).toEqual([]);
+  expect(await finances.receiptKeysOfPerson(scope, "gone")).toEqual(["app/t/gone/1"]);
+  await finances.erasePerson(scope, "gone");
   expect(await finances.getCashbook(scope, own.cashbook.id)).toBeNull();
   expect(await finances.getTransaction(scope, mine.id)).toBeNull();
   expect((await finances.getTransaction(scope, told.id))?.createdById).toBeNull();
-  expect(await finances.eraseGroup(scope, "family")).toEqual([]);
+  expect(await finances.receiptKeysOfGroup(scope, "family")).toEqual([]);
+  await finances.eraseGroup(scope, "family");
   expect(await finances.getCashbook(scope, shared.cashbook.id)).toBeNull();
 });
 

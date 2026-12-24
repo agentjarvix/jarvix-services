@@ -13,17 +13,17 @@ export class FinanceErasure
   /** How many receipt files went. */
   async erasePerson(scope: FinanceScope, personId: string): Promise<number>
   {
-    return this.remove(await this.repository.erasePerson(scope, personId));
+    const keys = await this.repository.receiptKeysOfPerson(scope, personId);
+    await this.storage.delete(keys);
+    await this.repository.erasePerson(scope, personId);
+    return keys.length;
   }
 
   async eraseGroup(scope: FinanceScope, groupId: string): Promise<number>
   {
-    return this.remove(await this.repository.eraseGroup(scope, groupId));
-  }
-
-  private async remove(keys: readonly string[]): Promise<number>
-  {
+    const keys = await this.repository.receiptKeysOfGroup(scope, groupId);
     await this.storage.delete(keys);
+    await this.repository.eraseGroup(scope, groupId);
     return keys.length;
   }
 }

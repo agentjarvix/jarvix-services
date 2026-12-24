@@ -246,3 +246,43 @@ it("criterion 18, at the domain: erasing a person takes their cashbooks and rece
   expect(await erasure.eraseGroup(scope, "family")).toBe(0);
   expect(await store.getCashbook(scope, group.id)).toBeNull();
 });
+
+it("deletes the files before the rows: a storage that fails leaves the rows, and the second try leaves nothing", async () =>
+{
+  const { store, storage, operations, audience, spend, taxi } = await world();
+  const spent = await spend("2026-11-10", 3250, taxi.id, "Táxi");
+  const other = await spend("2026-11-11", 1000, taxi.id, "Outro");
+  for (const transaction of [spent, other])
+  {
+    await operations.attachReceipt(audience, {
+      transactionId: transaction.id,
+      fileName: "nota.jpg",
+      contentType: "image/jpeg",
+      content: new Uint8Array([1]),
+    });
+  }
+  const fails = { left: 2 };
+  const delete_ = storage.delete.bind(storage);
+  storage.delete = (keys) =>
+  {
+    if (fails.left > 0)
+    {
+      fails.left -= 1;
+      return Promise.reject(new Error("storage down"));
+    }
+    return delete_(keys);
+  };
+  // One receipt of a transaction: its row stays when the storage fails, then both are gone.
+  await expect(operations.deleteTransaction(audience, spent.id)).rejects.toThrow("storage down");
+  expect(await store.getTransaction(audience.scope, spent.id)).not.toBeNull();
+  expect(storage.objects.size).toBe(2);
+  // The cashbook of a person: the same, through the erasure.
+  const erasure = new FinanceErasure(store, storage);
+  await expect(erasure.erasePerson(audience.scope, "p1")).rejects.toThrow("storage down");
+  expect(await store.getTransaction(audience.scope, other.id)).not.toBeNull();
+  expect((await store.receiptKeysOfPerson(audience.scope, "p1")).length).toBe(2);
+  expect(await erasure.erasePerson(audience.scope, "p1")).toBe(2);
+  expect(storage.objects.size).toBe(0);
+  expect(await store.getTransaction(audience.scope, other.id)).toBeNull();
+  expect(await store.receiptKeysOfPerson(audience.scope, "p1")).toEqual([]);
+});

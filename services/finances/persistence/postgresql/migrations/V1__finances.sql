@@ -147,40 +147,44 @@ $$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.cashbook, public.finance_account, public.finance_transaction,
   public.finance_receipt TO finances_runtime;
 
--- Erase a person: their own cashbooks go with all they hold, and in the others they are no one's author. It returns the
--- storage keys of the receipts that went, for the service to delete their files.
-CREATE OR REPLACE FUNCTION public.finance_erase_person(erased_person_id text)
+-- The storage keys of the receipts in a person's own cashbooks, or in a group's. The service deletes the files first and
+-- erases the rows after, so a failure of the storage leaves the rows, and with them the keys, for a second try.
+CREATE OR REPLACE FUNCTION public.finance_person_receipt_keys(erased_person_id text)
 RETURNS text[]
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT COALESCE(array_agg(rc.storage_key), '{}')
+  FROM public.finance_receipt AS rc
+  JOIN public.finance_transaction AS tx ON tx.id = rc.transaction_id
+  JOIN public.cashbook AS book ON book.id = tx.cashbook_id
+  WHERE book.owner_kind = 'PERSON' AND book.owner_id = erased_person_id
+$$;
+
+CREATE OR REPLACE FUNCTION public.finance_group_receipt_keys(erased_group_id text)
+RETURNS text[]
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT COALESCE(array_agg(rc.storage_key), '{}')
+  FROM public.finance_receipt AS rc
+  JOIN public.finance_transaction AS tx ON tx.id = rc.transaction_id
+  JOIN public.cashbook AS book ON book.id = tx.cashbook_id
+  WHERE book.owner_kind = 'GROUP' AND book.owner_id = erased_group_id
+$$;
+
+-- Erase a person: their own cashbooks go with all they hold, and in the others they are no one's author.
+CREATE OR REPLACE FUNCTION public.finance_erase_person(erased_person_id text)
+RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
-DECLARE
-  keys text[];
 BEGIN
   UPDATE public.finance_transaction SET created_by_id = NULL WHERE created_by_id = erased_person_id;
-  SELECT COALESCE(array_agg(rc.storage_key), '{}') INTO keys
-  FROM public.finance_receipt AS rc
-  JOIN public.finance_transaction AS tx ON tx.id = rc.transaction_id
-  JOIN public.cashbook AS book ON book.id = tx.cashbook_id
-  WHERE book.owner_kind = 'PERSON' AND book.owner_id = erased_person_id;
   DELETE FROM public.cashbook WHERE owner_kind = 'PERSON' AND owner_id = erased_person_id;
-  RETURN keys;
 END
 $$;
 
--- Erase a group: its cashbooks go. It returns the storage keys of the receipts that went.
+-- Erase a group: its cashbooks go.
 CREATE OR REPLACE FUNCTION public.finance_erase_group(erased_group_id text)
-RETURNS text[]
-LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
-DECLARE
-  keys text[];
-BEGIN
-  SELECT COALESCE(array_agg(rc.storage_key), '{}') INTO keys
-  FROM public.finance_receipt AS rc
-  JOIN public.finance_transaction AS tx ON tx.id = rc.transaction_id
-  JOIN public.cashbook AS book ON book.id = tx.cashbook_id
-  WHERE book.owner_kind = 'GROUP' AND book.owner_id = erased_group_id;
-  DELETE FROM public.cashbook WHERE owner_kind = 'GROUP' AND owner_id = erased_group_id;
-  RETURN keys;
-END
+RETURNS void
+LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
+  DELETE FROM public.cashbook WHERE owner_kind = 'GROUP' AND owner_id = erased_group_id
 $$;
 
-GRANT EXECUTE ON FUNCTION public.finance_erase_person(text), public.finance_erase_group(text) TO finances_runtime;
+GRANT EXECUTE ON FUNCTION public.finance_person_receipt_keys(text), public.finance_group_receipt_keys(text),
+  public.finance_erase_person(text), public.finance_erase_group(text) TO finances_runtime;

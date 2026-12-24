@@ -244,8 +244,9 @@ export class FinanceOperations
     if (!found.ok) return found;
     if (found.value.origin === "APPLICATION") return refuse(applicationTransactionRefusal);
     const receipts = await this.repository.listReceipts(audience.scope, [transactionId]);
-    await this.repository.deleteTransaction(audience.scope, transactionId);
+    // The files first: the rows keep the keys until the files are gone, so a failure leaves something to retry.
     await this.storage.delete(receipts.map(({ storageKey }) => storageKey));
+    await this.repository.deleteTransaction(audience.scope, transactionId);
     return done(null);
   }
 

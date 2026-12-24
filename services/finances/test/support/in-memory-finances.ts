@@ -315,10 +315,30 @@ export class InMemoryFinances implements IFinanceRepository
     return Promise.resolve(this.tenant(scope).receipts.find(({ id }) => id === receiptId) ?? null);
   }
 
-  erasePerson(scope: FinanceScope, personId: string): Promise<readonly string[]>
+  receiptKeysOfPerson(scope: FinanceScope, personId: string): Promise<readonly string[]>
+  {
+    return Promise.resolve(
+      this.keysOf(
+        this.tenant(scope),
+        (cashbook) => cashbook.ownerKind === "PERSON" && cashbook.ownerId === personId,
+      ),
+    );
+  }
+
+  receiptKeysOfGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>
+  {
+    return Promise.resolve(
+      this.keysOf(
+        this.tenant(scope),
+        (cashbook) => cashbook.ownerKind === "GROUP" && cashbook.ownerId === groupId,
+      ),
+    );
+  }
+
+  erasePerson(scope: FinanceScope, personId: string): Promise<void>
   {
     const tenant = this.tenant(scope);
-    const keys = this.removeCashbooks(
+    this.removeCashbooks(
       tenant,
       (cashbook) => cashbook.ownerKind === "PERSON" && cashbook.ownerId === personId,
     );
@@ -329,27 +349,34 @@ export class InMemoryFinances implements IFinanceRepository
         tenant.transactions[index] = { ...transaction, createdById: null };
       }
     });
-    return Promise.resolve(keys);
+    return Promise.resolve();
   }
 
-  eraseGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>
+  eraseGroup(scope: FinanceScope, groupId: string): Promise<void>
   {
-    return Promise.resolve(
-      this.removeCashbooks(
-        this.tenant(scope),
-        (cashbook) => cashbook.ownerKind === "GROUP" && cashbook.ownerId === groupId,
-      ),
+    this.removeCashbooks(
+      this.tenant(scope),
+      (cashbook) => cashbook.ownerKind === "GROUP" && cashbook.ownerId === groupId,
     );
+    return Promise.resolve();
   }
 
-  private removeCashbooks(tenant: Tenant, goes: (cashbook: Cashbook) => boolean): readonly string[]
+  private keysOf(tenant: Tenant, goes: (cashbook: Cashbook) => boolean): readonly string[]
   {
     const ids = new Set(tenant.cashbooks.filter(goes).map(({ id }) => id));
     const transactionIds = new Set(
       tenant.transactions.filter(({ cashbookId }) => ids.has(cashbookId)).map(({ id }) => id),
     );
-    const keys = tenant.receipts.filter(({ transactionId }) => transactionIds.has(transactionId)).map(
+    return tenant.receipts.filter(({ transactionId }) => transactionIds.has(transactionId)).map(
       ({ storageKey }) => storageKey,
+    );
+  }
+
+  private removeCashbooks(tenant: Tenant, goes: (cashbook: Cashbook) => boolean): void
+  {
+    const ids = new Set(tenant.cashbooks.filter(goes).map(({ id }) => id));
+    const transactionIds = new Set(
+      tenant.transactions.filter(({ cashbookId }) => ids.has(cashbookId)).map(({ id }) => id),
     );
     const keep = <Item>(items: Item[], stays: (item: Item) => boolean): void =>
     {
@@ -359,6 +386,5 @@ export class InMemoryFinances implements IFinanceRepository
     keep(tenant.transactions, ({ cashbookId }) => !ids.has(cashbookId));
     keep(tenant.accounts, ({ cashbookId }) => !ids.has(cashbookId));
     keep(tenant.cashbooks, ({ id }) => !ids.has(id));
-    return keys;
   }
 }
