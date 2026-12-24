@@ -17,6 +17,7 @@ const schemaConstructors =
 /** Every domain entity of each module; its class lives in domain/entities/<subdomain>/<entity>.ts. */
 const entitiesByModule = {
   "cities-of-world": ["Region"],
+  providers: ["Provider"],
 };
 
 /** Named static definitions: no anonymous object types at use sites, no schemas built at run time. */
@@ -70,6 +71,7 @@ export default typescript.config(
           project: [
             "services/cities-of-world/tsconfig.json",
             "services/cities-of-world/persistence/postgresql/tsconfig.json",
+            "services/providers/tsconfig.json",
           ],
           noWarnOnMultipleProjects: true,
         }),

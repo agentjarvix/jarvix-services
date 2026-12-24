@@ -28,6 +28,14 @@ export default defineConfig({
       },
       {
         test: {
+          name: "providers",
+          root: "services/providers",
+          include: ["test/**/*.test.ts"],
+          environment: "node",
+        },
+      },
+      {
+        test: {
           name: "typescript-harness",
           root: "config/eslint",
           include: ["test/**/*.test.ts"],

@@ -1,0 +1,383 @@
+{
+  "index_patterns": [
+    "providers-v1"
+  ],
+  "version": 1,
+  "template": {
+    "aliases": {
+      "providers": {}
+    },
+    "settings": {
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "_meta": {
+        "contract": "Provider",
+        "version": 1
+      },
+      "properties": {
+        "providerId": {
+          "type": "keyword"
+        },
+        "createdAt": {
+          "type": "date"
+        },
+        "updatedAt": {
+          "type": "date"
+        },
+        "deletedAt": {
+          "type": "date"
+        },
+        "identifiers": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "system": {
+              "type": "keyword"
+            },
+            "value": {
+              "type": "keyword"
+            }
+          }
+        },
+        "sources": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "system": {
+              "type": "keyword"
+            },
+            "recordId": {
+              "type": "keyword"
+            },
+            "observedAt": {
+              "type": "date"
+            },
+            "assessedAt": {
+              "type": "date"
+            },
+            "producerVersion": {
+              "type": "integer"
+            },
+            "sourceRelease": {
+              "type": "keyword"
+            },
+            "presence": {
+              "type": "keyword"
+            },
+            "contentHash": {
+              "type": "keyword"
+            }
+          }
+        },
+        "names": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "value": {
+              "type": "text"
+            },
+            "kind": {
+              "type": "keyword"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "descriptions": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "value": {
+              "type": "text"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "classifications": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "system": {
+              "type": "keyword"
+            },
+            "code": {
+              "type": "keyword"
+            },
+            "description": {
+              "type": "text"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "services": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "serviceId": {
+              "type": "keyword"
+            },
+            "status": {
+              "type": "keyword"
+            },
+            "confirmedAt": {
+              "type": "date"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "contactCandidates": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "kind": {
+              "type": "keyword"
+            },
+            "value": {
+              "type": "keyword"
+            },
+            "countryCode": {
+              "type": "keyword"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            },
+            "channelVerifications": {
+              "type": "nested",
+              "dynamic": "strict",
+              "properties": {
+                "channel": {
+                  "type": "keyword"
+                },
+                "result": {
+                  "type": "keyword"
+                },
+                "verifiedAt": {
+                  "type": "date"
+                }
+              }
+            }
+          }
+        },
+        "links": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "url": {
+              "type": "keyword"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "locations": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "countryCode": {
+              "type": "keyword"
+            },
+            "stateCode": {
+              "type": "keyword"
+            },
+            "municipalityCode": {
+              "type": "keyword"
+            },
+            "municipalityCodeSystem": {
+              "type": "keyword"
+            },
+            "regionId": {
+              "type": "keyword"
+            },
+            "postalCode": {
+              "type": "keyword"
+            },
+            "city": {
+              "type": "text"
+            },
+            "neighborhood": {
+              "type": "text"
+            },
+            "street": {
+              "type": "text"
+            },
+            "number": {
+              "type": "text"
+            },
+            "coordinates": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "latitude": {
+                  "type": "double"
+                },
+                "longitude": {
+                  "type": "double"
+                }
+              }
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            },
+            "unit": {
+              "type": "keyword"
+            }
+          }
+        },
+        "serviceAreas": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "regionId": {
+              "type": "keyword"
+            },
+            "description": {
+              "type": "text"
+            },
+            "status": {
+              "type": "keyword"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "operatingStatuses": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "system": {
+              "type": "keyword"
+            },
+            "code": {
+              "type": "keyword"
+            },
+            "description": {
+              "type": "text"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "operatingHours": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "description": {
+              "type": "text"
+            },
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "phoneKeys": {
+          "type": "keyword"
+        },
+        "verifiedWhatsApp": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

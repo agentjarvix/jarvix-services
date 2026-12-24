@@ -10,7 +10,7 @@ const domainRoles = new Set(["entities", "repositories", "services", "exceptions
 /** Domain roles grouped by subdomain. */
 const subdomainRoles = new Set(["entities", "repositories"]);
 /** Pure packages the domain may use: schemas and hashes. */
-const domainPackages = new Set(["zod", "node:crypto"]);
+const domainPackages = new Set(["zod", "node:crypto", "libphonenumber-js"]);
 /** Where a schema is a static definition: the module, and a class field such as an entity's schema. */
 const staticScopes = new Set(["module", "class-field-initializer"]);
 const transportCalls = new Set(["fetch"]);
