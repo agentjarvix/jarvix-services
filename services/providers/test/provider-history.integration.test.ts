@@ -1,0 +1,222 @@
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  type DatabaseEnvironment,
+  startDatabaseEnvironment,
+} from "../persistence/postgresql/support/database-environment.ts";
+import {
+  providerAnonymousBalance,
+  providerCaseHistoryScore,
+} from "../src/application/provider/provider-ranking.ts";
+import type {
+  ProviderCaseOwner,
+  ProviderHistoryScope,
+} from "../src/domain/repositories/provider/i-provider-history-repository.ts";
+import { PostgreSqlProviderHistory } from "../src/infrastructure/postgresql/history/postgresql-provider-history.ts";
+
+const provider = "019d0000-0000-7000-8000-000000000001";
+const other = "019d0000-0000-7000-8000-000000000002";
+const mine: ProviderHistoryScope = { applicationId: "app-1", tenantId: "tenant-a" };
+const sameApplicationOtherTenant: ProviderHistoryScope = { applicationId: "app-1", tenantId: "tenant-b" };
+const otherApplication: ProviderHistoryScope = { applicationId: "app-2", tenantId: "tenant-a" };
+const ana: ProviderCaseOwner = { kind: "PERSON", id: "person-ana" };
+const bia: ProviderCaseOwner = { kind: "PERSON", id: "person-bia" };
+
+let database: DatabaseEnvironment;
+let pool: pg.Pool;
+let history: PostgreSqlProviderHistory;
+
+beforeAll(async () =>
+{
+  database = await startDatabaseEnvironment();
+  pool = new pg.Pool({ connectionString: database.connectionUrl("providers"), max: 4 });
+  history = new PostgreSqlProviderHistory(pool);
+}, 300000);
+
+afterAll(async () =>
+{
+  await pool.end();
+  await database.stop();
+}, 300000);
+
+describe("Provider history", () =>
+{
+  it("keeps one row for a Case and a Provider and updates it with the latest outcome and contact", async () =>
+  {
+    await history.record(mine, { caseReference: "case-1", providerId: provider, owner: ana, selected: true });
+    await history.record(mine, {
+      caseReference: "case-1",
+      providerId: provider,
+      owner: ana,
+      result: "RESOLVED",
+      contact: { replied: true, firstReplyMinutes: 7 },
+    });
+    const read = await history.read(mine, ana, null, "case-1");
+    const contributions = read.contributions.get(provider) ?? [];
+    expect(contributions).toEqual([{
+      outcome: { result: "RESOLVED" },
+      selected: true,
+      contact: { replied: true, firstReplyMinutes: 7 },
+    }]);
+    expect(providerCaseHistoryScore(contributions)).toBe(2);
+  });
+
+  it("shows a tenant only its own rows, whatever the application or the other tenant wrote", async () =>
+  {
+    await history.record(sameApplicationOtherTenant, {
+      caseReference: "case-1",
+      providerId: other,
+      owner: ana,
+      result: "FAILED",
+    });
+    await history.record(otherApplication, {
+      caseReference: "case-1",
+      providerId: other,
+      owner: ana,
+      result: "FAILED",
+    });
+    expect((await history.read(mine, ana, null, "case-1")).contributions.has(other)).toBe(false);
+    const raw = await pool.query("SELECT count(*)::int AS rows FROM public.provider_history");
+    expect(raw.rows).toEqual([{ rows: 0 }]);
+  });
+
+  it("gives a direct application and the same one through Envoy the same rows", async () =>
+  {
+    // Both reach the service with the application's own ids, so both name the same application, tenant and person.
+    const direct: ProviderHistoryScope = { applicationId: "app-3", tenantId: "tenant-z" };
+    const throughEnvoy: ProviderHistoryScope = { applicationId: "app-3", tenantId: "tenant-z" };
+    await history.record(direct, {
+      caseReference: "case-9",
+      providerId: provider,
+      owner: bia,
+      result: "RESOLVED",
+    });
+    await history.record(throughEnvoy, {
+      caseReference: "case-9",
+      providerId: provider,
+      owner: bia,
+      contact: { replied: true },
+    });
+    const viaDirect = await history.read(direct, bia, null, "case-9");
+    const viaEnvoy = await history.read(throughEnvoy, bia, null, "case-9");
+    expect(viaEnvoy.contributions).toEqual(viaDirect.contributions);
+    expect(viaDirect.contributions.get(provider)).toEqual([{
+      outcome: { result: "RESOLVED" },
+      selected: false,
+      contact: { replied: true },
+    }]);
+  });
+
+  it("returns other tenants' Cases only as bare counts that break ties, never the requester's own", async () =>
+  {
+    const tie = "019d0000-0000-7000-8000-000000000003";
+    await history.record(sameApplicationOtherTenant, {
+      caseReference: "case-a",
+      providerId: tie,
+      owner: bia,
+      result: "RESOLVED",
+    });
+    await history.record(otherApplication, {
+      caseReference: "case-b",
+      providerId: tie,
+      owner: bia,
+      result: "RESOLVED",
+    });
+    await history.record(mine, { caseReference: "case-c", providerId: tie, owner: ana, result: "FAILED" });
+    const read = await history.read(mine, ana, null, "case-c");
+    expect(read.anonymous.get(tie)).toEqual({ resolved: 2, failed: 0 });
+    expect(providerAnonymousBalance(read.anonymous.get(tie))).toBe(2);
+    expect(Object.keys(read.anonymous.get(tie) ?? {}).sort()).toEqual(["failed", "resolved"]);
+  });
+
+  it("removes from every search a Provider that any tenant found closed or not theirs", async () =>
+  {
+    const closed = "019d0000-0000-7000-8000-000000000004";
+    await history.record(otherApplication, {
+      caseReference: "case-d",
+      providerId: closed,
+      owner: bia,
+      contact: { replied: true },
+      contactOutcome: "WRONG_NUMBER",
+    });
+    expect((await history.read(mine, ana, null, "case-e")).closedProviderIds).toContain(closed);
+  });
+
+  it("excludes a Provider that refused this Case from this Case only", async () =>
+  {
+    const refuser = "019d0000-0000-7000-8000-000000000005";
+    await history.record(mine, {
+      caseReference: "case-f",
+      providerId: refuser,
+      owner: ana,
+      contact: { replied: true },
+      contactOutcome: "REFUSED",
+    });
+    expect((await history.read(mine, ana, null, "case-f")).refusedProviderIds).toEqual([refuser]);
+    expect((await history.read(mine, ana, null, "case-g")).refusedProviderIds).toEqual([]);
+  });
+
+  it("keeps preferences per person or group, an AVOID winning over a PREFER", async () =>
+  {
+    const group: ProviderCaseOwner = { kind: "GROUP", id: "group-1" };
+    await history.setPreference(mine, ana, provider, "PREFER");
+    await history.setPreference(mine, group, provider, "AVOID");
+    await history.setPreference(mine, ana, other, "PREFER");
+    expect(await history.preferences(mine, [ana, group])).toEqual({
+      preferredProviderIds: [other],
+      avoidedProviderIds: [provider],
+    });
+    await history.setPreference(mine, group, provider, null);
+    const preferred = (await history.preferences(mine, [ana, group])).preferredProviderIds;
+    expect([...preferred].sort()).toEqual([provider, other].sort());
+    expect(await history.preferences(sameApplicationOtherTenant, [ana, group])).toEqual({
+      preferredProviderIds: [],
+      avoidedProviderIds: [],
+    });
+  });
+
+  it("accepts any non-empty id of a sensible length as text and refuses an empty or huge one", async () =>
+  {
+    const odd: ProviderCaseOwner = { kind: "PERSON", id: "5511999990000@s.whatsapp.net" };
+    await history.record(mine, {
+      caseReference: "ref with spaces",
+      providerId: provider,
+      owner: odd,
+      selected: true,
+    });
+    expect((await history.read(mine, odd, null, "ref with spaces")).contributions.get(provider)).toHaveLength(
+      1,
+    );
+    await expect(history.record(mine, {
+      caseReference: "case-x",
+      providerId: provider,
+      owner: { kind: "PERSON", id: "" },
+    })).rejects.toThrow();
+    await expect(history.record(mine, {
+      caseReference: "case-x",
+      providerId: provider,
+      owner: { kind: "PERSON", id: "x".repeat(201) },
+    })).rejects.toThrow();
+    await expect(
+      history.record(
+        { applicationId: "", tenantId: "t" },
+        { caseReference: "case-x", providerId: provider, owner: ana },
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("erases a person's rows and preferences and leaves everyone else's", async () =>
+  {
+    await history.erasePerson(mine, ana.id);
+    const read = await history.read(mine, ana, null, "case-1");
+    expect(read.contributions.size).toBe(0);
+    expect((await history.preferences(mine, [ana])).preferredProviderIds).toEqual([]);
+    const kept = await history.read(
+      { applicationId: "app-3", tenantId: "tenant-z" },
+      bia,
+      null,
+      "case-9",
+    );
+    expect(kept.contributions.get(provider)).toHaveLength(1);
+  });
+});

@@ -90,6 +90,40 @@ export const ProviderDiscoveryCandidateSchema = z.discriminatedUnion("source", [
 ]);
 export type ProviderDiscoveryCandidate = z.infer<typeof ProviderDiscoveryCandidateSchema>;
 
+/** Bare counts of what Cases outside the requester's audience recorded for a Provider: no who, when or which Case. */
+export interface ProviderAnonymousCaseHistory
+{
+  readonly resolved: number;
+  readonly failed: number;
+}
+
+/** Whether a Provider replied to Jarvix's contact on one Case and how fast; a send that never went is no contact. */
+export interface ProviderContactHistory
+{
+  readonly replied: boolean;
+  readonly firstReplyMinutes?: number;
+}
+
+/** How a Case ended; the Case entity that owns this enumeration is not in this service. */
+export type ProviderCaseResult = "RESOLVED" | "FAILED" | "CANCELLED";
+
+/** The part of a Case's outcome that the history keeps. */
+export interface ProviderCaseOutcome
+{
+  readonly result: ProviderCaseResult;
+}
+
+/**
+ * At most one latest attributable outcome or selection per authorized Case and Provider, plus one contact record
+ * when that Case contacted the Provider. A replied contact scores one up; an unanswered one scores nothing.
+ */
+export interface ProviderCaseHistoryContribution
+{
+  readonly outcome?: ProviderCaseOutcome;
+  readonly selected: boolean;
+  readonly contact?: ProviderContactHistory;
+}
+
 export const ProviderSearchMatchSchema = z.strictObject({
   field: z.enum([
     "names",

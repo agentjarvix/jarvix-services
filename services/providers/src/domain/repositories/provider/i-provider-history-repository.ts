@@ -1,0 +1,72 @@
+import type {
+  ProviderAnonymousCaseHistory,
+  ProviderCaseHistoryContribution,
+  ProviderCaseResult,
+  ProviderContactHistory,
+  ProviderSearchPreferences,
+} from "./provider-operations.ts";
+
+/** Whom every call acts for: the application that asked and the tenant it names, by the application's own ids. */
+export interface ProviderHistoryScope
+{
+  readonly applicationId: string;
+  readonly tenantId: string;
+}
+
+/** The owner of a Case: one person or one group, by the application's own id. */
+export interface ProviderCaseOwner
+{
+  readonly kind: "PERSON" | "GROUP";
+  readonly id: string;
+}
+
+/** What a contact's reply said of the contact itself. */
+export type ProviderContactOutcome = "CLOSED" | "WRONG_NUMBER" | "REFUSED";
+
+/** The latest state of one Case and one Provider; a field left out keeps what the row already holds. */
+export interface ProviderHistoryEntry
+{
+  readonly caseReference: string;
+  readonly providerId: string;
+  readonly owner: ProviderCaseOwner;
+  readonly result?: ProviderCaseResult;
+  readonly selected?: boolean;
+  readonly contact?: ProviderContactHistory;
+  readonly contactOutcome?: ProviderContactOutcome;
+}
+
+/** What the audience of one search recorded for each Provider, and which Providers the tenant must not offer. */
+export interface ProviderHistoryRead
+{
+  readonly contributions: ReadonlyMap<string, readonly ProviderCaseHistoryContribution[]>;
+  readonly anonymous: ReadonlyMap<string, ProviderAnonymousCaseHistory>;
+  /** Providers any contact found closed or not theirs, in any tenant. */
+  readonly closedProviderIds: readonly string[];
+  /** Providers the case refused, for this Case only. */
+  readonly refusedProviderIds: readonly string[];
+}
+
+/** The history of each tenant's Cases with a Provider, and the Providers a person or a group no longer wants. */
+export interface IProviderHistoryRepository
+{
+  record(scope: ProviderHistoryScope, entry: ProviderHistoryEntry): Promise<void>;
+  /** The history of the requester's own Cases and the Group's, with the anonymous balance of every other Case. */
+  read(
+    scope: ProviderHistoryScope,
+    requester: ProviderCaseOwner,
+    groupId: string | null,
+    caseReference: string,
+  ): Promise<ProviderHistoryRead>;
+  setPreference(
+    scope: ProviderHistoryScope,
+    owner: ProviderCaseOwner,
+    providerId: string,
+    preference: "PREFER" | "AVOID" | null,
+  ): Promise<void>;
+  preferences(
+    scope: ProviderHistoryScope,
+    owners: readonly ProviderCaseOwner[],
+  ): Promise<ProviderSearchPreferences>;
+  /** Erases a person: their Cases' history and their preferences. */
+  erasePerson(scope: ProviderHistoryScope, personId: string): Promise<void>;
+}

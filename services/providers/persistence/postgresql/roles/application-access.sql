@@ -16,12 +16,12 @@ ALTER ROLE providers_migrator LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATER
 GRANT providers_owner TO providers_migrator WITH INHERIT FALSE, SET TRUE;
 
 -- The migrations grant tables to these roles, and a login receives them through its role: providers answers lookups
--- and providers_loader_login loads releases.
+-- and keeps the history of each tenant, and providers_loader_login loads releases.
 DO $$
 DECLARE
   group_role text;
 BEGIN
-  FOREACH group_role IN ARRAY ARRAY['providers_reader', 'providers_loader'] LOOP
+  FOREACH group_role IN ARRAY ARRAY['providers_reader', 'providers_loader', 'providers_runtime'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = group_role) THEN
       EXECUTE format('CREATE ROLE %I', group_role);
     END IF;
@@ -29,7 +29,7 @@ BEGIN
   END LOOP;
 END;
 $$;
-GRANT providers_reader TO providers WITH INHERIT TRUE, SET FALSE;
+GRANT providers_reader, providers_runtime TO providers WITH INHERIT TRUE, SET FALSE;
 GRANT providers_loader TO providers_loader_login WITH INHERIT TRUE, SET FALSE;
 
 ALTER DATABASE providers OWNER TO providers_owner;
@@ -38,5 +38,5 @@ GRANT CONNECT ON DATABASE providers TO providers, providers_loader_login, provid
 
 ALTER SCHEMA public OWNER TO providers_owner;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO providers_reader, providers_loader;
+GRANT USAGE ON SCHEMA public TO providers_reader, providers_loader, providers_runtime;
 

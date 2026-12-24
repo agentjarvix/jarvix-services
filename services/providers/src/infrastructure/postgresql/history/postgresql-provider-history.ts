@@ -1,0 +1,233 @@
+import type pg from "pg";
+import type {
+  IProviderHistoryRepository,
+  ProviderCaseOwner,
+  ProviderHistoryEntry,
+  ProviderHistoryRead,
+  ProviderHistoryScope,
+} from "../../../domain/repositories/provider/i-provider-history-repository.ts";
+import type {
+  ProviderAnonymousCaseHistory,
+  ProviderCaseHistoryContribution,
+  ProviderCaseResult,
+  ProviderSearchPreferences,
+} from "../../../domain/repositories/provider/provider-operations.ts";
+
+interface HistoryRow
+{
+  readonly provider_id: string;
+  readonly result: ProviderCaseResult | null;
+  readonly selected: boolean;
+  readonly contact_replied: boolean | null;
+  readonly contact_first_reply_minutes: number | null;
+  readonly contact_outcome: string | null;
+  readonly case_reference: string;
+}
+
+interface AnonymousRow
+{
+  readonly provider_id: string;
+  readonly resolved: string;
+  readonly failed: string;
+  readonly closed: boolean;
+}
+
+interface PreferenceRow
+{
+  readonly provider_id: string;
+  readonly preference: "PREFER" | "AVOID";
+}
+
+/** The history of each tenant's Cases with a Provider in PostgreSQL, separated by tenant with row-level security. */
+export class PostgreSqlProviderHistory implements IProviderHistoryRepository
+{
+  constructor(private readonly pool: pg.Pool)
+  {}
+
+  /** Runs the operation in one transaction that acts for the application and the tenant, and for nobody afterwards. */
+  private async inScope<Result>(
+    scope: ProviderHistoryScope,
+    operation: (client: pg.PoolClient) => Promise<Result>,
+  ): Promise<Result>
+  {
+    const client = await this.pool.connect();
+    try
+    {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT set_config('app.application_id', $1, true), set_config('app.tenant_id', $2, true)",
+        [
+          scope.applicationId,
+          scope.tenantId,
+        ],
+      );
+      const result = await operation(client);
+      await client.query("COMMIT");
+      return result;
+    }
+    catch (error)
+    {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
+    finally
+    {
+      client.release();
+    }
+  }
+
+  async record(scope: ProviderHistoryScope, entry: ProviderHistoryEntry): Promise<void>
+  {
+    await this.inScope(scope, async (client) =>
+    {
+      await client.query(
+        `INSERT INTO public.provider_history (case_reference, provider_id, person_id, group_id, result, selected,
+           contact_replied, contact_first_reply_minutes, contact_outcome)
+         VALUES ($1, $2, $3, $4, $5, COALESCE($6, false), $7, $8, $9)
+         ON CONFLICT (application_id, tenant_id, case_reference, provider_id) DO UPDATE SET
+           result = COALESCE($5, provider_history.result),
+           selected = COALESCE($6, provider_history.selected),
+           contact_replied = COALESCE($7, provider_history.contact_replied),
+           contact_first_reply_minutes = COALESCE($8, provider_history.contact_first_reply_minutes),
+           contact_outcome = COALESCE($9, provider_history.contact_outcome),
+           updated_at = now()`,
+        [
+          entry.caseReference,
+          entry.providerId,
+          entry.owner.kind === "PERSON" ? entry.owner.id : null,
+          entry.owner.kind === "GROUP" ? entry.owner.id : null,
+          entry.result ?? null,
+          entry.selected ?? null,
+          entry.contact?.replied ?? null,
+          entry.contact?.firstReplyMinutes ?? null,
+          entry.contactOutcome ?? null,
+        ],
+      );
+    });
+  }
+
+  async read(
+    scope: ProviderHistoryScope,
+    requester: ProviderCaseOwner,
+    groupId: string | null,
+    caseReference: string,
+  ): Promise<ProviderHistoryRead>
+  {
+    return this.inScope(scope, async (client) =>
+    {
+      const own = await client.query<HistoryRow>(
+        `SELECT provider_id, result, selected, contact_replied, contact_first_reply_minutes, contact_outcome,
+             case_reference
+           FROM public.provider_history
+           WHERE (person_id = $1 AND $2 = 'PERSON') OR ($2 = 'GROUP' AND group_id = $1) OR group_id = $3`,
+        [requester.id, requester.kind, groupId],
+      );
+      const contributions = new Map<string, ProviderCaseHistoryContribution[]>();
+      const refused = new Set<string>();
+      for (const row of own.rows)
+      {
+        contributions.set(row.provider_id, [...contributions.get(row.provider_id) ?? [], {
+          ...(row.result === null ? {} : { outcome: { result: row.result } }),
+          selected: row.selected,
+          ...(row.contact_replied === null ? {} : {
+            contact: {
+              replied: row.contact_replied,
+              ...(row.contact_first_reply_minutes === null
+                ? {}
+                : { firstReplyMinutes: row.contact_first_reply_minutes }),
+            },
+          }),
+        }]);
+        if (row.case_reference === caseReference && row.contact_outcome === "REFUSED")
+        {
+          refused.add(row.provider_id);
+        }
+      }
+      const anonymous = await client.query<AnonymousRow>(
+        "SELECT provider_id, resolved, failed, closed FROM public.provider_anonymous_history($1, $2)",
+        [
+          requester.kind === "PERSON" ? requester.id : null,
+          groupId ?? (requester.kind === "GROUP" ? requester.id : null),
+        ],
+      );
+      const balances = new Map<string, ProviderAnonymousCaseHistory>();
+      const closed: string[] = [];
+      for (const row of anonymous.rows)
+      {
+        balances.set(row.provider_id, { resolved: Number(row.resolved), failed: Number(row.failed) });
+        if (row.closed) closed.push(row.provider_id);
+      }
+      return {
+        contributions,
+        anonymous: balances,
+        closedProviderIds: closed,
+        refusedProviderIds: [...refused],
+      };
+    });
+  }
+
+  async setPreference(
+    scope: ProviderHistoryScope,
+    owner: ProviderCaseOwner,
+    providerId: string,
+    preference: "PREFER" | "AVOID" | null,
+  ): Promise<void>
+  {
+    await this.inScope(scope, async (client) =>
+    {
+      if (preference === null)
+      {
+        await client.query(
+          "DELETE FROM public.provider_preference WHERE owner_kind = $1 AND owner_id = $2 AND provider_id = $3",
+          [owner.kind, owner.id, providerId],
+        );
+        return;
+      }
+      await client.query(
+        `INSERT INTO public.provider_preference (owner_kind, owner_id, provider_id, preference)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (application_id, tenant_id, owner_kind, owner_id, provider_id)
+         DO UPDATE SET preference = $4, updated_at = now()`,
+        [owner.kind, owner.id, providerId, preference],
+      );
+    });
+  }
+
+  async preferences(
+    scope: ProviderHistoryScope,
+    owners: readonly ProviderCaseOwner[],
+  ): Promise<ProviderSearchPreferences>
+  {
+    return this.inScope(scope, async (client) =>
+    {
+      const rows = await client.query<PreferenceRow>(
+        `SELECT DISTINCT ON (provider_id) provider_id, preference FROM public.provider_preference
+           WHERE (owner_kind, owner_id) IN (SELECT kind, id FROM unnest($1::text[], $2::text[]) AS owner(kind, id))
+           ORDER BY provider_id, (preference = 'AVOID') DESC`,
+        [owners.map((owner) => owner.kind), owners.map((owner) => owner.id)],
+      );
+      return {
+        preferredProviderIds: rows.rows.filter((row) => row.preference === "PREFER").map((row) =>
+          row.provider_id
+        ),
+        avoidedProviderIds: rows.rows.filter((row) => row.preference === "AVOID").map((row) =>
+          row.provider_id
+        ),
+      };
+    });
+  }
+
+  async erasePerson(scope: ProviderHistoryScope, personId: string): Promise<void>
+  {
+    await this.inScope(scope, async (client) =>
+    {
+      await client.query("DELETE FROM public.provider_history WHERE person_id = $1", [personId]);
+      await client.query(
+        "DELETE FROM public.provider_preference WHERE owner_kind = 'PERSON' AND owner_id = $1",
+        [
+          personId,
+        ],
+      );
+    });
+  }
+}
