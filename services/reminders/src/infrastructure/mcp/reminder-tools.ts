@@ -646,22 +646,6 @@ export function registerReminderTools(
       return { reminders: found.slice(0, maximumFoundReminders).map(modelReminder) };
     }, () => limited));
 
-  server.registerTool("fire_talk_alerts", {
-    description:
-      "Fire the \"when talking\" alerts of the caller that wait for the person or provider they just talked with: each fires once, and the application is told in a notice. Call it when the caller exchanges a message with that person or provider, never for the caller's own message. In a group's conversation, talkedPersonId is the person who talked in the group: the alerts waiting for them fire for every other member of the group; a provider's alerts fire for every member of the group.",
-    inputSchema: FireTalkAlertsInputSchema,
-    outputSchema: FireTalkAlertsOutputSchema,
-  }, (input) =>
-    sized(log, "fire_talk_alerts", async () =>
-    {
-      if (audience === null) return { fired: [], refused: noPersonRefusal };
-      const fired = await reminders.fireTalkAlerts(audience.scope, audience.actorId, {
-        personId: input.talkedPersonId,
-        providerId: input.talkedProviderId,
-      }, audience.owner.kind === "GROUP" ? audience.owner.id : null);
-      return { fired };
-    }));
-
   server.registerTool("offer_reminder", {
     description:
       "Offer what this input's images with no words show as one pending item of the group: its sender is asked, in their own conversation, whether to keep it on the named list of the group, with the suggested title and the last status the images show. Call it at most once per input, for all of its images together.",
@@ -685,5 +669,34 @@ export function registerReminderTools(
       // The group's list is there for the sender's yes, in their own conversation, to place the item on.
       if (offered) await reminders.listNamed(audience.scope, audience.owner, input.listName);
       return { offered };
+    }));
+}
+
+/**
+ * The tool only the application calls, at /mcp/application: it tells the service that the caller talked with a person
+ * or a provider. No model is offered it.
+ */
+export function registerApplicationReminderTools(
+  server: McpServer,
+  audience: ReminderAudience | null,
+  dependencies: ReminderToolDependencies,
+): void
+{
+  const { reminders, log } = dependencies;
+
+  server.registerTool("fire_talk_alerts", {
+    description:
+      "Fire the \"when talking\" alerts of the caller that wait for the person or provider they just talked with: each fires once, and the application is told in a notice. Call it when the caller exchanges a message with that person or provider, never for the caller's own message. In a group's conversation, talkedPersonId is the person who talked in the group: the alerts waiting for them fire for every other member of the group; a provider's alerts fire for every member of the group.",
+    inputSchema: FireTalkAlertsInputSchema,
+    outputSchema: FireTalkAlertsOutputSchema,
+  }, (input) =>
+    sized(log, "fire_talk_alerts", async () =>
+    {
+      if (audience === null) return { fired: [], refused: noPersonRefusal };
+      const fired = await reminders.fireTalkAlerts(audience.scope, audience.actorId, {
+        personId: input.talkedPersonId,
+        providerId: input.talkedProviderId,
+      }, audience.owner.kind === "GROUP" ? audience.owner.id : null);
+      return { fired };
     }));
 }

@@ -55,6 +55,7 @@ export interface McpHarness
   readonly store: InMemoryReminders;
   readonly logged: ToolResultSize[];
   readonly url: URL;
+  readonly applicationUrl: URL;
   close(): Promise<void>;
 }
 
@@ -80,16 +81,24 @@ export async function startHarness(): Promise<McpHarness>
     store,
     logged,
     url: new URL(`http://127.0.0.1:${String(address.port)}/mcp`),
+    applicationUrl: new URL(`http://127.0.0.1:${String(address.port)}/mcp/application`),
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }
 
-/** An MCP client of a caller, connected to the harness. */
-export async function connect(harness: McpHarness, caller: Caller): Promise<Client>
+/** The tools only the application's own client calls, which the service serves at /mcp/application. */
+const applicationTools: ReadonlySet<string> = new Set(["fire_talk_alerts"]);
+
+/** An MCP client of a caller, connected to the harness: to the model's path, or to the application's. */
+export async function connect(
+  harness: McpHarness,
+  caller: Caller,
+  surface: "MODEL" | "APPLICATION" = "MODEL",
+): Promise<Client>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
-    new StreamableHTTPClientTransport(harness.url, {
+    new StreamableHTTPClientTransport(surface === "APPLICATION" ? harness.applicationUrl : harness.url, {
       requestInit: { headers: { authorization: `Bearer ${caller.access}`, ...caller.headers } },
     }),
   );
@@ -105,7 +114,7 @@ export async function tool<Schema extends z.ZodType>(
   schema: Schema,
 ): Promise<z.infer<Schema>>
 {
-  const client = await connect(harness, caller);
+  const client = await connect(harness, caller, applicationTools.has(name) ? "APPLICATION" : "MODEL");
   try
   {
     const result = await client.callTool({ name, arguments: input });
