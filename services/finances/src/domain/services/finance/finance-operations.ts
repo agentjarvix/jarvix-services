@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Cashbook, CashbookOwnerKind } from "../../entities/finance/cashbook.ts";
 import type {
   AccountBalance,
@@ -8,12 +9,13 @@ import type {
   FinanceTransaction,
   NewFinanceTransaction,
   Receipt,
-  ReceiptSummary,
   TransactionStatus,
 } from "../../entities/finance/finance-transaction.ts";
 import type { IFinanceRepository, Period } from "../../repositories/finance/i-finance-repository.ts";
+import type { IReceiptStorage } from "../../repositories/finance/i-receipt-storage.ts";
 import { billDueDateFor } from "./card-bill.ts";
 import type { CashbookAudience } from "./cashbook-audience.ts";
+import { type ExportedFile, receiptArchivePath, transactionsXlsx } from "./export-xlsx.ts";
 import { accountNotFound, accountsOf, balancesOf, openCashbook } from "./finance-support.ts";
 import { scheduledInstallments } from "./installments.ts";
 import { firstDayOfMonth, lastDayOfMonth, monthOf } from "./local-date.ts";
@@ -110,7 +112,11 @@ const maximumInstallments = 120;
 /** What a person does in a cashbook their call opens, by what they say. Nothing here knows who the person is beyond that. */
 export class FinanceOperations
 {
-  constructor(private readonly repository: IFinanceRepository, private readonly now: () => Date)
+  constructor(
+    private readonly repository: IFinanceRepository,
+    private readonly now: () => Date,
+    private readonly storage: IReceiptStorage,
+  )
   {}
 
   async listCashbooks(audience: CashbookAudience): Promise<readonly CashbookWithAccounts[]>
@@ -237,7 +243,9 @@ export class FinanceOperations
     const found = await this.openTransaction(audience, transactionId);
     if (!found.ok) return found;
     if (found.value.origin === "APPLICATION") return refuse(applicationTransactionRefusal);
+    const receipts = await this.repository.listReceipts(audience.scope, [transactionId]);
     await this.repository.deleteTransaction(audience.scope, transactionId);
+    await this.storage.delete(receipts.map(({ storageKey }) => storageKey));
     return done(null);
   }
 
@@ -350,21 +358,42 @@ export class FinanceOperations
     );
   }
 
-  async attachReceipt(audience: CashbookAudience, input: ReceiptInput): Promise<Outcome<ReceiptSummary>>
+  async attachReceipt(audience: CashbookAudience, input: ReceiptInput): Promise<Outcome<Receipt>>
   {
     const found = await this.openTransaction(audience, input.transactionId);
     if (!found.ok) return found;
-    return done(
-      await this.repository.addReceipt(audience.scope, {
-        transactionId: input.transactionId,
-        fileName: input.fileName,
-        contentType: input.contentType,
-        content: input.content,
-        readAmountCents: input.readAmountCents ?? null,
-        readDate: input.readDate ?? null,
-        readMerchant: input.readMerchant ?? null,
-      }),
-    );
+    if (input.content.length === 0 || input.content.length > receiptLimitBytes)
+    {
+      return refuse(`A receipt file has from 1 byte to ${String(receiptLimitBytes)} bytes.`);
+    }
+    const storageKey = [
+      audience.scope.applicationId,
+      audience.scope.tenantId,
+      input.transactionId,
+      randomUUID(),
+    ]
+      .map(encodeURIComponent).join("/");
+    await this.storage.put(storageKey, input.content, input.contentType);
+    try
+    {
+      return done(
+        await this.repository.addReceipt(audience.scope, {
+          transactionId: input.transactionId,
+          fileName: input.fileName,
+          contentType: input.contentType,
+          sizeBytes: input.content.length,
+          storageKey,
+          readAmountCents: input.readAmountCents ?? null,
+          readDate: input.readDate ?? null,
+          readMerchant: input.readMerchant ?? null,
+        }),
+      );
+    }
+    catch (error)
+    {
+      await this.storage.delete([storageKey]);
+      throw error;
+    }
   }
 
   async balances(
@@ -423,10 +452,16 @@ export class FinanceOperations
     return done({ offered: true, month });
   }
 
+  /**
+   * The cashbook's transactions of a period as an Excel file, with the files of their receipts to go beside it in one
+   * archive. When the files together pass the limit, the person is asked for a shorter period.
+   */
   async export(
     audience: CashbookAudience,
     cashbookId: string,
     period: Period,
+    locale: string,
+    limitBytes: number,
   ): Promise<Outcome<CashbookExport>>
   {
     const cashbook = await openCashbook(this.repository, audience, cashbookId);
@@ -438,16 +473,35 @@ export class FinanceOperations
     });
     const accounts = await accountsOf(this.repository, audience.scope, cashbookId);
     const receipts = await this.repository.listReceipts(audience.scope, transactions.map(({ id }) => id));
-    return done({ cashbook: cashbook.value, transactions, receipts, accounts });
+    // The sizes are known before any file is read, so a period too large costs nothing but the question.
+    const receiptBytes = receipts.reduce((total, { sizeBytes }) => total + sizeBytes, 0);
+    if (receiptBytes > limitBytes)
+    {
+      return refuse("The receipts of this period are too large to send together. Ask for a shorter period.");
+    }
+    const spreadsheet = await transactionsXlsx(cashbook.value, transactions, accounts, receipts, locale);
+    if (receiptBytes + spreadsheet.bytes.length > limitBytes)
+    {
+      return refuse("The receipts of this period are too large to send together. Ask for a shorter period.");
+    }
+    const files: ExportFile[] = [];
+    for (const receipt of receipts)
+    {
+      const bytes = await this.storage.get(receipt.storageKey);
+      if (bytes !== null) files.push({ path: receiptArchivePath(receipt), bytes });
+    }
+    return done({ spreadsheet, receiptFiles: files });
   }
 
-  /** A receipt's copy, for someone whose call opens the cashbook of its transaction. */
-  async openReceipt(audience: CashbookAudience, receiptId: string): Promise<Outcome<Receipt>>
+  /** A receipt's file, for someone whose call opens the cashbook of its transaction. */
+  async openReceipt(audience: CashbookAudience, receiptId: string): Promise<Outcome<ReceiptFile>>
   {
     const receipt = await this.repository.getReceipt(audience.scope, receiptId);
     if (receipt === null) return refuse("There is no such receipt.");
     const transaction = await this.openTransaction(audience, receipt.transactionId);
-    return transaction.ok ? done(receipt) : refuse("There is no such receipt.");
+    if (!transaction.ok) return refuse("There is no such receipt.");
+    const bytes = await this.storage.get(receipt.storageKey);
+    return bytes === null ? refuse("There is no such receipt.") : done({ receipt, bytes });
   }
 
   private async openTransaction(
@@ -489,13 +543,28 @@ export interface SummaryOffer
   readonly month?: string;
 }
 
+/** A receipt with its file. */
+export interface ReceiptFile
+{
+  readonly receipt: Receipt;
+  readonly bytes: Uint8Array;
+}
+
+/** A file to go in the archive of an export. */
+export interface ExportFile
+{
+  readonly path: string;
+  readonly bytes: Uint8Array;
+}
+
 export interface CashbookExport
 {
-  readonly cashbook: Cashbook;
-  readonly transactions: readonly FinanceTransaction[];
-  readonly receipts: readonly ReceiptSummary[];
-  readonly accounts: ReadonlyMap<string, FinanceAccount>;
+  readonly spreadsheet: ExportedFile;
+  readonly receiptFiles: readonly ExportFile[];
 }
+
+/** The most a receipt's file may have. */
+export const receiptLimitBytes = 10 * 1024 * 1024;
 
 function savedTransaction(transaction: FinanceTransaction): SavedTransaction
 {

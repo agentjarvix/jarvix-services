@@ -7,7 +7,6 @@ import type {
   NewFinanceTransaction,
   NewReceipt,
   Receipt,
-  ReceiptSummary,
 } from "../../../domain/entities/finance/finance-transaction.ts";
 import type {
   AccountFlow,
@@ -144,24 +143,28 @@ function accountOf(row: AccountRow): FinanceAccount
   };
 }
 
-interface ReceiptSummaryRow
+interface ReceiptRow
 {
   readonly id: string;
   readonly transactionId: string;
   readonly fileName: string;
   readonly contentType: string;
+  readonly sizeBytes: string;
+  readonly storageKey: string;
   readonly readAmountCents: string | null;
   readonly readDate: string | null;
   readonly readMerchant: string | null;
 }
 
-function receiptSummaryOf(row: ReceiptSummaryRow): ReceiptSummary
+function receiptOf(row: ReceiptRow): Receipt
 {
   return {
     id: row.id,
     transactionId: row.transactionId,
     fileName: row.fileName,
     contentType: row.contentType,
+    sizeBytes: Number(row.sizeBytes),
+    storageKey: row.storageKey,
     readAmountCents: row.readAmountCents === null ? null : Number(row.readAmountCents),
     readDate: row.readDate,
     readMerchant: row.readMerchant,
@@ -526,32 +529,33 @@ export class PostgreSqlFinances implements IFinanceRepository
     });
   }
 
-  addReceipt(scope: FinanceScope, receipt: NewReceipt): Promise<ReceiptSummary>
+  addReceipt(scope: FinanceScope, receipt: NewReceipt): Promise<Receipt>
   {
     return inScope(this.database, scope, async (transaction) =>
-      receiptSummaryOf(
+      receiptOf(
         await transaction.insertInto("financeReceipt").values({
           transactionId: receipt.transactionId,
           fileName: receipt.fileName,
           contentType: receipt.contentType,
-          content: Buffer.from(receipt.content),
+          sizeBytes: String(receipt.sizeBytes),
+          storageKey: receipt.storageKey,
           readAmountCents: receipt.readAmountCents === null ? null : String(receipt.readAmountCents),
           readDate: receipt.readDate,
           readMerchant: receipt.readMerchant,
-        }).returning(receiptSummaryColumns).executeTakeFirstOrThrow(),
+        }).returning(receiptColumns).executeTakeFirstOrThrow(),
       ));
   }
 
-  listReceipts(scope: FinanceScope, transactionIds: readonly string[]): Promise<readonly ReceiptSummary[]>
+  listReceipts(scope: FinanceScope, transactionIds: readonly string[]): Promise<readonly Receipt[]>
   {
     if (transactionIds.length === 0) return Promise.resolve([]);
     return inScope(
       this.database,
       scope,
       async (transaction) =>
-        (await transaction.selectFrom("financeReceipt").select(receiptSummaryColumns)
+        (await transaction.selectFrom("financeReceipt").select(receiptColumns)
           .where("transactionId", "in", [...transactionIds]).orderBy("createdAt").orderBy("id").execute())
-          .map(receiptSummaryOf),
+          .map(receiptOf),
     );
   }
 
@@ -559,18 +563,51 @@ export class PostgreSqlFinances implements IFinanceRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const row = await transaction.selectFrom("financeReceipt")
-        .select([...receiptSummaryColumns, "content"]).where("id", "=", receiptId).executeTakeFirst();
-      return row === undefined ? null : { ...receiptSummaryOf(row), content: new Uint8Array(row.content) };
+      const row = await transaction.selectFrom("financeReceipt").select(receiptColumns).where(
+        "id",
+        "=",
+        receiptId,
+      )
+        .executeTakeFirst();
+      return row === undefined ? null : receiptOf(row);
+    });
+  }
+
+  erasePerson(scope: FinanceScope, personId: string): Promise<readonly string[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ErasedRow>`SELECT public.finance_erase_person(${personId}) AS keys`.execute(
+        transaction,
+      );
+      return rows[0]?.keys ?? [];
+    });
+  }
+
+  eraseGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ErasedRow>`SELECT public.finance_erase_group(${groupId}) AS keys`.execute(
+        transaction,
+      );
+      return rows[0]?.keys ?? [];
     });
   }
 }
 
-const receiptSummaryColumns = [
+interface ErasedRow
+{
+  readonly keys: string[] | null;
+}
+
+const receiptColumns = [
   "id",
   "transactionId",
   "fileName",
   "contentType",
+  sql<string>`size_bytes::text`.as("sizeBytes"),
+  "storageKey",
   sql<string | null>`read_amount_cents::text`.as("readAmountCents"),
   sql<string | null>`read_date::text`.as("readDate"),
   "readMerchant",

@@ -5,6 +5,7 @@ import pino from "pino";
 import { financesMcpHttpServer } from "../../infrastructure/mcp/finances-mcp-server.ts";
 import { PostgreSqlFinances } from "../../infrastructure/postgresql/finance/postgresql-finances.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
+import { S3ReceiptStorage } from "../../infrastructure/storage/s3-receipt-storage.ts";
 
 function requiredVariable(name: string): string
 {
@@ -49,7 +50,14 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     ),
     log: (size) => logger.info(size, "tool result"),
     repository: new PostgreSqlFinances(database),
+    storage: new S3ReceiptStorage({
+      endpoint: requiredVariable("FINANCES_RECEIPTS_ENDPOINT"),
+      bucket: requiredVariable("FINANCES_RECEIPTS_BUCKET"),
+      accessKeyId: requiredVariable("FINANCES_RECEIPTS_ACCESS_KEY_ID"),
+      secretAccessKey: requiredVariable("FINANCES_RECEIPTS_SECRET_ACCESS_KEY"),
+    }),
     now: () => new Date(),
+    fileLimitBytes: positiveInteger("FINANCES_FILE_LIMIT_BYTES", 25 * 1024 * 1024),
   });
   await new Promise<void>((resolve) => server.listen(positiveInteger("FINANCES_PORT", 3000), resolve));
   logger.info("listening");

@@ -6,7 +6,6 @@ import type {
   NewFinanceTransaction,
   NewReceipt,
   Receipt,
-  ReceiptSummary,
 } from "../../src/domain/entities/finance/finance-transaction.ts";
 import type {
   AccountFlow,
@@ -297,19 +296,17 @@ export class InMemoryFinances implements IFinanceRepository
     return Promise.resolve(true);
   }
 
-  addReceipt(scope: FinanceScope, receipt: NewReceipt): Promise<ReceiptSummary>
+  addReceipt(scope: FinanceScope, receipt: NewReceipt): Promise<Receipt>
   {
     const created: Receipt = { ...receipt, id: randomUUID() };
     this.tenant(scope).receipts.push(created);
-    return Promise.resolve(summaryOf(created));
+    return Promise.resolve(created);
   }
 
-  listReceipts(scope: FinanceScope, transactionIds: readonly string[]): Promise<readonly ReceiptSummary[]>
+  listReceipts(scope: FinanceScope, transactionIds: readonly string[]): Promise<readonly Receipt[]>
   {
     return Promise.resolve(
-      this.tenant(scope).receipts.filter(({ transactionId }) => transactionIds.includes(transactionId)).map(
-        summaryOf,
-      ),
+      this.tenant(scope).receipts.filter(({ transactionId }) => transactionIds.includes(transactionId)),
     );
   }
 
@@ -317,17 +314,51 @@ export class InMemoryFinances implements IFinanceRepository
   {
     return Promise.resolve(this.tenant(scope).receipts.find(({ id }) => id === receiptId) ?? null);
   }
-}
 
-function summaryOf(receipt: Receipt): ReceiptSummary
-{
-  return {
-    id: receipt.id,
-    transactionId: receipt.transactionId,
-    fileName: receipt.fileName,
-    contentType: receipt.contentType,
-    readAmountCents: receipt.readAmountCents,
-    readDate: receipt.readDate,
-    readMerchant: receipt.readMerchant,
-  };
+  erasePerson(scope: FinanceScope, personId: string): Promise<readonly string[]>
+  {
+    const tenant = this.tenant(scope);
+    const keys = this.removeCashbooks(
+      tenant,
+      (cashbook) => cashbook.ownerKind === "PERSON" && cashbook.ownerId === personId,
+    );
+    tenant.transactions.forEach((transaction, index) =>
+    {
+      if (transaction.createdById === personId)
+      {
+        tenant.transactions[index] = { ...transaction, createdById: null };
+      }
+    });
+    return Promise.resolve(keys);
+  }
+
+  eraseGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>
+  {
+    return Promise.resolve(
+      this.removeCashbooks(
+        this.tenant(scope),
+        (cashbook) => cashbook.ownerKind === "GROUP" && cashbook.ownerId === groupId,
+      ),
+    );
+  }
+
+  private removeCashbooks(tenant: Tenant, goes: (cashbook: Cashbook) => boolean): readonly string[]
+  {
+    const ids = new Set(tenant.cashbooks.filter(goes).map(({ id }) => id));
+    const transactionIds = new Set(
+      tenant.transactions.filter(({ cashbookId }) => ids.has(cashbookId)).map(({ id }) => id),
+    );
+    const keys = tenant.receipts.filter(({ transactionId }) => transactionIds.has(transactionId)).map(
+      ({ storageKey }) => storageKey,
+    );
+    const keep = <Item>(items: Item[], stays: (item: Item) => boolean): void =>
+    {
+      items.splice(0, items.length, ...items.filter(stays));
+    };
+    keep(tenant.receipts, ({ transactionId }) => !transactionIds.has(transactionId));
+    keep(tenant.transactions, ({ cashbookId }) => !ids.has(cashbookId));
+    keep(tenant.accounts, ({ cashbookId }) => !ids.has(cashbookId));
+    keep(tenant.cashbooks, ({ id }) => !ids.has(id));
+    return keys;
+  }
 }

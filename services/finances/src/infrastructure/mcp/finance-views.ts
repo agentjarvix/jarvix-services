@@ -1,10 +1,7 @@
 import { z } from "zod";
 import type { Cashbook } from "../../domain/entities/finance/cashbook.ts";
 import type { FinanceAccount } from "../../domain/entities/finance/finance-account.ts";
-import type {
-  FinanceTransaction,
-  ReceiptSummary,
-} from "../../domain/entities/finance/finance-transaction.ts";
+import type { FinanceTransaction, Receipt } from "../../domain/entities/finance/finance-transaction.ts";
 import { fromCents, hasCentsPrecision, toCents } from "../../domain/services/finance/money.ts";
 import type { Outcome } from "../../domain/services/finance/outcome.ts";
 
@@ -47,6 +44,7 @@ export const ReceiptViewSchema = z.strictObject({
   transactionId: z.uuid(),
   fileName: z.string(),
   contentType: z.string(),
+  size: z.number().int(),
   readAmount: z.number().nullable(),
   readDate: z.string().nullable(),
   readMerchant: z.string().nullable(),
@@ -100,13 +98,14 @@ export function transactionView(transaction: FinanceTransaction): TransactionVie
   };
 }
 
-export function receiptView(receipt: ReceiptSummary): ReceiptView
+export function receiptView(receipt: Receipt): ReceiptView
 {
   return {
     id: receipt.id,
     transactionId: receipt.transactionId,
     fileName: receipt.fileName,
     contentType: receipt.contentType,
+    size: receipt.sizeBytes,
     readAmount: receipt.readAmountCents === null ? null : fromCents(receipt.readAmountCents),
     readDate: receipt.readDate,
     readMerchant: receipt.readMerchant,

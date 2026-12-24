@@ -1,11 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { FinanceScope } from "../../domain/repositories/finance/i-finance-repository.ts";
 import { ApplicationFinanceOperations } from "../../domain/services/finance/application-finance-operations.ts";
+import { FinanceErasure } from "../../domain/services/finance/finance-erasure.ts";
 import {
   AccountOutputSchema,
   CancelTransactionInputSchema,
   CashbookOutputSchema,
   ChangeSentTransactionInputSchema,
+  ErasedOutputSchema,
+  EraseGroupInputSchema,
+  ErasePersonInputSchema,
   RefundTransactionInputSchema,
   SaveTenantAccountInputSchema,
   SaveTenantCashbookInputSchema,
@@ -27,8 +31,9 @@ export function registerApplicationFinanceTools(
   dependencies: FinanceToolDependencies,
 ): void
 {
-  const { repository, log } = dependencies;
+  const { repository, log, storage } = dependencies;
   const operations = new ApplicationFinanceOperations(repository);
+  const erasure = new FinanceErasure(repository, storage);
 
   server.registerTool("save_tenant_cashbook", {
     description: "Open the tenant's own cashbook in one currency, or get the one that already has that name.",
@@ -129,4 +134,31 @@ export function registerApplicationFinanceTools(
         }),
         (transaction) => ({ transaction: transactionView(transaction) }),
       )));
+
+  server.registerTool(
+    "erase_person",
+    {
+      description:
+        "A person was erased: their own cashbooks leave with their receipts, and in a group's cashbooks and the tenant's the transactions stay, without who told them.",
+      inputSchema: ErasePersonInputSchema,
+      outputSchema: ErasedOutputSchema,
+    },
+    (input) =>
+      sized(log, "erase_person", async () => ({
+        receiptsErased: await erasure.erasePerson(scope, input.personId),
+      })),
+  );
+
+  server.registerTool(
+    "erase_group",
+    {
+      description: "A group was erased: its cashbooks leave, with their receipts.",
+      inputSchema: EraseGroupInputSchema,
+      outputSchema: ErasedOutputSchema,
+    },
+    (input) =>
+      sized(log, "erase_group", async () => ({
+        receiptsErased: await erasure.eraseGroup(scope, input.groupId),
+      })),
+  );
 }

@@ -171,6 +171,16 @@ export const SaveTenantAccountInputSchema = z.strictObject({
   cardDueDay: z.int().min(1).max(28).nullable().optional(),
 });
 
+export const ErasePersonInputSchema = z.strictObject({
+  personId: z.string().min(1).max(200).describe("The person who was erased."),
+});
+export const EraseGroupInputSchema = z.strictObject({
+  groupId: z.string().min(1).max(200).describe("The group that was erased."),
+});
+export const ErasedOutputSchema = z.strictObject({
+  receiptsErased: z.number().int().describe("How many receipt files went with the cashbooks."),
+});
+
 export const CancelTransactionInputSchema = z.strictObject({ externalId: ExternalIdSchema });
 
 export const RefundTransactionInputSchema = z.strictObject({

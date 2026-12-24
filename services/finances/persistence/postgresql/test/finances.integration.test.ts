@@ -47,11 +47,22 @@ afterAll(async () =>
   await environment.stop();
 }, 300000);
 
-async function world(name: string)
+interface CashbookOwner
 {
-  const cashbook = await finances.createCashbook(scope, {
+  readonly ownerKind: "PERSON" | "GROUP";
+  readonly ownerId: string;
+}
+
+async function world(
+  name: string,
+  owner: CashbookOwner = {
     ownerKind: "PERSON",
     ownerId: personId,
+  },
+)
+{
+  const cashbook = await finances.createCashbook(scope, {
+    ...owner,
     name,
     currency: "BRL",
   });
@@ -316,19 +327,62 @@ it("keeps a receipt as long as its transaction lives, and offers the summary onc
     transactionId: spent.id,
     fileName: "nota.jpg",
     contentType: "image/jpeg",
-    content: new Uint8Array([1, 2, 3]),
+    sizeBytes: 3,
+    storageKey: "app/t/receipts/1",
     readAmountCents: 8735,
     readDate: "2026-11-05",
     readMerchant: "Mercado",
   });
   expect(receipt).toMatchObject({ readAmountCents: 8735, readDate: "2026-11-05", readMerchant: "Mercado" });
-  expect([...(await finances.getReceipt(scope, receipt.id))?.content ?? []]).toEqual([1, 2, 3]);
+  expect(await finances.getReceipt(scope, receipt.id)).toMatchObject({
+    sizeBytes: 3,
+    storageKey: "app/t/receipts/1",
+  });
   expect(await finances.getReceipt(otherTenant, receipt.id)).toBeNull();
   expect(await finances.listReceipts(scope, [spent.id])).toHaveLength(1);
   expect(await finances.markSummaryOffered(scope, cashbook.id, new Date())).toBe(true);
   expect(await finances.markSummaryOffered(scope, cashbook.id, new Date())).toBe(false);
   await finances.deleteTransaction(scope, spent.id);
   expect(await finances.getReceipt(scope, receipt.id)).toBeNull();
+});
+
+it("erases a person's own cashbooks with their receipts, and leaves the others' transactions without their author", async () =>
+{
+  const own = await world("Apagar pessoa", { ownerKind: "PERSON", ownerId: "gone" });
+  const shared = await world("Apagar grupo", { ownerKind: "GROUP", ownerId: "family" });
+  const [mine] = await finances.insertTransactions(scope, [
+    transaction(own.cashbook.id, {
+      status: "RECORDED",
+      fromAccountId: own.bank.id,
+      toAccountId: own.income.id,
+    }),
+  ]);
+  const [told] = await finances.insertTransactions(scope, [
+    transaction(shared.cashbook.id, {
+      status: "RECORDED",
+      fromAccountId: shared.bank.id,
+      toAccountId: shared.income.id,
+      createdById: "gone",
+    }),
+  ]);
+  if (mine === undefined || told === undefined) throw new Error("not kept");
+  await finances.addReceipt(scope, {
+    transactionId: mine.id,
+    fileName: "nota.jpg",
+    contentType: "image/jpeg",
+    sizeBytes: 3,
+    storageKey: "app/t/gone/1",
+    readAmountCents: null,
+    readDate: null,
+    readMerchant: null,
+  });
+  expect(await finances.erasePerson(otherTenant, "gone")).toEqual([]);
+  expect(await finances.erasePerson(scope, "gone")).toEqual(["app/t/gone/1"]);
+  expect(await finances.getCashbook(scope, own.cashbook.id)).toBeNull();
+  expect(await finances.getTransaction(scope, mine.id)).toBeNull();
+  expect((await finances.getTransaction(scope, told.id))?.createdById).toBeNull();
+  expect(await finances.eraseGroup(scope, "family")).toEqual([]);
+  expect(await finances.getCashbook(scope, shared.cashbook.id)).toBeNull();
 });
 
 it("gives the runtime login no more than the tables and no way to lift the isolation", async () =>

@@ -41,7 +41,6 @@ export interface FinanceAccount {
 
 export interface FinanceReceipt {
   applicationId: Generated<string>;
-  content: Buffer;
   contentType: string;
   createdAt: Generated<Timestamp>;
   fileName: string;
@@ -49,6 +48,8 @@ export interface FinanceReceipt {
   readAmountCents: Int8 | null;
   readDate: Timestamp | null;
   readMerchant: string | null;
+  sizeBytes: Int8;
+  storageKey: string;
   tenantId: Generated<string>;
   transactionId: string;
 }

@@ -29,20 +29,19 @@ export interface FinanceTransaction
 
 export type NewFinanceTransaction = Omit<FinanceTransaction, "id">;
 
-/** The copy of a receipt the service keeps, and what was read from it. */
+/** A receipt the service keeps: what was read from it, and where its file is. The bytes are not in the database. */
 export interface Receipt
 {
   readonly id: string;
   readonly transactionId: string;
   readonly fileName: string;
   readonly contentType: string;
-  readonly content: Uint8Array;
+  readonly sizeBytes: number;
+  /** The key of the file in the receipt storage. */
+  readonly storageKey: string;
   readonly readAmountCents: number | null;
   readonly readDate: string | null;
   readonly readMerchant: string | null;
 }
 
 export type NewReceipt = Omit<Receipt, "id">;
-
-/** A receipt without its bytes, for lists. */
-export type ReceiptSummary = Omit<Receipt, "content">;

@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { financesMcpHttpServer } from "../../src/infrastructure/mcp/finances-mcp-server.ts";
 import type { ToolResultSize } from "../../src/infrastructure/mcp/tool-result-size.ts";
 import { InMemoryFinances } from "./in-memory-finances.ts";
+import { InMemoryReceiptStorage } from "./in-memory-receipt-storage.ts";
 
 /** Accesses made for this run, each naming the application it was issued to. */
 const applicationOf = new Map<string, string>([
@@ -59,6 +60,7 @@ interface Clock
 export interface McpHarness
 {
   readonly store: InMemoryFinances;
+  readonly storage: InMemoryReceiptStorage;
   readonly logged: ToolResultSize[];
   readonly url: URL;
   readonly applicationUrl: URL;
@@ -69,6 +71,7 @@ export interface McpHarness
 export async function startHarness(): Promise<McpHarness>
 {
   const store = new InMemoryFinances();
+  const storage = new InMemoryReceiptStorage();
   const logged: ToolResultSize[] = [];
   const harness: Clock = { now: new Date("2026-12-24T12:00:00Z") };
   const server = financesMcpHttpServer({
@@ -76,7 +79,9 @@ export async function startHarness(): Promise<McpHarness>
     trustedClients: new Set(["envoy"]),
     log: (size) => logged.push(size),
     repository: store,
+    storage,
     now: () => harness.now,
+    fileLimitBytes: 25 * 1024 * 1024,
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -84,6 +89,7 @@ export async function startHarness(): Promise<McpHarness>
   const base = `http://127.0.0.1:${String(address.port)}`;
   return {
     store,
+    storage,
     logged,
     url: new URL(`${base}/mcp`),
     applicationUrl: new URL(`${base}/mcp/application`),

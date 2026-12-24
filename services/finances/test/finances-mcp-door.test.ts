@@ -2,6 +2,7 @@ import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@jarv
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { financesMcpHttpServer } from "../src/infrastructure/mcp/finances-mcp-server.ts";
 import { InMemoryFinances } from "./support/in-memory-finances.ts";
+import { InMemoryReceiptStorage } from "./support/in-memory-receipt-storage.ts";
 import {
   application,
   connect,
@@ -30,6 +31,8 @@ const modelTools = [
 const applicationTools = [
   "cancel_transaction",
   "change_sent_transaction",
+  "erase_group",
+  "erase_person",
   "refund_transaction",
   "save_tenant_account",
   "save_tenant_cashbook",
@@ -153,7 +156,9 @@ it("answers 503 when the provider's keys are unreadable", async () =>
     trustedClients: new Set(),
     log: () => undefined,
     repository: new InMemoryFinances(),
+    storage: new InMemoryReceiptStorage(),
     now: () => new Date(),
+    fileLimitBytes: 25 * 1024 * 1024,
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

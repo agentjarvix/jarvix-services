@@ -5,7 +5,6 @@ import type {
   NewFinanceTransaction,
   NewReceipt,
   Receipt,
-  ReceiptSummary,
   TransactionStatus,
 } from "../../entities/finance/finance-transaction.ts";
 
@@ -163,7 +162,11 @@ export interface IFinanceRepository
   /** Marks the summary as offered; false when it was offered before. */
   markSummaryOffered(scope: FinanceScope, cashbookId: string, at: Date): Promise<boolean>;
 
-  addReceipt(scope: FinanceScope, receipt: NewReceipt): Promise<ReceiptSummary>;
-  listReceipts(scope: FinanceScope, transactionIds: readonly string[]): Promise<readonly ReceiptSummary[]>;
+  addReceipt(scope: FinanceScope, receipt: NewReceipt): Promise<Receipt>;
+  listReceipts(scope: FinanceScope, transactionIds: readonly string[]): Promise<readonly Receipt[]>;
   getReceipt(scope: FinanceScope, receiptId: string): Promise<Receipt | null>;
+  /** Erases a person: their own cashbooks leave with everything in them, and they are no one's author in the others. The keys of the receipts that went. */
+  erasePerson(scope: FinanceScope, personId: string): Promise<readonly string[]>;
+  /** Erases a group's cashbooks. The keys of the receipts that went. */
+  eraseGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>;
 }

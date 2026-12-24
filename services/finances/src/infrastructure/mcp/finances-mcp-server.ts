@@ -11,6 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IFinanceRepository } from "../../domain/repositories/finance/i-finance-repository.ts";
+import type { IReceiptStorage } from "../../domain/repositories/finance/i-receipt-storage.ts";
 import { registerApplicationFinanceTools } from "./finance-application-tools.ts";
 import { registerFinanceTools } from "./finance-tools.ts";
 import { financesAudience } from "./finances-audience.ts";
@@ -27,7 +28,10 @@ export interface FinancesMcpDependencies
   readonly trustedClients: ReadonlySet<string>;
   readonly log: ResultLog;
   readonly repository: IFinanceRepository;
+  readonly storage: IReceiptStorage;
   readonly now: () => Date;
+  /** The most the files of one export may have together, and half of what one call may carry. */
+  readonly fileLimitBytes: number;
 }
 
 /** Who is served by a path: a run's model at /mcp, the application's own client at /mcp/application. */
@@ -46,7 +50,13 @@ export function createFinancesMcpServer(
 ): McpServer
 {
   const server = new McpServer({ name: "finances", version: "0.1.0" });
-  const tools = { repository: dependencies.repository, now: dependencies.now, log: dependencies.log };
+  const tools = {
+    repository: dependencies.repository,
+    storage: dependencies.storage,
+    now: dependencies.now,
+    log: dependencies.log,
+    exportLimitBytes: dependencies.fileLimitBytes,
+  };
   if (surface === "APPLICATION")
   {
     registerApplicationFinanceTools(server, {

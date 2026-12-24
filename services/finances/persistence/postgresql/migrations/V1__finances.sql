@@ -99,7 +99,7 @@ CREATE INDEX IF NOT EXISTS finance_transaction_cashbook_date_idx
 CREATE INDEX IF NOT EXISTS finance_transaction_bill_idx
   ON public.finance_transaction (cashbook_id, bill_due_date) WHERE bill_due_date IS NOT NULL;
 
--- The service keeps its own copy of a receipt for as long as its transaction lives.
+-- The service keeps its own copy of a receipt for as long as its transaction lives. The row says where the file is.
 CREATE TABLE IF NOT EXISTS public.finance_receipt (
   id uuid DEFAULT uuidv7() PRIMARY KEY,
   application_id text NOT NULL DEFAULT nullif(current_setting('app.application_id', true), '')
@@ -109,7 +109,9 @@ CREATE TABLE IF NOT EXISTS public.finance_receipt (
   transaction_id uuid NOT NULL,
   file_name text NOT NULL CONSTRAINT finance_receipt_file_name_check CHECK (btrim(file_name) <> ''),
   content_type text NOT NULL CONSTRAINT finance_receipt_content_type_check CHECK (btrim(content_type) <> ''),
-  content bytea NOT NULL CONSTRAINT finance_receipt_content_check CHECK (octet_length(content) BETWEEN 1 AND 10485760),
+  -- The file is in the receipt storage, outside the database, under this key.
+  storage_key text NOT NULL CONSTRAINT finance_receipt_storage_key_check CHECK (btrim(storage_key) <> ''),
+  size_bytes bigint NOT NULL CONSTRAINT finance_receipt_size_check CHECK (size_bytes BETWEEN 1 AND 10485760),
   read_amount_cents bigint CONSTRAINT finance_receipt_amount_check CHECK (read_amount_cents > 0),
   read_date date,
   read_merchant text CONSTRAINT finance_receipt_merchant_check CHECK (read_merchant IS NULL OR btrim(read_merchant) <> ''),
@@ -144,3 +146,41 @@ END
 $$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.cashbook, public.finance_account, public.finance_transaction,
   public.finance_receipt TO finances_runtime;
+
+-- Erase a person: their own cashbooks go with all they hold, and in the others they are no one's author. It returns the
+-- storage keys of the receipts that went, for the service to delete their files.
+CREATE OR REPLACE FUNCTION public.finance_erase_person(erased_person_id text)
+RETURNS text[]
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  keys text[];
+BEGIN
+  UPDATE public.finance_transaction SET created_by_id = NULL WHERE created_by_id = erased_person_id;
+  SELECT COALESCE(array_agg(rc.storage_key), '{}') INTO keys
+  FROM public.finance_receipt AS rc
+  JOIN public.finance_transaction AS tx ON tx.id = rc.transaction_id
+  JOIN public.cashbook AS book ON book.id = tx.cashbook_id
+  WHERE book.owner_kind = 'PERSON' AND book.owner_id = erased_person_id;
+  DELETE FROM public.cashbook WHERE owner_kind = 'PERSON' AND owner_id = erased_person_id;
+  RETURN keys;
+END
+$$;
+
+-- Erase a group: its cashbooks go. It returns the storage keys of the receipts that went.
+CREATE OR REPLACE FUNCTION public.finance_erase_group(erased_group_id text)
+RETURNS text[]
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  keys text[];
+BEGIN
+  SELECT COALESCE(array_agg(rc.storage_key), '{}') INTO keys
+  FROM public.finance_receipt AS rc
+  JOIN public.finance_transaction AS tx ON tx.id = rc.transaction_id
+  JOIN public.cashbook AS book ON book.id = tx.cashbook_id
+  WHERE book.owner_kind = 'GROUP' AND book.owner_id = erased_group_id;
+  DELETE FROM public.cashbook WHERE owner_kind = 'GROUP' AND owner_id = erased_group_id;
+  RETURN keys;
+END
+$$;
+
+GRANT EXECUTE ON FUNCTION public.finance_erase_person(text), public.finance_erase_group(text) TO finances_runtime;
