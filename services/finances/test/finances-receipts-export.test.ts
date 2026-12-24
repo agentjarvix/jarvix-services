@@ -1,9 +1,9 @@
+import { zipSync } from "fflate";
 import { expect, it } from "vitest";
 import { cashbookAudience } from "../src/domain/services/finance/cashbook-audience.ts";
 import { FinanceErasure } from "../src/domain/services/finance/finance-erasure.ts";
 import { FinanceOperations } from "../src/domain/services/finance/finance-operations.ts";
 import { XlsxWriter } from "../src/infrastructure/spreadsheet/xlsx-writer.ts";
-import { zipArchive } from "../src/infrastructure/storage/zip-archive.ts";
 import { InMemoryFinances } from "./support/in-memory-finances.ts";
 import { InMemoryReceiptStorage } from "./support/in-memory-receipt-storage.ts";
 import { readZip } from "./support/read-zip.ts";
@@ -144,10 +144,13 @@ it("criterion 8, at the domain: exports the period as a spreadsheet with real da
   expect(everything).toContain(`receipts/`);
   expect(exported.value.receiptFiles.map(({ path }) => path)).toHaveLength(1);
   // The archive that goes to the person holds the spreadsheet and the receipt.
-  const archive = readZip(zipArchive([
-    { path: exported.value.spreadsheet.fileName, bytes: exported.value.spreadsheet.bytes },
-    ...exported.value.receiptFiles,
-  ]));
+  const archive = readZip(zipSync(
+    Object.fromEntries([
+      [exported.value.spreadsheet.fileName, exported.value.spreadsheet.bytes],
+      ...exported.value.receiptFiles.map(({ path, bytes }): [string, Uint8Array] => [path, bytes]),
+    ]),
+    { level: 0 },
+  ));
   expect([...archive.keys()]).toContain("Casa.xlsx");
   expect([...(archive.get(exported.value.receiptFiles[0]?.path ?? "") ?? [])]).toEqual([1, 2]);
 });
