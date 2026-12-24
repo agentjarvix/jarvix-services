@@ -62,6 +62,10 @@ function fixture(regions: readonly CityRegion[])
     history,
     live: { places: { search: placesSearch }, writer: { write: vi.fn() } },
     web: { read: webRead },
+    webCandidates: {
+      keep: (_scope, candidates) => Promise.resolve(candidates.map((_, index) => `id-${String(index)}`)),
+      take: () => Promise.resolve(null),
+    },
     logger: { info },
   };
   const request: ProviderSearchRequest = {
@@ -123,7 +127,14 @@ it("reads the cities in one call, searches with the audience's signals and retur
   expect(webRead).toHaveBeenCalledWith(
     expect.objectContaining({ query: "encanador Foz do Iguaçu", countryCode: "BR" }),
   );
-  expect(outcome.webCandidates).toHaveLength(1);
+  expect(outcome.webCandidates).toEqual([{
+    id: "id-0",
+    title: "Lima",
+    url: "https://lima.example/",
+    site: "lima.example",
+    phone: "+5545999991234",
+    excerpt: "Encanador",
+  }]);
   expect(outcome.result.sources).toEqual([
     { source: "CATALOG", status: "COMPLETE" },
     { source: "GOOGLE_PLACES", status: "COMPLETE" },

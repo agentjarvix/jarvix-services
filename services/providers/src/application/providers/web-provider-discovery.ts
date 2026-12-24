@@ -39,6 +39,17 @@ export interface WebProviderDiscoveryResult
   readonly phonesCut: number;
 }
 
+/** What the caller reads of one page and one telephone, with the id that promotes it to a Provider. */
+export interface PromotableWebCandidate
+{
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  readonly site: string;
+  readonly phone: string;
+  readonly excerpt: string;
+}
+
 function siteOf(url: string): string
 {
   return new URL(url).hostname.replace(/^www\./u, "");

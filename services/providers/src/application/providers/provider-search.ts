@@ -8,6 +8,7 @@ import type {
   IProviderDiscoveryFilter,
   IProviderRepository,
 } from "../../domain/repositories/provider/i-provider-repository.ts";
+import type { IWebCandidates } from "../../domain/repositories/provider/i-web-candidates.ts";
 import {
   type ProviderSearchCriteria,
   ProviderSearchCriteriaSchema,
@@ -28,7 +29,7 @@ import { liveProviderSearch } from "./live-provider-search.ts";
 import { ProviderDiscoveryEligibilityUnavailable } from "./provider-discovery-contract.ts";
 import { mergeProviderDiscovery } from "./provider-discovery-merge.ts";
 import { providerSearchModelOutput } from "./provider-model-output.ts";
-import type { WebProviderCandidate, WebProviderDiscovery } from "./web-provider-discovery.ts";
+import type { PromotableWebCandidate, WebProviderDiscovery } from "./web-provider-discovery.ts";
 
 /** Who asks and for which Case: the history of their own Cases and their Group's rank the Providers. */
 export interface ProviderSearchAudience
@@ -79,14 +80,14 @@ export interface ProviderSearchLogger
 export interface ProviderSearchOutcome
 {
   readonly result: ProviderSearchResult;
-  readonly webCandidates: readonly WebProviderCandidate[];
+  readonly webCandidates: readonly PromotableWebCandidate[];
   /** Telephones the pages wrote beyond the bound of each candidate. */
   readonly phonesCut: number;
 }
 
 export interface ProviderSearchWebOutput
 {
-  readonly webCandidates: readonly WebProviderCandidate[];
+  readonly webCandidates: readonly PromotableWebCandidate[];
 }
 
 export type ProviderSearchModelOutput =
@@ -100,6 +101,7 @@ export interface ProviderSearchDependencies
   readonly history: IProviderHistoryRepository;
   readonly live: LiveProviderSearchDependencies;
   readonly web: Pick<WebProviderDiscovery, "read">;
+  readonly webCandidates: IWebCandidates;
   readonly logger: ProviderSearchLogger;
 }
 
@@ -276,6 +278,27 @@ export class ProviderSearch
       limits,
     );
     // How each Provider answered earlier contacts goes with its hit for the model; a reply already scored its order.
+    // Each page and telephone is kept under an id: the run promotes a page by that id alone.
+    const pages = web.candidates.flatMap((candidate) =>
+      candidate.phones.map((phone) => ({ candidate, phone }))
+    );
+    const ids = await this.dependencies.webCandidates.keep(
+      audience.scope,
+      pages.map(({ candidate, phone }) => ({ url: candidate.url, phone, title: candidate.title })),
+    );
+    const webCandidates = pages.map(({ candidate, phone }, index): PromotableWebCandidate =>
+    {
+      const id = ids[index];
+      if (id === undefined) throw new Error("Web candidate was not kept");
+      return {
+        id,
+        title: candidate.title,
+        url: candidate.url,
+        site: candidate.site,
+        phone,
+        excerpt: candidate.excerpt,
+      };
+    });
     return {
       result: {
         ...result,
@@ -287,7 +310,7 @@ export class ProviderSearch
           return contactHistory === undefined ? hit : { ...hit, contactHistory };
         }),
       },
-      webCandidates: web.candidates,
+      webCandidates,
       phonesCut: web.phonesCut,
     };
   }
