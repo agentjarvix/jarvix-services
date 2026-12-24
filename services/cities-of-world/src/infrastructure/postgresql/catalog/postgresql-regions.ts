@@ -157,7 +157,13 @@ export class PostgreSqlRegions implements IRegionRepository
 
   async read(id: string): Promise<Region | null>
   {
-    const row = await this.database.selectFrom("region")
+    return (await this.readMany([id]))[0] ?? null;
+  }
+
+  async readMany(ids: readonly string[]): Promise<readonly Region[]>
+  {
+    if (ids.length === 0) return [];
+    const rows = await this.database.selectFrom("region")
       .select([
         "id",
         "name",
@@ -169,8 +175,8 @@ export class PostgreSqlRegions implements IRegionRepository
         "createdAt",
         "deletedAt",
       ])
-      .where("id", "=", id).executeTakeFirst();
-    return row === undefined ? null : hydrateRegion(row);
+      .where("id", "in", ids.map((id) => Region.schema.shape.id.parse(id))).execute();
+    return rows.map(hydrateRegion);
   }
 
   async readOvertureBoundary(

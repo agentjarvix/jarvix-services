@@ -53,6 +53,8 @@ export interface IRegionRepository
    */
   searchCities(query: RegionCityQuery): Promise<readonly RegionCityCandidate[]>;
   read(id: string): Promise<Region | null>;
+  /** Many regions in one call; an unknown id is simply absent from the result. */
+  readMany(ids: readonly string[]): Promise<readonly Region[]>;
   save(entity: Region): Promise<void>;
   /** Return null when the current CITY boundary is unavailable. */
   readRegionBoundary(regionId: string): Promise<RegionBoundary | null>;

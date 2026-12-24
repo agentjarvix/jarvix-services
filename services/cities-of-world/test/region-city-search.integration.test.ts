@@ -150,3 +150,13 @@ it("searches typed city names through the prefix index", async () =>
     await logged.destroy();
   }
 });
+
+it("reads many regions in one call and leaves unknown ids out", async () =>
+{
+  const brazil = await region("COUNTRY", "Brasil");
+  const state = await region("STATE", "Paraná", brazil);
+  const unknown = "01900000-0000-7000-8000-000000000000";
+  const found = await regions.readMany([state, brazil, unknown]);
+  expect(found.map((entry) => entry.id).sort()).toEqual([brazil, state].sort());
+  expect(await regions.readMany([])).toEqual([]);
+});
