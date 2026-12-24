@@ -1223,3 +1223,27 @@ it("can assign only a member of the group that owns the list, and nobody on a pe
   const { next } = await reminders.complete(own, [group], repeating.id, "2026-12-19", recipients);
   expect(next?.assigneeId).toBeNull();
 });
+
+it("keeps one notice telling the application a Reminder was assigned, and none for a Reminder with no assignee (REM-026)", async () =>
+{
+  const own = freshScope();
+  const assigned = await save(
+    group,
+    { title: "Comprar leite", dueDate: "2999-09-10", assigneeId: memberId },
+    own,
+  );
+  const free = await save(group, { title: "Sem dono" }, own);
+  expect(await reminders.notifyAssignee(own, free.id)).toBe(false);
+  expect(await reminders.notifyAssignee(own, assigned.id)).toBe(true);
+  const [notice] = await reminders.noticesDue(own, "2999-01-01T00:00:00Z", 10);
+  const event = ReminderEventSchema.parse(JSON.parse(notice?.body ?? ""));
+  expect(event.event).toBe("reminder.assigned");
+  expect(event.payload).toMatchObject({
+    reminderId: assigned.id,
+    assigneeId: memberId,
+    assignedById: personId,
+    title: "Comprar leite",
+    dueDate: "2999-09-10",
+    idempotencyKey: `reminder-assigned:${assigned.id}:${memberId}`,
+  });
+});

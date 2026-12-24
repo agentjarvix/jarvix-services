@@ -168,6 +168,8 @@ export interface IReminderRepository
    * application last told its members; a group whose members were never told accepts any assignee.
    */
   canAssign(scope: ReminderScope, listId: string, assigneeId: string): Promise<boolean>;
+  /** Keep a notice that a Reminder was assigned to its assignee, to be sent to the application; whether it was kept. */
+  notifyAssignee(scope: ReminderScope, reminderId: string): Promise<boolean>;
   /** Delete a Reminder with its subtasks. */
   delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>;
   find(

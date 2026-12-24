@@ -49,6 +49,7 @@ const SavedSchema = z.object({
   saved: z.boolean(),
   reminder: ReminderSchema.optional(),
   list: z.object({ id: z.uuid(), name: z.string() }).optional(),
+  notified: z.boolean().optional(),
   reason: z.string().optional(),
   refused: z.string().optional(),
 });
@@ -470,4 +471,31 @@ it("assigns a group's Reminder only to a member of that group, and a personal on
     ),
   )
     .toMatchObject({ saved: false });
+});
+
+it("notifies a new assignee other than the speaker once, and nobody when the assignee is the speaker or unchanged (REM-026)", async () =>
+{
+  const tenant = `t-${randomUUID()}`;
+  const group: Caller = {
+    access: "access-of-app-a",
+    headers: {
+      "x-envoy-tenant": tenant,
+      "x-envoy-person": "person-1",
+      "x-envoy-group": "group-1",
+      "x-envoy-group-members": "person-1,person-2",
+    },
+  };
+  const own = await save(group, { title: "Minha", assigneeId: "person-1" });
+  expect(own.notified).toBeUndefined();
+  const given = await save(group, { title: "Da Ana", assigneeId: "person-2" });
+  expect(given.notified).toBe(true);
+  const edited = await call(
+    group,
+    "save_reminder",
+    { reminderId: given.reminder?.id, notes: "mais" },
+    SavedSchema,
+  );
+  expect(edited.notified).toBeUndefined();
+  expect(harness.store.assigned.filter((id) => id === given.reminder?.id)).toHaveLength(1);
+  expect(harness.store.assigned).not.toContain(own.reminder?.id);
 });

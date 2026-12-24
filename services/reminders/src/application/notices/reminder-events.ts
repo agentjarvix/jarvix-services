@@ -32,6 +32,20 @@ export const ReminderOfferedEventSchema = EventEnvelopeSchema.extend({
   }),
 });
 
+/** A Reminder was assigned to someone other than who assigned it, so the application tells them. */
+export const ReminderAssignedEventSchema = EventEnvelopeSchema.extend({
+  event: z.literal("reminder.assigned"),
+  payload: z.strictObject({
+    reminderId: z.uuid(),
+    assigneeId: ApplicationIdSchema,
+    assignedById: ApplicationIdSchema,
+    title: z.string().min(1),
+    listName: z.string().min(1),
+    dueDate: z.iso.date().nullable(),
+    idempotencyKey: z.string().min(1),
+  }),
+});
+
 /** A "when talking" alert fired: its person talked with whom it waited for, so the application reminds them. */
 export const ReminderTalkAlertFiredEventSchema = EventEnvelopeSchema.extend({
   event: z.literal("reminder.talk_alert_fired"),
@@ -74,6 +88,7 @@ export const ReminderEventSchema = z.discriminatedUnion("event", [
   RoutineDueEventSchema,
   ReminderOfferedEventSchema,
   ReminderTalkAlertFiredEventSchema,
+  ReminderAssignedEventSchema,
 ]);
 
 export type ReminderEvent = z.infer<typeof ReminderEventSchema>;

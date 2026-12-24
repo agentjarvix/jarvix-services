@@ -144,6 +144,14 @@ export class InMemoryReminders implements IReminderRepository
     return { reminder: done, next };
   }
 
+  readonly assigned: string[] = [];
+
+  notifyAssignee(_scope: ReminderScope, reminderId: string): Promise<boolean>
+  {
+    this.assigned.push(reminderId);
+    return Promise.resolve(true);
+  }
+
   canAssign(scope: ReminderScope, listId: string, assigneeId: string): Promise<boolean>
   {
     const list = this.tenant(scope).lists.find((item) => item.id === listId);

@@ -79,3 +79,31 @@ BEGIN
 END
 $$;
 GRANT EXECUTE ON FUNCTION public.reminder_complete_occurrence(uuid, date, jsonb) TO reminders_runtime;
+
+-- Tell the application a Reminder was assigned to someone: a notice of its own, kept to be sent like every other. The
+-- service cannot know the assignee's direct conversation, so the application tells them there, or says it could not.
+-- True when the notice was kept; false for a missing or completed Reminder, or one with no assignee.
+CREATE OR REPLACE FUNCTION public.reminder_notify_assignee(target_reminder_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  event_id uuid := uuidv7();
+  kept integer;
+BEGIN
+  INSERT INTO public.reminder_notice (id, body, next_attempt_at)
+  SELECT event_id, jsonb_build_object(
+    'id', event_id, 'event', 'reminder.assigned',
+    'externalTenantId', reminder.tenant_id, 'sequence', NULL,
+    'createdAt', to_char(pg_catalog.now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+    'payload', jsonb_build_object('reminderId', reminder.id, 'assigneeId', reminder.assignee_id,
+      'assignedById', reminder.created_by_id, 'title', reminder.title, 'listName', list.name,
+      'dueDate', reminder.due_date,
+      'idempotencyKey', 'reminder-assigned:' || reminder.id || ':' || reminder.assignee_id))::text, pg_catalog.now()
+  FROM public.reminder JOIN public.reminder_list list ON list.id = reminder.list_id
+  WHERE reminder.id = target_reminder_id AND reminder.completed_at IS NULL AND reminder.assignee_id IS NOT NULL;
+  GET DIAGNOSTICS kept = ROW_COUNT;
+  RETURN kept > 0;
+END
+$$;
+REVOKE ALL ON FUNCTION public.reminder_notify_assignee(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.reminder_notify_assignee(uuid) TO reminders_runtime;

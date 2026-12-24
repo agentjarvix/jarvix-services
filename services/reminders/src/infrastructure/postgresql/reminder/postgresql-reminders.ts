@@ -568,6 +568,16 @@ export class PostgreSqlReminders implements IReminderRepository
     });
   }
 
+  notifyAssignee(scope: ReminderScope, reminderId: string): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<OfferedRow>`SELECT public.reminder_notify_assignee(${reminderId}) AS offered`
+        .execute(transaction);
+      return rows[0]?.offered === true;
+    });
+  }
+
   fireTalkAlerts(
     scope: ReminderScope,
     recipientId: string,

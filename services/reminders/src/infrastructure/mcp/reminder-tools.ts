@@ -332,6 +332,8 @@ const SaveReminderOutputSchema = z.strictObject({
   reminder: ModelReminderSchema.optional(),
   /** The list a call created with no Reminder in it. */
   list: z.strictObject({ id: z.uuid(), name: z.string() }).optional(),
+  /** Whether the assignee's notice was kept, when a new assignee other than the speaker was named. */
+  notified: z.boolean().optional(),
   refused: z.string().optional(),
 });
 const CompleteReminderOutputSchema = z.strictObject({
@@ -560,7 +562,16 @@ export function registerReminderTools(
       );
       const entry = await reminders.read(audience.scope, audience.owners, saved.id);
       if (entry === null) throw new Error("The saved Reminder is not available to this caller");
-      return { saved: true, reminder: modelReminder(entry) };
+      // A new assignee other than the speaker is told once: a notice for the application, which tells them in their own
+      // conversation. The service cannot know that conversation, so the application says when it could not.
+      const newAssignee = saved.assigneeId !== null
+        && saved.assigneeId !== (previous?.reminder.assigneeId ?? null)
+        && saved.assigneeId !== audience.actorId;
+      return {
+        saved: true,
+        reminder: modelReminder(entry),
+        ...(newAssignee ? { notified: await reminders.notifyAssignee(audience.scope, saved.id) } : {}),
+      };
     }));
 
   server.registerTool("complete_reminder", {
