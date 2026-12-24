@@ -38,7 +38,8 @@ export interface ProviderSearchAudience
   readonly scope: ProviderHistoryScope;
   readonly requester: ProviderCaseOwner;
   readonly groupId: string | null;
-  readonly caseReference: string;
+  /** The work this search is for: a Provider that refused that work is left out of it, and of no other. */
+  readonly workReference?: string;
 }
 
 /**
@@ -226,7 +227,7 @@ export class ProviderSearch
         audience.scope,
         audience.requester,
         audience.groupId,
-        audience.caseReference,
+        audience.workReference ?? null,
       ),
     ]);
     const providerIds = [...new Set([...read.contributions.keys(), ...read.anonymous.keys()])];

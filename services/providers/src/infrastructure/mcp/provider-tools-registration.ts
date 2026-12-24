@@ -10,6 +10,8 @@ import {
   ProviderToolRefusal,
   recordChannelVerificationToolDescription,
   RecordChannelVerificationToolInputSchema,
+  recordWorkContactsToolDescription,
+  RecordWorkContactsToolInputSchema,
   setProviderPreferenceToolDescription,
   SetProviderPreferenceToolInputSchema,
 } from "../../application/providers/provider-tools-contract.ts";
@@ -75,6 +77,14 @@ export function registerProviderTools(
     (input) =>
       answered(log, "record_channel_verification", async () => ({
         ...await tools.recordChannelVerification(caller, input),
+      })),
+  );
+  server.registerTool(
+    "record_work_contacts",
+    { description: recordWorkContactsToolDescription, inputSchema: RecordWorkContactsToolInputSchema },
+    (input) =>
+      answered(log, "record_work_contacts", async () => ({
+        ...await tools.recordWorkContacts(caller, input),
       })),
   );
 }

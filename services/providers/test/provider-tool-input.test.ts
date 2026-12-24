@@ -10,7 +10,7 @@ import {
 } from "../src/domain/repositories/provider/provider-operations.ts";
 
 const cityRegionId = "0199d000-0000-7000-8000-000000000011";
-const base = { caseReference: "case-1", cityRegionId, terms: ["encanador"] };
+const base = { cityRegionId, terms: ["encanador"] };
 
 it("takes search criteria of alternative terms, excluded terms, mandatory excluded names, soft preferred names and a coverage", () =>
 {
@@ -76,7 +76,7 @@ it("writes a preference to the person's or the Group's history only, never to th
   const promote = vi.fn();
   const tools = new ProviderTools(
     { search },
-    { setPreference },
+    { setPreference, record: vi.fn() },
     { promote },
     { record: vi.fn() },
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },

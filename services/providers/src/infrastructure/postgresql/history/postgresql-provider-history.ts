@@ -86,9 +86,10 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
          VALUES ($1, $2, $3, $4, $5, COALESCE($6, false), $7, $8, $9)
          ON CONFLICT (application_id, tenant_id, case_reference, provider_id) DO UPDATE SET
            result = COALESCE($5, provider_history.result),
-           selected = COALESCE($6, provider_history.selected),
-           contact_replied = COALESCE($7, provider_history.contact_replied),
-           contact_first_reply_minutes = COALESCE($8, provider_history.contact_first_reply_minutes),
+           selected = provider_history.selected OR COALESCE($6, false),
+           contact_replied = CASE WHEN $7::boolean IS NULL THEN provider_history.contact_replied
+             ELSE COALESCE(provider_history.contact_replied, false) OR $7::boolean END,
+           contact_first_reply_minutes = COALESCE(provider_history.contact_first_reply_minutes, $8),
            contact_outcome = COALESCE($9, provider_history.contact_outcome),
            updated_at = now()`,
         [
@@ -110,7 +111,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     scope: ProviderHistoryScope,
     requester: ProviderCaseOwner,
     groupId: string | null,
-    caseReference: string,
+    workReference: string | null,
   ): Promise<ProviderHistoryRead>
   {
     return this.inScope(scope, async (client) =>
@@ -138,7 +139,9 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
             },
           }),
         }]);
-        if (row.case_reference === caseReference && row.contact_outcome === "REFUSED")
+        if (
+          workReference !== null && row.case_reference === workReference && row.contact_outcome === "REFUSED"
+        )
         {
           refused.add(row.provider_id);
         }

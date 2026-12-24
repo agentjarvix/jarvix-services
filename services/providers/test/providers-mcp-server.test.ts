@@ -162,7 +162,7 @@ afterAll(async () =>
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-const searchArguments = { caseReference: "case-1", cityRegionId: cityId, terms: ["encanador"] };
+const searchArguments = { cityRegionId: cityId, terms: ["encanador"] };
 
 async function callSearch(headers: Record<string, string>): Promise<Record<string, unknown>>
 {
@@ -280,6 +280,7 @@ it("does not gate a tool by the run of the call", async () =>
       "promote_web_candidate",
       "provider_search",
       "record_channel_verification",
+      "record_work_contacts",
       "set_provider_preference",
     ]);
     await client.close();

@@ -13,8 +13,10 @@ import {
   type ProviderToolCaller,
   ProviderToolRefusal,
   type RecordChannelVerificationToolInput,
+  type RecordWorkContactsToolInput,
   type SetProviderPreferenceToolInput,
   type WebCandidatePromoted,
+  type WorkContactsRecorded,
 } from "./provider-tools-contract.ts";
 import type { WebProviderPromoter } from "./web-provider-promotion.ts";
 
@@ -31,7 +33,7 @@ export class ProviderTools implements IProviderTools
 {
   constructor(
     private readonly providerSearch: Pick<ProviderSearch, "search">,
-    private readonly history: Pick<IProviderHistoryRepository, "setPreference">,
+    private readonly history: Pick<IProviderHistoryRepository, "setPreference" | "record">,
     private readonly promoter: Pick<WebProviderPromoter, "promote">,
     private readonly verification: Pick<ChannelVerificationRecorder, "record">,
     private readonly configuration: ProviderToolsConfiguration,
@@ -66,7 +68,7 @@ export class ProviderTools implements IProviderTools
         scope: { applicationId: caller.applicationId, tenantId: caller.tenantId },
         requester: { kind: "PERSON", id: caller.personId },
         groupId: caller.groupId ?? null,
-        caseReference: input.caseReference,
+        ...(caller.work === undefined ? {} : { workReference: caller.work }),
       },
       deadline: Date.now() + this.configuration.searchTimeoutMs,
     });
@@ -148,5 +150,33 @@ export class ProviderTools implements IProviderTools
       }
       throw error;
     }
+  }
+
+  /** Each Provider's row is an upsert that keeps what it holds, so a call with fewer facts erases nothing. */
+  async recordWorkContacts(
+    caller: ProviderToolCaller,
+    input: RecordWorkContactsToolInput,
+  ): Promise<WorkContactsRecorded>
+  {
+    const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
+    const owner = input.forPerson === undefined
+      ? { kind: "GROUP" as const, id: input.forGroup ?? "" }
+      : { kind: "PERSON" as const, id: input.forPerson };
+    for (const contact of input.contacts)
+    {
+      await this.history.record(scope, {
+        caseReference: input.workReference,
+        providerId: contact.providerId,
+        owner,
+        selected: contact.selected,
+        ...(contact.result === null ? {} : { result: contact.result }),
+        contact: {
+          replied: contact.replied,
+          ...(contact.firstReplyMinutes === null ? {} : { firstReplyMinutes: contact.firstReplyMinutes }),
+        },
+        ...(contact.contactOutcome === null ? {} : { contactOutcome: contact.contactOutcome }),
+      });
+    }
+    return { workReference: input.workReference, contacts: input.contacts.length };
   }
 }
