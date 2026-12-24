@@ -1,0 +1,178 @@
+import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { financesMcpHttpServer } from "../src/infrastructure/mcp/finances-mcp-server.ts";
+import { InMemoryFinances } from "./support/in-memory-finances.ts";
+import {
+  application,
+  connect,
+  groupCall,
+  type McpHarness,
+  privateCall,
+  startHarness,
+} from "./support/mcp-harness.ts";
+
+const modelTools = [
+  "attach_receipt",
+  "change_transaction_category",
+  "confirm_card_bill",
+  "delete_transaction",
+  "export_cashbook",
+  "find_transactions",
+  "get_balances",
+  "get_monthly_summary",
+  "get_receipt",
+  "list_cashbooks",
+  "offer_monthly_summary",
+  "pay_bill",
+  "plan_card_bill",
+  "record_installments",
+  "save_cashbook",
+  "save_finance_account",
+  "save_transaction",
+];
+const applicationTools = [
+  "cancel_transaction",
+  "change_sent_transaction",
+  "refund_transaction",
+  "save_tenant_account",
+  "save_tenant_cashbook",
+  "send_transaction",
+];
+
+let harness: McpHarness;
+
+beforeAll(async () =>
+{
+  harness = await startHarness();
+});
+afterAll(async () =>
+{
+  await harness.close();
+});
+
+async function names(
+  caller: Parameters<typeof connect>[1],
+  surface: "MODEL" | "APPLICATION",
+): Promise<string[]>
+{
+  const client = await connect(harness, caller, surface);
+  try
+  {
+    return (await client.listTools()).tools.map(({ name }) => name).sort();
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+it("offers the model exactly the model tools at /mcp and the application exactly its own at /mcp/application", async () =>
+{
+  expect(await names(privateCall("person-1"), "MODEL")).toEqual(modelTools);
+  expect(await names(groupCall("person-1", "group-1"), "MODEL")).toEqual(modelTools);
+  expect(await names(application, "APPLICATION")).toEqual(applicationTools);
+});
+
+it("refuses a model tool on the application's path, and an application tool on the model's", async () =>
+{
+  const client = await connect(harness, application, "APPLICATION");
+  try
+  {
+    const result = await client.callTool({ name: "save_transaction", arguments: {} });
+    expect(result.isError).toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  const model = await connect(harness, privateCall("person-1"), "MODEL");
+  try
+  {
+    const result = await model.callTool({ name: "send_transaction", arguments: {} });
+    expect(result.isError).toBe(true);
+  }
+  finally
+  {
+    await model.close();
+  }
+});
+
+const initialize = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } },
+});
+
+async function status(path: string, headers: Record<string, string>, url = harness.url): Promise<number>
+{
+  const response = await fetch(new URL(path, url), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: initialize,
+  });
+  await response.arrayBuffer();
+  return response.status;
+}
+
+it("refuses any other path, a missing or refused access, a foreign application and a header that cannot be read", async () =>
+{
+  expect(await status("/other", { authorization: "Bearer access-of-app-a", "x-envoy-tenant": "t-1" })).toBe(
+    404,
+  );
+  expect(
+    await status("/mcp/application/more", {
+      authorization: "Bearer access-of-app-a",
+      "x-envoy-tenant": "t-1",
+    }),
+  )
+    .toBe(404);
+  expect(await status("/mcp", { "x-envoy-tenant": "t-1" })).toBe(401);
+  expect(await status("/mcp", { authorization: "Bearer unknown", "x-envoy-tenant": "t-1" })).toBe(401);
+  expect(
+    await status("/mcp", {
+      authorization: "Bearer access-of-app-a",
+      "x-envoy-application": "app-b",
+      "x-envoy-tenant": "t-1",
+    }),
+  ).toBe(403);
+  expect(await status("/mcp", { authorization: "Bearer access-of-app-a" })).toBe(400);
+  expect(await status("/mcp", { authorization: "Bearer access-of-app-a", "x-envoy-tenant": "%E0%A4%A" }))
+    .toBe(400);
+});
+
+it("answers 503 when the provider's keys are unreadable", async () =>
+{
+  const verify: AccessVerifier = (access) =>
+    access === "keys-down"
+      ? Promise.reject(new AccessKeysUnavailable(new Error("down")))
+      : Promise.reject(new AccessRefused("signature"));
+  const server = financesMcpHttpServer({
+    verify,
+    trustedClients: new Set(),
+    log: () => undefined,
+    repository: new InMemoryFinances(),
+    now: () => new Date(),
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  try
+  {
+    expect(
+      await status(
+        "/mcp",
+        { authorization: "Bearer keys-down", "x-envoy-tenant": "t-1" },
+        new URL(`http://127.0.0.1:${String(address.port)}`),
+      ),
+    ).toBe(503);
+  }
+  finally
+  {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

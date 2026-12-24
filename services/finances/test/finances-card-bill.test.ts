@@ -1,0 +1,190 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CardBillPlanAnswerSchema, ConfirmedBillAnswerSchema } from "./support/answers.ts";
+import { call, type McpHarness, privateCall, startHarness } from "./support/mcp-harness.ts";
+import { account, balances, openedCashbook, refusal, transaction, transactionsOf } from "./support/world.ts";
+
+let harness: McpHarness;
+const person = privateCall("person-1");
+
+beforeAll(async () =>
+{
+  harness = await startHarness();
+});
+afterAll(async () =>
+{
+  await harness.close();
+});
+
+async function cardWorld(name: string)
+{
+  const book = await openedCashbook(harness, person, { owner: "ME", name, currency: "BRL" });
+  const card = await account(harness, person, book.id, "Cartão", "DEBT", {
+    cardClosingDay: 10,
+    cardDueDay: 20,
+  });
+  const market = await account(harness, person, book.id, "Mercado", "EXPENSE");
+  const shop = await account(harness, person, book.id, "Compras", "EXPENSE");
+  return { book, card, market, shop };
+}
+
+const bill = {
+  billDueDate: "2026-12-20",
+  purchases: [
+    { date: "2026-11-12", amount: 80, description: "Mercado Central" },
+    { date: "2026-11-15", amount: 300, description: "Geladeira" },
+    { date: "2026-11-20", amount: 45.9, description: "Farmácia" },
+  ],
+};
+
+describe("criterion 11: the card bill in PDF", () =>
+{
+  it("shows the total and plans nothing into the cashbook", async () =>
+  {
+    const { book, card } = await cardWorld("Fatura plano");
+    const plan = CardBillPlanAnswerSchema.parse(
+      await call(harness, person, "plan_card_bill", { cashbookId: book.id, cardAccountId: card.id, ...bill }),
+    );
+    expect(plan.total).toBe(425.9);
+    expect(plan.purchases.map(({ match }) => match)).toEqual(["NEW", "NEW", "NEW"]);
+    expect(await transactionsOf(harness, person, book.id)).toEqual([]);
+  });
+
+  it("changes nothing without the OK, and records every purchase with it", async () =>
+  {
+    const { book, card } = await cardWorld("Fatura ok");
+    const input = { cashbookId: book.id, cardAccountId: card.id, ...bill, approvedTotal: 425.9 };
+    await call(harness, person, "confirm_card_bill", { ...input, ok: false });
+    expect(await transactionsOf(harness, person, book.id)).toEqual([]);
+    const confirmed = ConfirmedBillAnswerSchema.parse(
+      await call(harness, person, "confirm_card_bill", { ...input, ok: true }),
+    );
+    expect(confirmed.transactions).toHaveLength(3);
+    const found = await transactionsOf(harness, person, book.id);
+    expect(found.map(({ amount }) => amount).sort((a, b) => a - b)).toEqual([45.9, 80, 300]);
+    expect(found.every(({ status, fromAccountId }) => status === "RECORDED" && fromAccountId === card.id))
+      .toBe(true);
+    expect((await balances(harness, person, book.id)).get("Cartão")).toBe(425.9);
+  });
+
+  it("refuses a total other than the one the person saw", async () =>
+  {
+    const { book, card } = await cardWorld("Fatura total");
+    expect(
+      refusal(
+        await call(harness, person, "confirm_card_bill", {
+          cashbookId: book.id,
+          cardAccountId: card.id,
+          ...bill,
+          approvedTotal: 400,
+          ok: true,
+        }),
+      ),
+    ).toBeDefined();
+    expect(await transactionsOf(harness, person, book.id)).toEqual([]);
+  });
+});
+
+describe("criterion 12: purchases already told and installments already scheduled", () =>
+{
+  it("adds neither again, and the scheduled installment becomes a recorded expense", async () =>
+  {
+    const { book, card, market, shop } = await cardWorld("Fatura repetida");
+    const told = await transaction(harness, person, {
+      cashbookId: book.id,
+      date: "2026-11-12",
+      amount: 80,
+      fromAccountId: card.id,
+      toAccountId: market.id,
+      description: "Mercado Central",
+      status: "RECORDED",
+    });
+    await call(harness, person, "record_installments", {
+      cashbookId: book.id,
+      cardAccountId: card.id,
+      categoryAccountId: shop.id,
+      purchaseDate: "2026-11-15",
+      installmentAmount: 300,
+      count: 3,
+      description: "Geladeira",
+    });
+    const input = { cashbookId: book.id, cardAccountId: card.id, ...bill };
+    const plan = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", input));
+    expect(plan.purchases.map(({ match }) => match)).toEqual(["TOLD", "INSTALLMENT", "NEW"]);
+    expect(plan.purchases[0]?.transactionId).toBe(told.id);
+    const confirmed = ConfirmedBillAnswerSchema
+      .parse(
+        await call(harness, person, "confirm_card_bill", { ...input, approvedTotal: 425.9, ok: true }),
+      );
+    // One scheduled installment recorded and one new purchase; the told one is not added again.
+    expect(confirmed.transactions.map(({ description }) => description).sort()).toEqual([
+      "Farmácia",
+      "Geladeira (1/3)",
+    ]);
+    const recorded = await transactionsOf(harness, person, book.id, { statuses: ["RECORDED"] });
+    expect(recorded).toHaveLength(3);
+    expect(recorded.filter(({ description }) => description === "Mercado Central")).toHaveLength(1);
+    expect(await transactionsOf(harness, person, book.id, { statuses: ["SCHEDULED"] })).toHaveLength(2);
+    // The same bill again adds nothing.
+    const again = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", input));
+    expect(again.purchases.map(({ match }) => match)).toEqual(["TOLD", "TOLD", "TOLD"]);
+  });
+
+  it("asks when it is unclear whether two purchases are the same, and keeps the person's answer", async () =>
+  {
+    const { book, card, market } = await cardWorld("Fatura dúvida");
+    const maybe = await transaction(harness, person, {
+      cashbookId: book.id,
+      date: "2026-11-12",
+      amount: 80,
+      fromAccountId: card.id,
+      toAccountId: market.id,
+      description: "Feira",
+      status: "RECORDED",
+    });
+    const one = {
+      cashbookId: book.id,
+      cardAccountId: card.id,
+      billDueDate: "2026-12-20",
+      purchases: [
+        { date: "2026-11-12", amount: 80, description: "Mercado Central" },
+      ],
+    };
+    const plan = CardBillPlanAnswerSchema.parse(await call(harness, person, "plan_card_bill", one));
+    expect(plan.purchases[0]?.match).toBe("UNCLEAR");
+    expect(plan.unclear).toEqual([0]);
+    expect(plan.purchases[0]?.candidateIds).toEqual([maybe.id]);
+    // Not answered: nothing is recorded.
+    expect(refusal(await call(harness, person, "confirm_card_bill", { ...one, approvedTotal: 80, ok: true })))
+      .toBeDefined();
+    // The same purchase: it does not enter twice.
+    await call(harness, person, "confirm_card_bill", {
+      ...one,
+      approvedTotal: 80,
+      ok: true,
+      answers: [{ index: 0, sameAsTransactionId: maybe.id }],
+    });
+    expect(await transactionsOf(harness, person, book.id)).toHaveLength(1);
+    // Another purchase: it enters.
+    await call(harness, person, "confirm_card_bill", {
+      ...one,
+      approvedTotal: 80,
+      ok: true,
+      answers: [{ index: 0, sameAsTransactionId: null }],
+    });
+    expect(await transactionsOf(harness, person, book.id)).toHaveLength(2);
+  });
+
+  it("is not reached by someone who does not open the cashbook", async () =>
+  {
+    const { book, card } = await cardWorld("Fatura alheia");
+    expect(
+      refusal(
+        await call(harness, privateCall("person-2"), "plan_card_bill", {
+          cashbookId: book.id,
+          cardAccountId: card.id,
+          ...bill,
+        }),
+      ),
+    ).toBeDefined();
+  });
+});

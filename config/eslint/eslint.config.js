@@ -19,6 +19,7 @@ const entitiesByModule = {
   "cities-of-world": ["Region"],
   providers: ["Provider"],
   reminders: ["Reminder", "ReminderList"],
+  finances: [],
 };
 
 /** Named static definitions: no anonymous object types at use sites, no schemas built at run time. */
@@ -76,6 +77,8 @@ export default typescript.config(
             "services/providers/persistence/postgresql/tsconfig.json",
             "services/reminders/tsconfig.json",
             "services/reminders/persistence/postgresql/tsconfig.json",
+            "services/finances/tsconfig.json",
+            "services/finances/persistence/postgresql/tsconfig.json",
           ],
           noWarnOnMultipleProjects: true,
         }),

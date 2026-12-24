@@ -1,0 +1,137 @@
+import { AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { financesMcpHttpServer } from "../../src/infrastructure/mcp/finances-mcp-server.ts";
+import type { ToolResultSize } from "../../src/infrastructure/mcp/tool-result-size.ts";
+import { InMemoryFinances } from "./in-memory-finances.ts";
+
+/** Accesses made for this run, each naming the application it was issued to. */
+const applicationOf = new Map<string, string>([
+  ["access-of-app-a", "app-a"],
+  ["access-of-app-b", "app-b"],
+  ["access-of-envoy", "envoy"],
+]);
+const verify: AccessVerifier = (access) =>
+{
+  const applicationId = applicationOf.get(access);
+  return applicationId === undefined
+    ? Promise.reject(new AccessRefused("signature"))
+    : Promise.resolve(applicationId);
+};
+
+/** One call of a caller: its access and the headers that say for whom it is made. */
+export interface Caller
+{
+  readonly access: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+const tenant = { "x-envoy-tenant": "t-1" };
+
+/** A private conversation of a person, through Envoy, with the tenant's cashbook allowed or not. */
+export function privateCall(personId: string, extra: Readonly<Record<string, string>> = {}): Caller
+{
+  return {
+    access: "access-of-envoy",
+    headers: { "x-envoy-application": "app-a", ...tenant, "x-envoy-person": personId, ...extra },
+  };
+}
+
+/** A conversation of a group, through Envoy: the person speaks in it. */
+export function groupCall(
+  personId: string,
+  groupId: string,
+  extra: Readonly<Record<string, string>> = {},
+): Caller
+{
+  return privateCall(personId, { "x-envoy-group": groupId, ...extra });
+}
+
+/** The application itself, on nobody's behalf. */
+export const application: Caller = { access: "access-of-app-a", headers: { ...tenant } };
+export const otherApplication: Caller = { access: "access-of-app-b", headers: { ...tenant } };
+
+interface Clock
+{
+  now: Date;
+}
+
+export interface McpHarness
+{
+  readonly store: InMemoryFinances;
+  readonly logged: ToolResultSize[];
+  readonly url: URL;
+  readonly applicationUrl: URL;
+  now: Date;
+  close(): Promise<void>;
+}
+
+export async function startHarness(): Promise<McpHarness>
+{
+  const store = new InMemoryFinances();
+  const logged: ToolResultSize[] = [];
+  const harness: Clock = { now: new Date("2026-12-24T12:00:00Z") };
+  const server = financesMcpHttpServer({
+    verify,
+    trustedClients: new Set(["envoy"]),
+    log: (size) => logged.push(size),
+    repository: store,
+    now: () => harness.now,
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  const base = `http://127.0.0.1:${String(address.port)}`;
+  return {
+    store,
+    logged,
+    url: new URL(`${base}/mcp`),
+    applicationUrl: new URL(`${base}/mcp/application`),
+    get now(): Date
+    {
+      return harness.now;
+    },
+    set now(value: Date)
+    {
+      harness.now = value;
+    },
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+/** An MCP client of a caller, connected to the model's path or to the application's. */
+export async function connect(
+  harness: McpHarness,
+  caller: Caller,
+  surface: "MODEL" | "APPLICATION" = "MODEL",
+): Promise<Client>
+{
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(surface === "APPLICATION" ? harness.applicationUrl : harness.url, {
+      requestInit: { headers: { authorization: `Bearer ${caller.access}`, ...caller.headers } },
+    }),
+  );
+  return client;
+}
+
+/** The result of one tool call: its structured content, as any value the test then reads with a schema. */
+export async function call(
+  harness: McpHarness,
+  caller: Caller,
+  name: string,
+  input: Record<string, unknown>,
+  surface: "MODEL" | "APPLICATION" = "MODEL",
+): Promise<unknown>
+{
+  const client = await connect(harness, caller, surface);
+  try
+  {
+    const result = await client.callTool({ name, arguments: input });
+    return result.structuredContent;
+  }
+  finally
+  {
+    await client.close();
+  }
+}
