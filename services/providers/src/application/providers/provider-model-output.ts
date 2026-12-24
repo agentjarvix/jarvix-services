@@ -61,6 +61,8 @@ function modelHit(hit: ProviderSearchHit, providerReference: string)
   ];
   return {
     providerReference,
+    // The service keeps no retained references between calls, so a later call names the Provider by its id.
+    providerId: provider.providerId,
     ...(name === undefined ? {} : { name }),
     ...(classifications.length === 0 ? {} : { classifications }),
     ...(location?.city === undefined ? {} : { city: location.city }),

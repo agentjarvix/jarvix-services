@@ -1,0 +1,258 @@
+import { AccessRefused } from "@jarvix/sdk/access";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Server } from "node:http";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import {
+  ProviderSearch,
+  type ProviderSearchDependencies,
+} from "../src/application/providers/provider-search.ts";
+import { ProviderTools } from "../src/application/providers/provider-tools.ts";
+import type { CityRegion } from "../src/domain/repositories/cities/i-cities.ts";
+import type {
+  IProviderHistoryRepository,
+  ProviderHistoryScope,
+} from "../src/domain/repositories/provider/i-provider-history-repository.ts";
+import { providersMcpHttpServer } from "../src/infrastructure/mcp/providers-mcp-server.ts";
+import type { ToolResultSize } from "../src/infrastructure/mcp/tool-result-size.ts";
+import { providerSearchResultFixture } from "./support/provider-search-result-fixture.ts";
+
+const cityId = "0199d000-0000-7000-8000-000000000011";
+const personId = "0199d000-0000-7000-8000-0000000000a1";
+const closedForTenantA = "019b1000-0000-7000-8000-0000000000aa";
+const closedForTenantB = "019b1000-0000-7000-8000-0000000000bb";
+
+const city: CityRegion = {
+  id: cityId,
+  name: "Foz do Iguaçu",
+  kind: "CITY",
+  municipalityCode: null,
+  countryCode: "BR",
+  deleted: false,
+  boundaryDigest: null,
+};
+
+const tokens: Readonly<Record<string, string>> = {
+  "token-app-1": "app-1",
+  "token-app-2": "app-2",
+  "token-envoy": "envoy",
+};
+
+/** What each tenant's history says: tenant A closed one Provider, tenant B another. */
+function historyOf(scope: ProviderHistoryScope): readonly string[]
+{
+  if (scope.applicationId === "app-1" && scope.tenantId === "tenant-a") return [closedForTenantA];
+  if (scope.applicationId === "app-1" && scope.tenantId === "tenant-b") return [closedForTenantB];
+  return [];
+}
+
+interface SearchRecord
+{
+  readonly scope: ProviderHistoryScope;
+  readonly avoided: readonly string[];
+}
+
+const searches: SearchRecord[] = [];
+const sizes: ToolResultSize[] = [];
+let server: Server;
+let url: URL;
+
+beforeAll(async () =>
+{
+  const catalog = { ...providerSearchResultFixture(), status: "COMPLETE" as const, reason: null };
+  const history: IProviderHistoryRepository = {
+    record: vi.fn(),
+    erasePerson: vi.fn(),
+    setPreference: vi.fn(),
+    preferences: () => Promise.resolve({ preferredProviderIds: [], avoidedProviderIds: [] }),
+    read: (scope) =>
+      Promise.resolve({
+        contributions: new Map(),
+        anonymous: new Map(),
+        closedProviderIds: historyOf(scope),
+        refusedProviderIds: [],
+      }),
+  };
+  let scope: ProviderHistoryScope = { applicationId: "", tenantId: "" };
+  const dependencies: ProviderSearchDependencies = {
+    providers: {
+      search: (_criteria, _location, _limits, _timeout, signals) =>
+      {
+        searches.push({ scope, avoided: signals?.avoidedProviderIds ?? [] });
+        return Promise.resolve(catalog);
+      },
+      filterProviderDiscovery: (candidates) => Promise.resolve([...candidates]),
+    },
+    cities: {
+      readRegions: () => Promise.resolve([city]),
+      readBoundaries: () => Promise.resolve([]),
+      classifyPoints: () => Promise.resolve([]),
+    },
+    history: {
+      ...history,
+      read: (readScope, requester, groupId, caseReference) =>
+      {
+        scope = readScope;
+        return history.read(readScope, requester, groupId, caseReference);
+      },
+    },
+    live: {
+      places: {
+        search: () =>
+          Promise.resolve({
+            status: "COMPLETE",
+            observedAt: Date.now(),
+            candidates: [],
+            discardedOutsideCity: 0,
+          }),
+      },
+      writer: { write: () => Promise.resolve([]) },
+    },
+    web: { read: () => Promise.resolve({ status: "COMPLETE", candidates: [], phonesCut: 0 }) },
+    webCandidates: { keep: () => Promise.resolve([]), take: () => Promise.resolve(null) },
+    logger: { info: () => undefined },
+  };
+  const tools = new ProviderTools(new ProviderSearch(dependencies), history, {
+    searchLimits: { results: 10, bytes: 32768 },
+    searchTimeoutMs: 5000,
+  });
+  server = providersMcpHttpServer({
+    tools,
+    log: (size) => sizes.push(size),
+    verifyAccess: (token) =>
+    {
+      const application = tokens[token];
+      if (application === undefined) return Promise.reject(new AccessRefused("signature"));
+      return Promise.resolve(application);
+    },
+    trustedApplications: new Set(["envoy"]),
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  url = new URL(`http://127.0.0.1:${String(address.port)}/mcp`);
+});
+
+afterAll(async () =>
+{
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+const searchArguments = { caseReference: "case-1", cityRegionId: cityId, terms: ["encanador"] };
+
+async function callSearch(headers: Record<string, string>): Promise<Record<string, unknown>>
+{
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+  try
+  {
+    const result = await client.callTool({ name: "provider_search", arguments: searchArguments });
+    if (result.isError === true) throw new Error("The search was refused");
+    return z_record(result.structuredContent);
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+function z_record(value: unknown): Record<string, unknown>
+{
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+  {
+    throw new Error("No structured result");
+  }
+  return Object.fromEntries(Object.entries(value));
+}
+
+async function status(headers: Record<string, string>): Promise<number>
+{
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } },
+    }),
+  });
+  return response.status;
+}
+
+const direct = {
+  authorization: "Bearer token-app-1",
+  "x-envoy-tenant": "tenant-a",
+  "x-envoy-person": personId,
+};
+const viaEnvoy = {
+  authorization: "Bearer token-envoy",
+  "x-envoy-application": "app-1",
+  "x-envoy-tenant": "tenant-a",
+  "x-envoy-person": personId,
+  "x-envoy-run": "CASE",
+};
+
+it("reads the same data for an application calling directly and for Envoy calling for it, and logs each result's size", async () =>
+{
+  const first = await callSearch(direct);
+  const second = await callSearch(viaEnvoy);
+  expect(second).toEqual(first);
+  expect(searches.map(({ scope }) => scope)).toEqual([
+    { applicationId: "app-1", tenantId: "tenant-a" },
+    { applicationId: "app-1", tenantId: "tenant-a" },
+  ]);
+  expect(sizes.map(({ tool }) => tool)).toEqual(["provider_search", "provider_search"]);
+  expect(sizes.every(({ bytes }) => bytes > 0)).toBe(true);
+  expect(sizes[0]?.bytes).toBe(Buffer.byteLength(JSON.stringify(first)));
+});
+
+it("never returns another tenant's history, and keys the history by application and tenant", async () =>
+{
+  searches.length = 0;
+  await callSearch(direct);
+  await callSearch({ ...direct, "x-envoy-tenant": "tenant-b" });
+  await callSearch({ ...direct, authorization: "Bearer token-app-2" });
+  expect(searches.map(({ scope, avoided }) => [scope.applicationId, scope.tenantId, avoided])).toEqual([
+    ["app-1", "tenant-a", [closedForTenantA]],
+    ["app-1", "tenant-b", [closedForTenantB]],
+    ["app-2", "tenant-a", []],
+  ]);
+});
+
+it("refuses a direct caller that names another application with 403, a bad access with 401", async () =>
+{
+  expect(await status({ ...direct, "x-envoy-application": "app-2" })).toBe(403);
+  expect(await status({ ...direct, authorization: "Bearer nobody" })).toBe(401);
+  expect(await status({ "x-envoy-tenant": "tenant-a" })).toBe(401);
+  // A trusted caller that names no application is a bad call, not a call for itself.
+  expect(await status({ ...viaEnvoy, "x-envoy-application": "" })).toBe(400);
+});
+
+it("refuses a header that is blank, missing or cannot be decoded with 400", async () =>
+{
+  expect(await status({ ...direct, "x-envoy-tenant": "" })).toBe(400);
+  expect(await status({ ...direct, "x-envoy-tenant": "%E0%A4%A" })).toBe(400);
+  expect(await status({ authorization: "Bearer token-app-1" })).toBe(400);
+  expect(await status(direct)).toBe(200);
+});
+
+it("does not gate a tool by the run of the call", async () =>
+{
+  for (const run of ["CASE", "CONVERSATION", "SOMETHING-NEW"])
+  {
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { ...viaEnvoy, "x-envoy-run": run } },
+      }),
+    );
+    const { tools } = await client.listTools();
+    expect(tools.map(({ name }) => name).sort()).toEqual(["provider_search", "set_provider_preference"]);
+    await client.close();
+  }
+});

@@ -1,0 +1,123 @@
+import {
+  AccessKeysUnavailable,
+  AccessRefused,
+  type AccessVerifier,
+  CallerHeaderInvalid,
+  CallerRefused,
+  readServiceCaller,
+  type ServiceCaller,
+} from "@jarvix/sdk/access";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { IProviderTools } from "../../application/providers/provider-tools-contract.ts";
+import { registerProviderTools } from "./provider-tools-registration.ts";
+import type { ResultLog } from "./tool-result-size.ts";
+
+/** What the service's MCP server reads and where it logs each result's size. */
+export interface ProvidersMcpDependencies
+{
+  readonly tools: IProviderTools;
+  readonly log: ResultLog;
+  /** Checks the access of a call and returns the application it was issued to. */
+  readonly verifyAccess: AccessVerifier;
+  /** The applications trusted to name another one, as Envoy is: it calls for many applications. */
+  readonly trustedApplications: ReadonlySet<string>;
+}
+
+function first(value: string | string[] | undefined): string | null
+{
+  return typeof value === "string" ? value : null;
+}
+
+/** The access of a call: the token of an `Authorization: Bearer` header. */
+function bearer(request: IncomingMessage): string
+{
+  const value = first(request.headers.authorization);
+  const match = value === null ? null : /^Bearer (\S+)$/u.exec(value);
+  const token = match?.[1];
+  if (token === undefined) throw new AccessRefused("malformed");
+  return token;
+}
+
+/** For whom the call is made, from its verified access and Envoy-style headers; refusals carry their status. */
+async function callerOf(
+  request: IncomingMessage,
+  dependencies: ProvidersMcpDependencies,
+): Promise<ServiceCaller>
+{
+  const applicationId = await dependencies.verifyAccess(bearer(request));
+  return readServiceCaller(
+    { get: (name) => first(request.headers[name]) },
+    { applicationId, trusted: dependencies.trustedApplications.has(applicationId) },
+  );
+}
+
+function refusalStatus(error: unknown): number | null
+{
+  if (error instanceof AccessRefused) return 401;
+  if (error instanceof AccessKeysUnavailable) return 503;
+  if (error instanceof CallerRefused) return 403;
+  if (error instanceof CallerHeaderInvalid) return 400;
+  return null;
+}
+
+async function answer(
+  request: IncomingMessage,
+  response: ServerResponse,
+  dependencies: ProvidersMcpDependencies,
+): Promise<void>
+{
+  let caller: ServiceCaller;
+  try
+  {
+    caller = await callerOf(request, dependencies);
+  }
+  catch (error)
+  {
+    const status = refusalStatus(error);
+    if (status === null) throw error;
+    response.writeHead(status).end();
+    return;
+  }
+  // Stateless: one server and one transport for each call, so nothing from one tenant reaches another's call.
+  const server = new McpServer({ name: "jarvix-providers", version: "0.1.0" });
+  registerProviderTools(
+    server,
+    {
+      applicationId: caller.applicationId,
+      tenantId: caller.tenantId,
+      ...(caller.personId === undefined ? {} : { personId: caller.personId }),
+      ...(caller.groupId === undefined ? {} : { groupId: caller.groupId }),
+    },
+    dependencies.tools,
+    dependencies.log,
+  );
+  // Without a session id generator the transport keeps no session.
+  const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+  response.on("close", () =>
+  {
+    void transport.close();
+    void server.close();
+  });
+  await server.connect(transport);
+  await transport.handleRequest(request, response);
+}
+
+/** The HTTP server a run's client calls, at /mcp. */
+export function providersMcpHttpServer(dependencies: ProvidersMcpDependencies): Server
+{
+  return createServer((request, response) =>
+  {
+    if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
+    {
+      response.writeHead(404).end();
+      return;
+    }
+    answer(request, response, dependencies).catch(() =>
+    {
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
+}
