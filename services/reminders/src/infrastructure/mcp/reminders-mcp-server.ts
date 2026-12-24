@@ -12,7 +12,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import { registerReminderResources } from "./reminder-resources.ts";
-import { registerReminderTools } from "./reminder-tools.ts";
+import { registerApplicationReminderTools, registerReminderTools } from "./reminder-tools.ts";
 import { reminderAudience } from "./reminders-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
@@ -32,14 +32,28 @@ export interface RemindersMcpDependencies
   readonly timeZone: string;
 }
 
-/** The tools and resources offered to one call, for the person and group the caller names. */
+/** Who is served by a path: a run's model at /mcp, the application's own client at /mcp/application. */
+export type RemindersSurface = "MODEL" | "APPLICATION";
+
+const surfaces: Readonly<Record<string, RemindersSurface>> = {
+  "/mcp": "MODEL",
+  "/mcp/application": "APPLICATION",
+};
+
+/** The tools and resources offered to one call on one path, for the person and group the caller names. */
 export function createRemindersMcpServer(
   caller: ServiceCaller,
   dependencies: RemindersMcpDependencies,
+  surface: RemindersSurface,
 ): McpServer
 {
   const server = new McpServer({ name: "reminders", version: "0.1.0" });
   const audience = reminderAudience(caller);
+  if (surface === "APPLICATION")
+  {
+    registerApplicationReminderTools(server, audience, dependencies);
+    return server;
+  }
   registerReminderTools(server, audience, dependencies);
   registerReminderResources(server, audience, dependencies);
   return server;
@@ -89,6 +103,7 @@ async function answer(
   request: IncomingMessage,
   response: ServerResponse,
   dependencies: RemindersMcpDependencies,
+  surface: RemindersSurface,
 ): Promise<void>
 {
   const caller = await callerOf(request, dependencies);
@@ -113,7 +128,7 @@ async function answer(
     );
   }
   // Stateless: one server and one transport for each call, so nothing from one person reaches another's call.
-  const server = createRemindersMcpServer(caller, dependencies);
+  const server = createRemindersMcpServer(caller, dependencies, surface);
   // Without a session id generator the transport keeps no session.
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
   response.on("close", () =>
@@ -125,17 +140,18 @@ async function answer(
   await transport.handleRequest(request, response);
 }
 
-/** The HTTP server Envoy's client and the applications call, at /mcp. */
+/** The HTTP server the clients call: Envoy's run at /mcp, the application itself at /mcp/application. */
 export function remindersMcpHttpServer(dependencies: RemindersMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>
   {
-    if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
+    const surface = surfaces[new URL(request.url ?? "/", "http://localhost").pathname];
+    if (surface === undefined)
     {
       response.writeHead(404).end();
       return;
     }
-    answer(request, response, dependencies).catch(() =>
+    answer(request, response, dependencies, surface).catch(() =>
     {
       if (!response.headersSent) response.writeHead(500);
       response.end();

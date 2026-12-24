@@ -24,6 +24,9 @@ const cityId = "0199d000-0000-7000-8000-000000000011";
 const personId = "0199d000-0000-7000-8000-0000000000a1";
 const closedForTenantA = "019b1000-0000-7000-8000-0000000000aa";
 const closedForTenantB = "019b1000-0000-7000-8000-0000000000bb";
+const refusedProvider = "019b1000-0000-7000-8000-0000000000cc";
+const refusedWork = "0199e000-0000-7000-8000-000000000001";
+const otherWork = "0199e000-0000-7000-8000-000000000002";
 
 const city: CityRegion = {
   id: cityId,
@@ -68,6 +71,7 @@ const preferences: PreferenceRecord[] = [];
 const sizes: ToolResultSize[] = [];
 let server: Server;
 let url: URL;
+let applicationUrl: URL;
 
 beforeAll(async () =>
 {
@@ -82,12 +86,13 @@ beforeAll(async () =>
       return Promise.resolve();
     },
     preferences: () => Promise.resolve({ preferredProviderIds: [], avoidedProviderIds: [] }),
-    read: (scope) =>
+    read: (scope, _requester, _groupId, workReference) =>
       Promise.resolve({
         contributions: new Map(),
         anonymous: new Map(),
         closedProviderIds: historyOf(scope),
-        refusedProviderIds: [],
+        // A refusal belongs to its work: only a search of that work reads it.
+        refusedProviderIds: workReference === refusedWork ? [refusedProvider] : [],
       }),
   };
   let scope: ProviderHistoryScope = { applicationId: "", tenantId: "" };
@@ -107,10 +112,10 @@ beforeAll(async () =>
     },
     history: {
       ...history,
-      read: (readScope, requester, groupId, caseReference) =>
+      read: (readScope, requester, groupId, workReference) =>
       {
         scope = readScope;
-        return history.read(readScope, requester, groupId, caseReference);
+        return history.read(readScope, requester, groupId, workReference);
       },
     },
     live: {
@@ -155,6 +160,7 @@ beforeAll(async () =>
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port");
   url = new URL(`http://127.0.0.1:${String(address.port)}/mcp`);
+  applicationUrl = new URL(`http://127.0.0.1:${String(address.port)}/mcp/application`);
 });
 
 afterAll(async () =>
@@ -162,7 +168,7 @@ afterAll(async () =>
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-const searchArguments = { caseReference: "case-1", cityRegionId: cityId, terms: ["encanador"] };
+const searchArguments = { cityRegionId: cityId, terms: ["encanador"] };
 
 async function callSearch(headers: Record<string, string>): Promise<Record<string, unknown>>
 {
@@ -279,7 +285,6 @@ it("does not gate a tool by the run of the call", async () =>
     expect(tools.map(({ name }) => name).sort()).toEqual([
       "promote_web_candidate",
       "provider_search",
-      "record_channel_verification",
       "set_provider_preference",
     ]);
     await client.close();
@@ -356,14 +361,105 @@ it("refuses to record a Channel answer for a Provider the catalog does not hold,
 {
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
-    new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { ...viaEnvoy, "x-envoy-run": "SOMETHING-NEW" } },
+    new StreamableHTTPClientTransport(applicationUrl, {
+      requestInit: { headers: { ...direct, "x-envoy-run": "SOMETHING-NEW" } },
     }),
   );
   const result = await client.callTool({
     name: "record_channel_verification",
-    arguments: { providerId: "019b1000-0000-7000-8000-0000000000cc", contactIndex: 0, result: "REGISTERED" },
+    arguments: {
+      providerId: "019b1000-0000-7000-8000-0000000000cc",
+      address: "+5545900000901",
+      result: "REGISTERED",
+    },
   });
   expect(result.isError).toBe(true);
   await client.close();
+});
+
+it("leaves a Provider that refused a work out of that work's searches only, the work coming from the call's header", async () =>
+{
+  searches.length = 0;
+  await callSearch({ ...viaEnvoy, "x-envoy-work": refusedWork });
+  await callSearch({ ...viaEnvoy, "x-envoy-work": otherWork });
+  await callSearch(viaEnvoy);
+  expect(searches.map(({ avoided }) => avoided.includes(refusedProvider))).toEqual([true, false, false]);
+});
+
+async function toolsOn(path: URL, headers: Record<string, string>): Promise<string[]>
+{
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(path, { requestInit: { headers } }));
+  try
+  {
+    return (await client.listTools()).tools.map(({ name }) => name).sort();
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+it("offers the model only the model-facing tools at /mcp and the application only its two write tools at /mcp/application", async () =>
+{
+  expect(await toolsOn(url, direct)).toEqual([
+    "promote_web_candidate",
+    "provider_search",
+    "set_provider_preference",
+  ]);
+  expect(await toolsOn(applicationUrl, direct)).toEqual([
+    "record_channel_verification",
+    "record_work_contacts",
+  ]);
+});
+
+it("serves the application path with the same access check, calls its tools there, and refuses a model tool on it", async () =>
+{
+  expect(await status({ "x-envoy-tenant": "tenant-a" })).toBe(401);
+  const unauthenticated = await fetch(applicationUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  expect(unauthenticated.status).toBe(401);
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers: direct } }),
+  );
+  try
+  {
+    const worked = await client.callTool({
+      name: "record_work_contacts",
+      arguments: {
+        workReference: "0199e000-0000-7000-8000-000000000009",
+        forPerson: "person-1",
+        contacts: [{
+          providerId: "019b1000-0000-7000-8000-0000000000cc",
+          replied: false,
+          firstReplyMinutes: null,
+          selected: true,
+          result: null,
+          contactOutcome: null,
+        }],
+      },
+    });
+    expect(worked.isError).not.toBe(true);
+    const refused = await client.callTool({ name: "provider_search", arguments: searchArguments });
+    expect(refused.isError).toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  const model = new Client({ name: "test", version: "0.0.0" });
+  await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
+  try
+  {
+    const absent = await model.callTool({ name: "record_work_contacts", arguments: {} });
+    expect(absent.isError).toBe(true);
+  }
+  finally
+  {
+    await model.close();
+  }
 });

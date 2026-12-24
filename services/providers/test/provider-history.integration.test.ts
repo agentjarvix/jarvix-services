@@ -247,4 +247,107 @@ describe("Provider history", () =>
     expect((await history.preferences(sameGroupIdElsewhere, [team])).avoidedProviderIds).toEqual([provider]);
     expect((await history.read(mine, bia, null, "case-p")).contributions.get(other)).toHaveLength(1);
   });
+
+  it("merges a work's contacts as they come: answered, then chosen, then answered again is one row with both set", async () =>
+  {
+    const scope: ProviderHistoryScope = { applicationId: "app-merge", tenantId: "tenant-m" };
+    const merging = "019d0000-0000-7000-8000-0000000000a1";
+    const owner: ProviderCaseOwner = { kind: "PERSON", id: "person-merge" };
+    const work = "0199e000-0000-7000-8000-0000000000a1";
+    await history.record(scope, {
+      caseReference: work,
+      providerId: merging,
+      owner,
+      selected: false,
+      contact: { replied: true, firstReplyMinutes: 4 },
+    });
+    await history.record(scope, {
+      caseReference: work,
+      providerId: merging,
+      owner,
+      selected: true,
+      contact: { replied: true, firstReplyMinutes: 4 },
+    });
+    // A later call that knows less (not replied, not selected, no minutes) erases nothing.
+    await history.record(scope, {
+      caseReference: work,
+      providerId: merging,
+      owner,
+      selected: false,
+      contact: { replied: false },
+    });
+    await history.record(scope, {
+      caseReference: work,
+      providerId: merging,
+      owner,
+      selected: true,
+      result: "RESOLVED",
+      contact: { replied: true, firstReplyMinutes: 9 },
+    });
+    await history.record(scope, {
+      caseReference: work,
+      providerId: merging,
+      owner,
+      selected: false,
+      contactOutcome: "REFUSED",
+      contact: { replied: false },
+    });
+    const read = await history.read(scope, owner, null, work);
+    expect(read.contributions.get(merging)).toEqual([{
+      outcome: { result: "RESOLVED" },
+      selected: true,
+      // The first reply stays the first one, and a reply is never taken back.
+      contact: { replied: true, firstReplyMinutes: 4 },
+    }]);
+    expect(read.refusedProviderIds).toEqual([merging]);
+  });
+
+  it("leaves a Provider that refused out of that work's searches only, while the work is still open", async () =>
+  {
+    const scope: ProviderHistoryScope = { applicationId: "app-refuse", tenantId: "tenant-r" };
+    const refuser = "019d0000-0000-7000-8000-0000000000b1";
+    const owner: ProviderCaseOwner = { kind: "PERSON", id: "person-refuse" };
+    const openWork = "0199e000-0000-7000-8000-0000000000b1";
+    const otherWork = "0199e000-0000-7000-8000-0000000000b2";
+    await history.record(scope, {
+      caseReference: openWork,
+      providerId: refuser,
+      owner,
+      contactOutcome: "REFUSED",
+      contact: { replied: true, firstReplyMinutes: 2 },
+    });
+    expect((await history.read(scope, owner, null, openWork)).refusedProviderIds).toEqual([refuser]);
+    expect((await history.read(scope, owner, null, otherWork)).refusedProviderIds).toEqual([]);
+    // A search that knows no work leaves out only closed and wrong-number Providers.
+    const unscoped = await history.read(scope, owner, null, null);
+    expect(unscoped.refusedProviderIds).toEqual([]);
+    expect(unscoped.closedProviderIds).toEqual([]);
+  });
+
+  it("leaves a Provider found closed out of everyone's next search at once, for a person and for a group's member", async () =>
+  {
+    const closedScope: ProviderHistoryScope = { applicationId: "app-closed", tenantId: "tenant-c" };
+    const closed = "019d0000-0000-7000-8000-0000000000c1";
+    const wrongNumber = "019d0000-0000-7000-8000-0000000000c2";
+    const asker: ProviderCaseOwner = { kind: "PERSON", id: "person-other" };
+    await history.record(closedScope, {
+      caseReference: "0199e000-0000-7000-8000-0000000000c1",
+      providerId: closed,
+      owner: { kind: "PERSON", id: "person-closer" },
+      contactOutcome: "CLOSED",
+      contact: { replied: true, firstReplyMinutes: 1 },
+    });
+    await history.record(closedScope, {
+      caseReference: "0199e000-0000-7000-8000-0000000000c2",
+      providerId: wrongNumber,
+      owner: { kind: "GROUP", id: "group-closer" },
+      contactOutcome: "WRONG_NUMBER",
+      contact: { replied: true, firstReplyMinutes: 1 },
+    });
+    for (const workReference of [null, "0199e000-0000-7000-8000-0000000000c3"])
+    {
+      const read = await history.read(closedScope, asker, "group-asker", workReference);
+      expect([...read.closedProviderIds].sort()).toEqual([closed, wrongNumber]);
+    }
+  });
 });

@@ -116,7 +116,6 @@ function fixture(regions: readonly CityRegion[])
       scope: { applicationId: "app", tenantId: "tenant" },
       requester: { kind: "PERSON", id: "person-1" },
       groupId: null,
-      caseReference: "case-1",
     },
     deadline: Date.now() + 5000,
   };

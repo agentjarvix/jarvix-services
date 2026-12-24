@@ -11,7 +11,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IProviderTools } from "../../application/providers/provider-tools-contract.ts";
-import { registerProviderTools } from "./provider-tools-registration.ts";
+import {
+  registerApplicationProviderTools,
+  registerModelProviderTools,
+  type ToolRegistration,
+} from "./provider-tools-registration.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
@@ -69,6 +73,7 @@ async function answer(
   request: IncomingMessage,
   response: ServerResponse,
   dependencies: ProvidersMcpDependencies,
+  register: ToolRegistration,
 ): Promise<void>
 {
   let caller: ServiceCaller;
@@ -85,13 +90,14 @@ async function answer(
   }
   // Stateless: one server and one transport for each call, so nothing from one tenant reaches another's call.
   const server = new McpServer({ name: "jarvix-providers", version: "0.1.0" });
-  registerProviderTools(
+  register(
     server,
     {
       applicationId: caller.applicationId,
       tenantId: caller.tenantId,
       ...(caller.personId === undefined ? {} : { personId: caller.personId }),
       ...(caller.groupId === undefined ? {} : { groupId: caller.groupId }),
+      ...(caller.workId === undefined ? {} : { work: caller.workId }),
     },
     dependencies.tools,
     dependencies.log,
@@ -107,17 +113,24 @@ async function answer(
   await transport.handleRequest(request, response);
 }
 
-/** The HTTP server a run's client calls, at /mcp. */
+/** Each path offers one set of tools, with the same access check and the same reading of the caller. */
+const registrations: Readonly<Record<string, ToolRegistration>> = {
+  "/mcp": registerModelProviderTools,
+  "/mcp/application": registerApplicationProviderTools,
+};
+
+/** The HTTP server the clients call: the run's model at /mcp, the application's own client at /mcp/application. */
 export function providersMcpHttpServer(dependencies: ProvidersMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>
   {
-    if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
+    const register = registrations[new URL(request.url ?? "/", "http://localhost").pathname];
+    if (register === undefined)
     {
       response.writeHead(404).end();
       return;
     }
-    answer(request, response, dependencies).catch(() =>
+    answer(request, response, dependencies, register).catch(() =>
     {
       if (!response.headersSent) response.writeHead(500);
       response.end();

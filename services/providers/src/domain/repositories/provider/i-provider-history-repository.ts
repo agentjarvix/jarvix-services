@@ -55,7 +55,7 @@ export interface IProviderHistoryRepository
     scope: ProviderHistoryScope,
     requester: ProviderCaseOwner,
     groupId: string | null,
-    caseReference: string,
+    workReference: string | null,
   ): Promise<ProviderHistoryRead>;
   setPreference(
     scope: ProviderHistoryScope,
