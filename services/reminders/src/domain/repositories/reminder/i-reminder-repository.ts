@@ -26,6 +26,19 @@ export interface ReminderRecipient
   readonly timeZone: string;
 }
 
+/**
+ * What a call says about its caller, as the application last knew it. A time zone, groups or members that the call
+ * does not give were not told, which keeps what is already kept; an empty list of members says the group has none.
+ */
+export interface ReminderCallerFacts
+{
+  readonly personId: string;
+  readonly timeZone?: string;
+  /** Given with the members of that group, in the call of a group's conversation. */
+  readonly groupId?: string;
+  readonly groupMemberIds?: readonly string[];
+}
+
 /** A Reminder with the list it is on. */
 export interface ReminderEntry
 {
@@ -159,6 +172,22 @@ export interface IReminderRepository
    * Offered again before it is delivered, it is rewritten; an input already offered offers nothing more.
    */
   offer(scope: ReminderScope, offer: ReminderOffer): Promise<boolean>;
+  /**
+   * Keep what a call says about its caller: the person's latest time zone, and the latest members of the group of a
+   * group's call. Unsent alerts of what changed are worked out again, for the recipients the kept facts name, with
+   * `defaultZone` for a person whose zone is not known.
+   */
+  noteCaller(scope: ReminderScope, facts: ReminderCallerFacts, defaultZone: string): Promise<void>;
+  /**
+   * Whom the alerts of the owners' lists reach, each in their own time zone: a person's list its person; a group's, its
+   * kept members, or the actor alone when none are kept; `defaultZone` where a zone is not known.
+   */
+  recipients(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    actorId: string,
+    defaultZone: string,
+  ): Promise<readonly ReminderRecipient[]>;
   /** A person's time zone changed: work out their unsent alerts again; how many Reminders it touched. */
   rescheduleRecipient(
     scope: ReminderScope,

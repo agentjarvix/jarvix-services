@@ -19,7 +19,7 @@ export interface ReminderAudience
 
 /**
  * A group's conversation works with that group's lists and creates lists for the group; a person's own conversation
- * works with their lists and creates lists for them. A call on nobody's behalf has none: reminders are kept for an
+ * works with their lists and those of the groups the call says they are in, and creates lists for them. A call on nobody's behalf has none: reminders are kept for an
  * identified person. `run` is information, never a condition.
  */
 export function reminderAudience(caller: ServiceCaller): ReminderAudience | null
@@ -29,5 +29,8 @@ export function reminderAudience(caller: ServiceCaller): ReminderAudience | null
   const owner: ReminderOwner = caller.groupId === undefined
     ? { id: caller.personId, kind: "PERSON" }
     : { id: caller.groupId, kind: "GROUP" };
-  return { scope, owners: [owner], owner, actorId: caller.personId };
+  const groups: readonly ReminderOwner[] = caller.groupId === undefined
+    ? (caller.personGroupIds ?? []).map((id): ReminderOwner => ({ id, kind: "GROUP" }))
+    : [];
+  return { scope, owners: [owner, ...groups], owner, actorId: caller.personId };
 }

@@ -5,11 +5,13 @@ import type {
   CompletedReminder,
   IReminderRepository,
   ReminderAlert,
+  ReminderCallerFacts,
   ReminderEntry,
   ReminderFilter,
   ReminderNotice,
   ReminderOffer,
   ReminderOwner,
+  ReminderRecipient,
   ReminderScope,
   ReminderTalkAlert,
 } from "../../src/domain/repositories/reminder/i-reminder-repository.ts";
@@ -78,12 +80,17 @@ export class InMemoryReminders implements IReminderRepository
     return Promise.resolve(list);
   }
 
+  /** The recipients each save was given. */
+  readonly savedFor: (readonly ReminderRecipient[])[] = [];
+
   save(
     scope: ReminderScope,
     owners: readonly ReminderOwner[],
     reminder: Reminder,
+    recipients: readonly ReminderRecipient[],
   ): Promise<Reminder>
   {
+    this.savedFor.push(recipients);
     if (!this.visible(scope, owners).some((list) => list.id === reminder.listId))
     {
       return Promise.reject(new Error("The Reminder list is not available to these owners"));
@@ -178,6 +185,48 @@ export class InMemoryReminders implements IReminderRepository
   {
     this.attempted.push(`${scope.tenantId}:${noticeId}`);
     return Promise.resolve();
+  }
+
+  /** What the calls told, for a test to read: the latest zone of each person and members of each group. */
+  readonly zones = new Map<string, string>();
+  readonly members = new Map<string, readonly string[]>();
+  readonly noted: ReminderCallerFacts[] = [];
+
+  noteCaller(scope: ReminderScope, facts: ReminderCallerFacts): Promise<void>
+  {
+    this.noted.push(facts);
+    const key = JSON.stringify([scope.applicationId, scope.tenantId]);
+    if (facts.timeZone !== undefined) this.zones.set(JSON.stringify([key, facts.personId]), facts.timeZone);
+    if (facts.groupId !== undefined && facts.groupMemberIds !== undefined)
+    {
+      this.members.set(JSON.stringify([key, facts.groupId]), [...new Set(facts.groupMemberIds)]);
+    }
+    return Promise.resolve();
+  }
+
+  recipients(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    actorId: string,
+    defaultZone: string,
+  ): Promise<readonly ReminderRecipient[]>
+  {
+    const key = JSON.stringify([scope.applicationId, scope.tenantId]);
+    const zoneOf = (personId: string): string =>
+      this.zones.get(JSON.stringify([key, personId])) ?? defaultZone;
+    return Promise.resolve(owners.flatMap((owner) =>
+    {
+      if (owner.kind === "PERSON")
+      {
+        return [{ ownerId: owner.id, recipientId: owner.id, timeZone: zoneOf(owner.id) }];
+      }
+      const people = this.members.get(JSON.stringify([key, owner.id])) ?? [];
+      return (people.length === 0 ? [actorId] : people).map((personId) => ({
+        ownerId: owner.id,
+        recipientId: personId,
+        timeZone: zoneOf(personId),
+      }));
+    }));
   }
 
   offer(_scope: ReminderScope, offer: ReminderOffer): Promise<boolean>

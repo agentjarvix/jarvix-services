@@ -97,6 +97,21 @@ async function answer(
     response.writeHead(caller).end();
     return;
   }
+  // What the call says about its caller is kept as the latest, so a later alert reaches them in their zone.
+  if (caller.personId !== undefined)
+  {
+    await dependencies.reminders.noteCaller(
+      { applicationId: caller.applicationId, tenantId: caller.tenantId },
+      {
+        personId: caller.personId,
+        ...(caller.timeZone === undefined ? {} : { timeZone: caller.timeZone }),
+        ...(caller.groupId === undefined || caller.groupMemberIds === undefined
+          ? {}
+          : { groupId: caller.groupId, groupMemberIds: caller.groupMemberIds }),
+      },
+      dependencies.timeZone,
+    );
+  }
   // Stateless: one server and one transport for each call, so nothing from one person reaches another's call.
   const server = createRemindersMcpServer(caller, dependencies);
   // Without a session id generator the transport keeps no session.

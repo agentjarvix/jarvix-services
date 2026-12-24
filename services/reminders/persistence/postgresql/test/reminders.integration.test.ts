@@ -859,3 +859,71 @@ it("offers a pending item once, rewrites it while it waits to be delivered and o
   expect(await reminders.offer(own, { ...offer, sourceMessageId: "message-3" })).toBe(true);
   expect(await reminders.noticesDue(own, "2999-01-01T00:00:00Z", 10)).toHaveLength(1);
 });
+
+it("works alerts out for the members the application told, each in their own zone, and again when the members or a zone change", async () =>
+{
+  const told: ReminderScope = { applicationId: randomUUID(), tenantId: randomUUID() };
+  const lisbon = "Europe/Lisbon";
+  const sao = "America/Sao_Paulo";
+  await reminders.noteCaller(told, { personId: memberId, timeZone: lisbon }, sao);
+  await reminders.noteCaller(told, { personId, groupId, groupMemberIds: [personId, memberId] }, sao);
+  const owners: readonly ReminderOwner[] = [group];
+  const list = await reminders.listNamed(told, group, "Casa");
+  const kept = await reminders.recipients(told, owners, personId, sao);
+  expect(kept.map((item) => [item.recipientId, item.timeZone]).sort()).toEqual([
+    [memberId, lisbon],
+    [personId, sao],
+  ].sort());
+  const saved = await reminders.save(
+    told,
+    owners,
+    Reminder.create(list.id, content(), personId, created),
+    kept,
+  );
+  const window = { start: "2999-01-05T00:00:00Z", end: "2999-01-06T00:00:00Z" };
+  const due = async () =>
+    (await reminders.alertsDue(told, owners, window)).filter((alert) => alert.reminderId === saved.id)
+      .map((alert) => [alert.recipientId, alert.dueAt]).sort();
+  expect(await due()).toEqual([
+    [memberId, "2999-01-05T09:00:00.000Z"],
+    [personId, "2999-01-05T12:00:00.000Z"],
+  ].sort());
+  // A member who leaves has no alert; the zone of the one who stays changes the moment of theirs.
+  await reminders.noteCaller(told, {
+    personId,
+    timeZone: "America/Recife",
+    groupId,
+    groupMemberIds: [personId],
+  }, sao);
+  expect(await due()).toEqual([[personId, "2999-01-05T13:00:00.000Z"]]);
+  // Not told: what is kept stays. Told none: the group has none, and the actor alone is the recipient.
+  await reminders.noteCaller(told, { personId }, sao);
+  expect((await reminders.recipients(told, owners, memberId, sao)).map((item) => item.recipientId)).toEqual([
+    personId,
+  ]);
+  await reminders.noteCaller(told, { personId, groupId, groupMemberIds: [] }, sao);
+  expect((await reminders.recipients(told, owners, memberId, sao)).map((item) => item.recipientId)).toEqual([
+    memberId,
+  ]);
+});
+
+it("keeps what it is told apart by application and tenant, and erases it with the person", async () =>
+{
+  const first: ReminderScope = { applicationId: randomUUID(), tenantId: randomUUID() };
+  const second: ReminderScope = { applicationId: randomUUID(), tenantId: first.tenantId };
+  await reminders.noteCaller(first, {
+    personId,
+    timeZone: "Europe/Lisbon",
+    groupId,
+    groupMemberIds: [personId],
+  }, "UTC");
+  expect((await reminders.recipients(second, [group], memberId, "UTC")).map((item) => item.recipientId))
+    .toEqual([memberId]);
+  expect((await reminders.recipients(second, [person], memberId, "UTC")).map((item) => item.timeZone))
+    .toEqual(["UTC"]);
+  expect((await reminders.recipients(first, [person], memberId, "UTC")).map((item) => item.timeZone))
+    .toEqual(["Europe/Lisbon"]);
+  await reminders.erasePerson(first, personId);
+  expect((await reminders.recipients(first, [group], memberId, "UTC")).map((item) => item.recipientId))
+    .toEqual([memberId]);
+});

@@ -4,7 +4,6 @@ import { Reminder } from "../../domain/entities/reminder/reminder.ts";
 import type {
   IReminderRepository,
   ReminderEntry,
-  ReminderRecipient,
 } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import type { ReminderAudience } from "./reminders-audience.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
@@ -411,15 +410,6 @@ function reminderContent(
   };
 }
 
-/**
- * Who an alert reaches and in which time zone: the actor, for the owner of the list. The service knows no members of
- * a group, so a group's alerts reach the person who writes them.
- */
-function recipientsOf(audience: ReminderAudience, timeZone: string): readonly ReminderRecipient[]
-{
-  return audience.owners.map((owner) => ({ ownerId: owner.id, recipientId: audience.actorId, timeZone }));
-}
-
 /** The tools of the reminders service, for one call's person or group. */
 export function registerReminderTools(
   server: McpServer,
@@ -531,7 +521,7 @@ export function registerReminderTools(
         audience.scope,
         audience.owners,
         candidate,
-        recipientsOf(audience, timeZone),
+        await reminders.recipients(audience.scope, audience.owners, audience.actorId, timeZone),
       );
       const entry = await reminders.read(audience.scope, audience.owners, saved.id);
       if (entry === null) throw new Error("The saved Reminder is not available to this caller");
@@ -554,7 +544,7 @@ export function registerReminderTools(
         audience.owners,
         entry.reminder.id,
         localMoment(now(), timeZone).slice(0, 10),
-        recipientsOf(audience, timeZone),
+        await reminders.recipients(audience.scope, audience.owners, audience.actorId, timeZone),
       );
       const completed = await reminders.read(audience.scope, audience.owners, entry.reminder.id);
       if (completed === null) throw new Error("The completed Reminder is not available to this caller");

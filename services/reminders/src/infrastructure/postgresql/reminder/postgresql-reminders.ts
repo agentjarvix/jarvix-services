@@ -6,6 +6,7 @@ import type {
   CompletedReminder,
   IReminderRepository,
   ReminderAlert,
+  ReminderCallerFacts,
   ReminderEntry,
   ReminderFilter,
   ReminderNotice,
@@ -81,6 +82,28 @@ interface TalkAlertRow
   readonly alertIndex: number;
   readonly recipientId: string;
   readonly idempotencyKey: string;
+}
+
+interface ZoneRow
+{
+  readonly personId: string;
+  readonly timeZone: string;
+}
+
+interface MemberRow
+{
+  readonly groupId: string;
+  readonly personId: string;
+}
+
+interface ChangedRow
+{
+  readonly personId: string;
+}
+
+interface ReminderIdRow
+{
+  readonly id: string;
 }
 
 interface OfferedRow
@@ -393,6 +416,126 @@ export class PostgreSqlReminders implements IReminderRepository
         ${offer.sourceMessageId}, ${offer.title}, ${offer.status}, ${offer.listName}) AS offered`
         .execute(transaction);
       return rows[0]?.offered === true;
+    });
+  }
+
+  noteCaller(scope: ReminderScope, facts: ReminderCallerFacts, defaultZone: string): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      if (facts.timeZone !== undefined)
+      {
+        const changed = await sql<ChangedRow>`INSERT INTO public.reminder_person_zone (person_id, time_zone)
+          VALUES (${facts.personId}, ${facts.timeZone})
+          ON CONFLICT (application_id, tenant_id, person_id) DO UPDATE
+          SET time_zone = EXCLUDED.time_zone, updated_at = now()
+          WHERE reminder_person_zone.time_zone IS DISTINCT FROM EXCLUDED.time_zone
+          RETURNING person_id AS "personId"`.execute(transaction);
+        if (changed.rows.length > 0)
+        {
+          // The unsent alerts of this person were worked out in the zone they had before.
+          const groups = await sql<MemberRow>`SELECT group_id AS "groupId", person_id AS "personId"
+            FROM public.reminder_group_member WHERE person_id = ${facts.personId}`.execute(transaction);
+          const owners: ReminderOwner[] = [
+            { id: facts.personId, kind: "PERSON" },
+            ...groups.rows.map((row): ReminderOwner => ({ id: row.groupId, kind: "GROUP" })),
+          ];
+          const recipients = await this.recipientsIn(transaction, owners, facts.personId, defaultZone);
+          await sql`SELECT public.reminder_reschedule_recipient(${facts.personId}, ${
+            JSON.stringify(recipients)
+          }::jsonb)`.execute(transaction);
+        }
+      }
+      if (facts.groupId !== undefined && facts.groupMemberIds !== undefined)
+      {
+        const told = new Set(facts.groupMemberIds);
+        const kept = await sql<ChangedRow>`SELECT person_id AS "personId" FROM public.reminder_group_member
+          WHERE group_id = ${facts.groupId}`.execute(transaction);
+        const keptIds = new Set(kept.rows.map((row) => row.personId));
+        const removed = [...keptIds].filter((id) => !told.has(id));
+        const added = [...told].filter((id) => !keptIds.has(id));
+        if (removed.length > 0)
+        {
+          await sql`DELETE FROM public.reminder_group_member
+            WHERE group_id = ${facts.groupId} AND person_id = ANY(${removed}::text[])`.execute(transaction);
+        }
+        if (added.length > 0)
+        {
+          await sql`INSERT INTO public.reminder_group_member (group_id, person_id)
+            SELECT ${facts.groupId}, member FROM unnest(${added}::text[]) AS member
+            ON CONFLICT DO NOTHING`.execute(transaction);
+        }
+        if (removed.length > 0 || added.length > 0)
+        {
+          // A member who joined has no alerts yet on the group's Reminders and one who left must have none.
+          const recipients = await this.recipientsIn(
+            transaction,
+            [{ id: facts.groupId, kind: "GROUP" }],
+            facts.personId,
+            defaultZone,
+          );
+          const open = await sql<ReminderIdRow>`SELECT reminder.id FROM public.reminder
+            JOIN public.reminder_list list ON list.id = reminder.list_id
+            WHERE list.owner_kind = 'GROUP' AND list.owner_id = ${facts.groupId}
+              AND reminder.completed_at IS NULL AND jsonb_array_length(reminder.alerts) > 0`.execute(
+            transaction,
+          );
+          for (const row of open.rows)
+          {
+            await sql`SELECT public.reminder_reschedule_alerts(${row.id}, ${
+              JSON.stringify(recipients)
+            }::jsonb)`.execute(transaction);
+          }
+        }
+      }
+    });
+  }
+
+  recipients(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    actorId: string,
+    defaultZone: string,
+  ): Promise<readonly ReminderRecipient[]>
+  {
+    return inScope(
+      this.database,
+      scope,
+      (transaction) => this.recipientsIn(transaction, owners, actorId, defaultZone),
+    );
+  }
+
+  /** As `recipients`, in the transaction of a scope. */
+  private async recipientsIn(
+    transaction: Kysely<DB>,
+    owners: readonly ReminderOwner[],
+    actorId: string,
+    defaultZone: string,
+  ): Promise<readonly ReminderRecipient[]>
+  {
+    const groupIds = owners.filter((owner) => owner.kind === "GROUP").map((owner) => owner.id);
+    const members = groupIds.length === 0 ? [] : (await sql<MemberRow>`SELECT group_id AS "groupId",
+      person_id AS "personId" FROM public.reminder_group_member
+      WHERE group_id = ANY(${groupIds}::text[])`.execute(transaction)).rows;
+    const personIds = [
+      ...new Set([actorId, ...owners.map((owner) => owner.id), ...members.map((row) => row.personId)]),
+    ];
+    const zones = new Map((await sql<ZoneRow>`SELECT person_id AS "personId", time_zone AS "timeZone"
+      FROM public.reminder_person_zone WHERE person_id = ANY(${personIds}::text[])`.execute(transaction)).rows
+      .map((row) => [row.personId, row.timeZone]));
+    const zoneOf = (personId: string): string => zones.get(personId) ?? defaultZone;
+    return owners.flatMap((owner): readonly ReminderRecipient[] =>
+    {
+      if (owner.kind === "PERSON")
+      {
+        return [{ ownerId: owner.id, recipientId: owner.id, timeZone: zoneOf(owner.id) }];
+      }
+      const people = members.filter((row) => row.groupId === owner.id).map((row) => row.personId);
+      return (people.length === 0 ? [actorId] : people).map((personId) => ({
+        ownerId: owner.id,
+        recipientId: personId,
+        timeZone: zoneOf(personId),
+      }));
     });
   }
 
