@@ -348,7 +348,7 @@ contacted. Places is not ingested. It is searched on demand.
 
 Every search also consults the web, with Tavily, within its own free monthly usage. How a
 page is searched and opened is the same as in
-[Web Search](../../jarvix-envoy/docs/capabilities/web-search.spec.md).
+[Web Search](../../jarvix-capabilities/docs/web-search.spec.md).
 
 - **What a candidate needs:** for each Provider candidate, its name, phone, the page URL
   where it was found and a short description of the service that page shows. The
