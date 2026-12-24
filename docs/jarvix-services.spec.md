@@ -66,21 +66,23 @@ services own subjects: their data, rules and functions.
   providers and reminders moves before Envoy's proofs.
 - Reminders come here as they were built in the current Jarvix. Envoy reminds someone
   only when this capability is turned on for it.
-- Routines, such as a summary every Monday, belong to the reminders service. At the set
-  time it calls Envoy, which talks to the person.
+- Routines, such as a summary every Monday, belong to the reminders service.
+- When something happens in a service, such as a reminder that is due or a routine whose
+  time has come, it tells the application, and the application asks Envoy to talk to the
+  person. The notice is signed and repeated in the same format as Envoy's. So a service
+  works for any application, even one that does not use Envoy, and never speaks on behalf
+  of a customer by itself.
 - Charging, generating a Pix and confirming a payment belong to the finances service or
   to the application, never to Envoy.
 - Their code lives in a repository of its own, `jarvix-services`. It is open to pull
   requests, as `jarvix-capabilities` is. It starts private and opens together with Envoy,
   under the same license.
-- They are built one at a time. What works in the current Jarvix is copied, with its
-  tests.
+- What works in the current Jarvix is copied, with its tests. Services that do not depend
+  on each other are built at the same time.
 
 ## Decisions to make
 
 - The services of the first version, one by one, and what each one does.
-- How a service tells others that something happened, such as a bill that is due. It is
-  decided with the reminders service, the first one that needs it.
 - Where each service runs in production, before its first deploy.
 
 ## Verified facts
