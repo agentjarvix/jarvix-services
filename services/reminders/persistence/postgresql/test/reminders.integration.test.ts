@@ -1247,3 +1247,24 @@ it("keeps one notice telling the application a Reminder was assigned, and none f
     idempotencyKey: `reminder-assigned:${assigned.id}:${memberId}`,
   });
 });
+
+it("alerts only the creator of a delegated Reminder, whoever else the list reaches, and everyone for an ordinary one (REM-027)", async () =>
+{
+  const own = freshScope();
+  const alerts = [{ kind: "AT" as const, at: "2999-04-10T09:00", insistUntilConfirmed: false }];
+  const delegated = await save(group, {
+    title: "Para o Zé",
+    dueDate: null,
+    dueTime: null,
+    alerts,
+    recipient: { name: "Zé" },
+  }, own);
+  const ordinary = await save(group, { title: "Para todos", dueDate: null, dueTime: null, alerts }, own);
+  const window = { start: "2999-04-01T00:00:00Z", end: "2999-05-01T00:00:00Z" };
+  const due = await reminders.alertsDue(own, [group], window);
+  expect(due.filter((item) => item.reminderId === delegated.id).map((item) => item.recipientId)).toEqual([
+    personId,
+  ]);
+  expect(due.filter((item) => item.reminderId === ordinary.id).map((item) => item.recipientId).sort())
+    .toEqual([memberId, personId].sort());
+});

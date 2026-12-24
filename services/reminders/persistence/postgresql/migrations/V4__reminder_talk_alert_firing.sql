@@ -107,3 +107,47 @@ END
 $$;
 REVOKE ALL ON FUNCTION public.reminder_notify_assignee(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.reminder_notify_assignee(uuid) TO reminders_runtime;
+
+-- The alerts a Reminder should have scheduled now, as V1 chose them, except that a delegated Reminder (one written to
+-- someone outside the group, with a recipient) alerts only its creator: their alert starts the one conversation with
+-- that recipient, so nobody else is alerted to it.
+CREATE OR REPLACE FUNCTION public.reminder_scheduled_alerts(target_reminder_id uuid, recipients jsonb)
+RETURNS TABLE (recipient_id text, due_at timestamp with time zone, insist_until_confirmed boolean,
+  idempotency_key text)
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  WITH target AS (
+    SELECT reminder.id, reminder.alerts, reminder.due_date, reminder.due_time, reminder.assignee_id,
+      reminder.recipient, reminder.created_by_id, list.owner_id
+    FROM public.reminder JOIN public.reminder_list list ON list.id = reminder.list_id
+    WHERE reminder.id = target_reminder_id AND reminder.completed_at IS NULL
+  ), recipient AS (
+    SELECT item."recipientId" AS id, item."timeZone" AS time_zone
+    FROM target
+    JOIN jsonb_to_recordset(recipients) AS item("ownerId" text, "recipientId" text, "timeZone" text)
+      ON item."ownerId" = target.owner_id
+    WHERE CASE WHEN target.recipient IS NOT NULL THEN item."recipientId" = target.created_by_id
+      ELSE target.assignee_id IS NULL OR item."recipientId" = target.assignee_id END
+  ), instant AS (
+    SELECT recipient.id AS recipient_id, alert.ordinality - 1 AS alert_index,
+      COALESCE((alert.value ->> 'insistUntilConfirmed')::boolean, false) AS insist_until_confirmed,
+      CASE alert.value ->> 'kind'
+        WHEN 'AT' THEN (alert.value ->> 'at')::timestamp without time zone AT TIME ZONE recipient.time_zone
+        WHEN 'BEFORE_DUE' THEN CASE
+          WHEN target.due_time IS NULL THEN
+            (((target.due_date + time '09:00') - make_interval(mins => (alert.value ->> 'offsetMinutes')::integer))::date
+              + time '09:00') AT TIME ZONE recipient.time_zone
+          ELSE ((target.due_date + target.due_time) AT TIME ZONE recipient.time_zone)
+            - make_interval(mins => (alert.value ->> 'offsetMinutes')::integer)
+        END
+      END AS due_at
+    FROM target
+    CROSS JOIN LATERAL jsonb_array_elements(target.alerts) WITH ORDINALITY AS alert(value, ordinality)
+    CROSS JOIN recipient
+  )
+  SELECT instant.recipient_id, instant.due_at, instant.insist_until_confirmed,
+    'reminder-alert:' || target_reminder_id || ':' || instant.alert_index || ':' || instant.recipient_id || ':'
+      || to_char(instant.due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+  FROM instant
+  WHERE instant.due_at IS NOT NULL
+$$;
+GRANT EXECUTE ON FUNCTION public.reminder_scheduled_alerts(uuid, jsonb) TO reminders_runtime;
