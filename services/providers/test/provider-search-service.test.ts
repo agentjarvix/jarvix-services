@@ -5,6 +5,7 @@ import {
   type ProviderSearchRequest,
 } from "../src/application/providers/provider-search.ts";
 import type { CityRegion, ICities } from "../src/domain/repositories/cities/i-cities.ts";
+import type { ICityLoadRequests } from "../src/domain/repositories/provider/i-city-load-requests.ts";
 import type { IProviderHistoryRepository } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
 import type {
   ProviderDiscoveryCandidate,
@@ -68,6 +69,8 @@ function fixture(regions: readonly CityRegion[])
     }),
   };
   const info = vi.fn();
+  const warn = vi.fn();
+  const requestCityLoad = vi.fn<ICityLoadRequests["request"]>().mockResolvedValue();
   const webRead = vi.fn<ProviderSearchDependencies["web"]["read"]>().mockResolvedValue({
     status: "COMPLETE",
     candidates: [{
@@ -88,6 +91,7 @@ function fixture(regions: readonly CityRegion[])
   const dependencies: ProviderSearchDependencies = {
     providers: { search, filterProviderDiscovery },
     cities: { readRegions, readBoundaries: vi.fn(), classifyPoints: vi.fn() },
+    cityLoads: { request: requestCityLoad },
     history,
     live: { places: { search: placesSearch }, writer: { write } },
     web: { read: webRead },
@@ -95,7 +99,7 @@ function fixture(regions: readonly CityRegion[])
       keep: (_scope, candidates) => Promise.resolve(candidates.map((_, index) => `id-${String(index)}`)),
       take: () => Promise.resolve(null),
     },
-    logger: { info },
+    logger: { info, warn },
   };
   const request: ProviderSearchRequest = {
     operationId: "op-1",
@@ -123,6 +127,8 @@ function fixture(regions: readonly CityRegion[])
     readRegions,
     webRead,
     info,
+    warn,
+    requestCityLoad,
     placesSearch,
     filterCalls,
     filterOutcome,
@@ -383,4 +389,40 @@ it("searches the city when the neighborhood is not a live neighborhood cities kn
     const [, location] = search.mock.calls[0] ?? [];
     expect(location).toEqual({ regionId: cityId, city: "Foz do Iguaçu", countryCode: "BR" });
   }
+});
+
+it("asks for the load of the city a search lands on, the parent city of a neighborhood, without waiting for it", async () =>
+{
+  const { service, request, requestCityLoad } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+    region(neighborhoodId, "Centro", "NEIGHBORHOOD"),
+  ]);
+  // A load that never answers does not hold the search.
+  requestCityLoad.mockReturnValue(new Promise(() => undefined));
+  await service.execute({
+    ...request,
+    place: { cityRegionId: cityId, neighborhoodRegionId: neighborhoodId },
+  });
+  expect(requestCityLoad).toHaveBeenCalledExactlyOnceWith(cityId);
+});
+
+it("asks for no load when the location is not a live city cities knows", async () =>
+{
+  const { service, request, requestCityLoad } = fixture([]);
+  const outcome = await service.execute(request);
+  expect(outcome.result.reason).toBe("LOCATION_UNKNOWN");
+  expect(requestCityLoad).not.toHaveBeenCalled();
+});
+
+it("answers with what exists when the load request fails, and logs the ids only", async () =>
+{
+  const { service, request, requestCityLoad, warn } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  requestCityLoad.mockRejectedValue(new Error("permission denied for function request_city_load"));
+  const outcome = await service.execute(request);
+  expect(outcome.result.status).toBe("COMPLETE");
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+  expect(warn).toHaveBeenCalledWith("City load request was unavailable during Provider search", {
+    operationId: "op-1",
+    cityRegionId: cityId,
+  });
 });

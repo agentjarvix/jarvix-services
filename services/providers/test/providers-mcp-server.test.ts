@@ -127,7 +127,8 @@ beforeAll(async () =>
     },
     web: { read: () => Promise.resolve({ status: "COMPLETE", candidates: [], phonesCut: 0 }) },
     webCandidates: { keep: () => Promise.resolve([]), take: () => Promise.resolve(null) },
-    logger: { info: () => undefined },
+    cityLoads: { request: () => Promise.resolve() },
+    logger: { info: () => undefined, warn: () => undefined },
   };
   const tools = new ProviderTools(
     new ProviderSearch(dependencies),

@@ -7,6 +7,7 @@ import { CitiesMcpClient } from "../../infrastructure/mcp/cities-mcp-client.ts";
 import { createClientCredentialsToken } from "../../infrastructure/mcp/client-credentials-token.ts";
 import { providersMcpHttpServer } from "../../infrastructure/mcp/providers-mcp-server.ts";
 import { PostgreSqlProviderHistory } from "../../infrastructure/postgresql/history/postgresql-provider-history.ts";
+import { PostgreSqlCityLoadRequests } from "../../infrastructure/postgresql/postgresql-city-load-requests.ts";
 import {
   PostgreSqlGooglePlacesQuota,
   PostgreSqlTavilyQuota,
@@ -124,7 +125,11 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       ),
     ),
     webCandidates,
-    logger: { info: (message, fields) => logger.info(fields, message) },
+    cityLoads: new PostgreSqlCityLoadRequests(pool),
+    logger: {
+      info: (message, fields) => logger.info(fields, message),
+      warn: (message, fields) => logger.warn(fields, message),
+    },
   });
   const tools = new ProviderTools(
     search,
