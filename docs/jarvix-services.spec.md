@@ -43,6 +43,12 @@ services own subjects: their data, rules and functions.
 - An application, or another service, enters with an access issued by the same external
   provider that Envoy uses. The service only checks it, by the open standards. In our
   deploy it is Keycloak, with the realm `jarvix`.
+- Every service is multi-tenant from its first version. It is a premise, and a condition
+  for a service of the community to enter the repository.
+- The services are for any agent or application, and not only for our products. An
+  application with no agent may use one as a module.
+- They are offered in two ways: as infrastructure that we run, and as open source that
+  anyone runs on their own server.
 - Each request says the tenant. The service keeps the data of each tenant under the
   application that asked, so an application never reaches the data of another one. When
   Envoy asks on behalf of an application, it says which one, and a service accepts that
@@ -84,6 +90,8 @@ services own subjects: their data, rules and functions.
 
 - The services of the first version, one by one, and what each one does.
 - Where each service runs in production, before its first deploy.
+- What the services need to be offered as infrastructure to others, such as signing up,
+  charging and availability, before they open to them.
 
 ## Verified facts
 
