@@ -48,7 +48,8 @@ change from the current Jarvix to Envoy.
 
 - **The tenant's own Cashbook** opens for a Person only when the application says, in that
   call, that this Person may see and change it. The service keeps no list of these people
-  the front desk or the manager of the network.
+  and does not know their roles. In a product for gyms, for example, it may be only the
+  manager of the gym, and not the front desk or the manager of the network.
   - The application says it to Envoy too, in its settings, and Envoy repeats it in each call
     that it makes to the service in a private conversation with that Person.
   - Work opened for that Person does not open it, because the work also talks with other
@@ -91,6 +92,7 @@ change from the current Jarvix to Envoy.
 ### Transactions sent by an application
 
 - An application may send its own Transactions to the tenant's Cashbook, such as each
+  payment that a product for gyms receives for one of them. Each one carries the application's own id,
   and sending it again does not duplicate it.
 - **A payment recorded by mistake:** its Transaction is cancelled and counts in no balance,
   because the money never came in.

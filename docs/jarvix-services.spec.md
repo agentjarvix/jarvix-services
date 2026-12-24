@@ -35,6 +35,7 @@ them.
   talking with people belongs to Envoy. So does understanding what people say, such as a
   task that a group agreed on: Envoy understands it and calls the service to keep it.
 - Each service offers its functions through MCP to the agents that need them. Examples:
+  a product for hospitals uses providers, and one for gyms uses finances.
 - The services are for any agent or application, and not only for our products. An
   application with no agent may use one as a module.
 - Each service evolves on its own. It has its own data, tests, version and deploy, and it
@@ -76,8 +77,8 @@ them.
   anyone runs on their own server. Both are the same, and nothing exists only in what we
   run.
 - Their code lives in a repository of its own, `jarvix-services`. It is open to pull
-  requests, as `jarvix-capabilities` is. It starts private and opens together with Envoy,
-  under the same license.
+  requests, as `jarvix-capabilities` is. It starts private and opens together with
+  `jarvix-sdk` and `jarvix-capabilities`, under Apache-2.0.
 - Code that two services share, such as the reader of Overture's files, goes into
   `jarvix-sdk`. This repository has no library of its own.
 
