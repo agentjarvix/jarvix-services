@@ -18,6 +18,7 @@ import { ElasticsearchProviderCatalogSource } from "../../infrastructure/provide
 import { ProviderWriter } from "../../infrastructure/provider-write/provider-writer.ts";
 import { TavilySearch } from "../../infrastructure/tavily/tavily-search.ts";
 import { WebSearch } from "../../infrastructure/web-search/web-search.ts";
+import { ChannelVerificationRecorder } from "../providers/channel-verification.ts";
 import { GooglePlacesProviderSearch } from "../providers/google-places-provider-search.ts";
 import { ProviderSearch } from "../providers/provider-search.ts";
 import { ProviderTools } from "../providers/provider-tools.ts";
@@ -125,13 +126,19 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     webCandidates,
     logger: { info: (message, fields) => logger.info(fields, message) },
   });
-  const tools = new ProviderTools(search, history, new WebProviderPromoter(webCandidates, writer), {
-    searchLimits: {
-      results: positiveInteger("PROVIDERS_SEARCH_RESULTS"),
-      bytes: positiveInteger("PROVIDERS_SEARCH_BYTES"),
+  const tools = new ProviderTools(
+    search,
+    history,
+    new WebProviderPromoter(webCandidates, writer),
+    new ChannelVerificationRecorder(providers, writer),
+    {
+      searchLimits: {
+        results: positiveInteger("PROVIDERS_SEARCH_RESULTS"),
+        bytes: positiveInteger("PROVIDERS_SEARCH_BYTES"),
+      },
+      searchTimeoutMs: positiveInteger("PROVIDERS_SEARCH_TIMEOUT_MS"),
     },
-    searchTimeoutMs: positiveInteger("PROVIDERS_SEARCH_TIMEOUT_MS"),
-  });
+  );
   const applicationClaim = optionalVariable("PROVIDERS_ACCESS_APPLICATION_CLAIM");
   const door = providersMcpHttpServer({
     tools,

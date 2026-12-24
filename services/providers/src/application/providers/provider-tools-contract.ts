@@ -75,6 +75,29 @@ export interface WebCandidatePromoted
   readonly providerId: string;
 }
 
+export const RecordChannelVerificationToolInputSchema = z.strictObject({
+  providerId: z.uuidv7().describe("The Provider's id, as a search hit shows it."),
+  contactIndex: z.int().nonnegative().describe(
+    "The index of the telephone in this Provider's contacts, as the search result shows them.",
+  ),
+  result: z.enum(["REGISTERED", "UNREGISTERED", "INDETERMINATE"]).describe(
+    "What the Channel answered when asked, without sending a message, whether the telephone is on WhatsApp.",
+  ),
+});
+export type RecordChannelVerificationToolInput = z.infer<typeof RecordChannelVerificationToolInputSchema>;
+
+export const recordChannelVerificationToolDescription =
+  "Record what the Channel answered for one telephone of a Provider, so the answer serves every later search and Case. Ask the Channel first, without sending a message. REGISTERED or UNREGISTERED is recorded on the Provider; INDETERMINATE records nothing, so ask again later or try another candidate. An answer already on record is not written again.";
+
+export interface ChannelVerificationRecorded
+{
+  readonly providerId: string;
+  readonly contactIndex: number;
+  readonly result: "REGISTERED" | "UNREGISTERED" | "INDETERMINATE";
+  /** False when the answer changed nothing: indeterminate, or already the answer on record. */
+  readonly recorded: boolean;
+}
+
 export interface ProviderPreferenceRecorded
 {
   readonly recorded: "PREFER" | "AVOID" | null;
@@ -93,6 +116,10 @@ export interface IProviderTools
     caller: ProviderToolCaller,
     input: PromoteWebCandidateToolInput,
   ): Promise<WebCandidatePromoted>;
+  recordChannelVerification(
+    caller: ProviderToolCaller,
+    input: RecordChannelVerificationToolInput,
+  ): Promise<ChannelVerificationRecorded>;
 }
 
 /** A call that cannot be answered as asked; the message says what to give, for the model to read. */
