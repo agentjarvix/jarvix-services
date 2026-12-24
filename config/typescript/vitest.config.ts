@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 /** Starts its service once per run, unless its URL already points at a running one. */
-const postgresql = fileURLToPath(
+const citiesPostgresql = fileURLToPath(
   new URL(
     "../../services/cities-of-world/persistence/postgresql/support/postgresql-test-service.ts",
     import.meta.url,
@@ -18,6 +18,13 @@ const providersPostgresql = fileURLToPath(
 const providersElasticsearch = fileURLToPath(
   new URL(
     "../../services/providers/persistence/postgresql/support/elasticsearch-test-service.ts",
+        },
+      },
+      {
+        test: {
+const remindersPostgresql = fileURLToPath(
+  new URL(
+    "../../services/reminders/persistence/postgresql/support/postgresql-test-service.ts",
     import.meta.url,
   ),
 );
@@ -29,7 +36,7 @@ export default defineConfig({
       {
         test: {
           name: "cities-of-world",
-          globalSetup: [postgresql],
+          globalSetup: [citiesPostgresql],
           // Files share the run's PostgreSQL, each file with its own database.
           fileParallelism: false,
           root: "services/cities-of-world",
@@ -46,6 +53,19 @@ export default defineConfig({
           // Files share the run's PostgreSQL and Elasticsearch, each file with its own database and indices.
           fileParallelism: false,
           root: "services/providers",
+          include: ["test/**/*.test.ts", "persistence/postgresql/test/**/*.test.ts"],
+          environment: "node",
+          hookTimeout: 300000,
+          testTimeout: 60000,
+        },
+      },
+      {
+        test: {
+          name: "reminders",
+          globalSetup: [remindersPostgresql],
+          // Files share the run's PostgreSQL, each file with its own database.
+          fileParallelism: false,
+          root: "services/reminders",
           include: ["test/**/*.test.ts", "persistence/postgresql/test/**/*.test.ts"],
           environment: "node",
           hookTimeout: 300000,

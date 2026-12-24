@@ -18,6 +18,7 @@ const schemaConstructors =
 const entitiesByModule = {
   "cities-of-world": ["Region"],
   providers: ["Provider"],
+  reminders: ["Reminder", "ReminderList"],
 };
 
 /** Named static definitions: no anonymous object types at use sites, no schemas built at run time. */
@@ -73,6 +74,8 @@ export default typescript.config(
             "services/cities-of-world/persistence/postgresql/tsconfig.json",
             "services/providers/tsconfig.json",
             "services/providers/persistence/postgresql/tsconfig.json",
+            "services/reminders/tsconfig.json",
+            "services/reminders/persistence/postgresql/tsconfig.json",
           ],
           noWarnOnMultipleProjects: true,
         }),

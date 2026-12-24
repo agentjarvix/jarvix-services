@@ -1,0 +1,399 @@
+-- Reminders: the lists and the reminders of a person or a group of an application's tenant.
+--
+-- A transaction names whom it acts for in app.application_id and app.tenant_id. Without them no row is visible. The
+-- owner of a list is the application's person or group, named by its id; nothing here knows who they are, who belongs
+-- to a group or in which time zone they live, so the functions that compute alerts take recipients as an argument.
+-- Nothing here schedules or delivers an alert: the functions only say which alerts are due.
+
+CREATE TABLE IF NOT EXISTS public.reminder_list (
+  id uuid DEFAULT uuidv7() PRIMARY KEY,
+  application_id uuid NOT NULL DEFAULT nullif(current_setting('app.application_id', true), '')::uuid,
+  tenant_id uuid NOT NULL DEFAULT nullif(current_setting('app.tenant_id', true), '')::uuid,
+  owner_id uuid NOT NULL,
+  owner_kind text NOT NULL CONSTRAINT reminder_list_owner_kind_check CHECK (owner_kind IN ('PERSON', 'GROUP')),
+  name text NOT NULL CONSTRAINT reminder_list_name_check CHECK (btrim(name) <> ''),
+  sections text[] NOT NULL DEFAULT '{}',
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT reminder_list_scope_id_key UNIQUE (application_id, tenant_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reminder_list_owner_name_idx
+  ON public.reminder_list (application_id, tenant_id, owner_id, lower(name));
+
+CREATE TABLE IF NOT EXISTS public.reminder (
+  id uuid DEFAULT uuidv7() PRIMARY KEY,
+  application_id uuid NOT NULL DEFAULT nullif(current_setting('app.application_id', true), '')::uuid,
+  tenant_id uuid NOT NULL DEFAULT nullif(current_setting('app.tenant_id', true), '')::uuid,
+  list_id uuid NOT NULL,
+  section text CONSTRAINT reminder_section_check CHECK (section IS NULL OR btrim(section) <> ''),
+  title text NOT NULL CONSTRAINT reminder_title_check CHECK (btrim(title) <> ''),
+  notes text CONSTRAINT reminder_notes_check CHECK (notes IS NULL OR btrim(notes) <> ''),
+  links text[] NOT NULL DEFAULT '{}',
+  tags text[] NOT NULL DEFAULT '{}',
+  priority text CONSTRAINT reminder_priority_check CHECK (priority IN ('LOW', 'MEDIUM', 'HIGH')),
+  flagged boolean NOT NULL DEFAULT false,
+  parent_reminder_id uuid REFERENCES public.reminder (id) ON DELETE CASCADE,
+  due_date date,
+  due_time time without time zone,
+  -- Alert definitions only: {kind: AT, at: local "YYYY-MM-DDTHH:mm"}, {kind: BEFORE_DUE, offsetMinutes} or
+  -- {kind: WHEN_TALKING, targetPersonId | targetProviderId, targetName}, each with insistUntilConfirmed.
+  alerts jsonb NOT NULL DEFAULT '[]',
+  recurrence jsonb,
+  daily_summary boolean NOT NULL DEFAULT false,
+  assignee_id uuid,
+  completed_at timestamp with time zone,
+  created_by_id uuid,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT reminder_list_fkey FOREIGN KEY (application_id, tenant_id, list_id)
+    REFERENCES public.reminder_list (application_id, tenant_id, id) ON DELETE CASCADE,
+  CONSTRAINT reminder_due_time_date CHECK (due_time IS NULL OR due_date IS NOT NULL),
+  CONSTRAINT reminder_alerts_array CHECK (jsonb_typeof(alerts) = 'array'),
+  CONSTRAINT reminder_recurrence_due_check CHECK (recurrence IS NULL OR due_date IS NOT NULL),
+  CONSTRAINT reminder_daily_summary_check CHECK (NOT daily_summary OR recurrence IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS reminder_open_list_idx ON public.reminder (list_id) WHERE completed_at IS NULL;
+CREATE INDEX IF NOT EXISTS reminder_parent_idx ON public.reminder (parent_reminder_id);
+CREATE INDEX IF NOT EXISTS reminder_assignee_idx ON public.reminder (assignee_id) WHERE assignee_id IS NOT NULL;
+
+-- A recurrence is {frequency, interval, weekdays?, until?}; weekdays (1 Monday … 7 Sunday) only for a weekly one.
+CREATE OR REPLACE FUNCTION public.reminder_recurrence_is_valid(recurrence jsonb)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT recurrence IS NULL OR (
+    jsonb_typeof(recurrence) = 'object'
+    AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(recurrence) AS key(name)
+      WHERE key.name NOT IN ('frequency', 'interval', 'weekdays', 'until'))
+    AND COALESCE(recurrence ->> 'frequency' IN ('DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'), false)
+    AND jsonb_typeof(recurrence -> 'interval') = 'number'
+    AND (recurrence ->> 'interval') ~ '^[1-9][0-9]{0,8}$'
+    AND (NOT recurrence ? 'weekdays' OR (
+      recurrence ->> 'frequency' = 'WEEKLY'
+      AND jsonb_typeof(recurrence -> 'weekdays') = 'array'
+      AND jsonb_array_length(recurrence -> 'weekdays') > 0
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(recurrence -> 'weekdays') AS weekday(value)
+        WHERE jsonb_typeof(weekday.value) <> 'number' OR weekday.value::text !~ '^[1-7]$')))
+    AND (NOT recurrence ? 'until' OR (
+      jsonb_typeof(recurrence -> 'until') = 'string'
+      AND (recurrence ->> 'until') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+  )
+$$;
+ALTER TABLE public.reminder ADD CONSTRAINT reminder_recurrence_check
+  CHECK (public.reminder_recurrence_is_valid(recurrence));
+
+-- The first occurrence after one due on a day, on or after a given day, so an occurrence completed late is followed
+-- by one still to come; NULL once the recurrence's end is passed. A month or a year is counted from the occurrence's
+-- own day, so 31 January plus one month is the last day of February.
+CREATE OR REPLACE FUNCTION public.reminder_next_due(due date, recurrence jsonb, earliest date)
+RETURNS date
+LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  frequency text := recurrence ->> 'frequency';
+  step integer := (recurrence ->> 'interval')::integer;
+  until_date date := (recurrence ->> 'until')::date;
+  weekdays integer[];
+  weekday integer;
+  later_weekday integer;
+  steps integer := 0;
+  next_due date := due;
+BEGIN
+  IF due IS NULL OR recurrence IS NULL THEN
+    RETURN NULL;
+  END IF;
+  IF recurrence ? 'weekdays' THEN
+    SELECT array_agg(DISTINCT day.value::integer ORDER BY day.value::integer) INTO weekdays
+    FROM jsonb_array_elements_text(recurrence -> 'weekdays') AS day(value);
+  END IF;
+  LOOP
+    steps := steps + 1;
+    IF frequency = 'DAILY' THEN
+      next_due := due + steps * step;
+    ELSIF frequency = 'WEEKLY' AND weekdays IS NULL THEN
+      next_due := due + steps * step * 7;
+    ELSIF frequency = 'WEEKLY' THEN
+      -- The next listed weekday later in the same week, else the first listed weekday of the next repeated week.
+      weekday := extract(isodow FROM next_due)::integer;
+      SELECT min(day) INTO later_weekday FROM unnest(weekdays) AS day WHERE day > weekday;
+      IF later_weekday IS NOT NULL THEN
+        next_due := next_due + (later_weekday - weekday);
+      ELSE
+        next_due := next_due - (weekday - 1) + step * 7 + (weekdays[1] - 1);
+      END IF;
+    ELSIF frequency = 'MONTHLY' THEN
+      next_due := (due + make_interval(months => steps * step))::date;
+    ELSE
+      next_due := (due + make_interval(years => steps * step))::date;
+    END IF;
+    IF until_date IS NOT NULL AND next_due > until_date THEN
+      RETURN NULL;
+    END IF;
+    EXIT WHEN next_due >= earliest;
+  END LOOP;
+  RETURN next_due;
+END
+$$;
+
+-- A Reminder's AT alerts moved by a number of days, so a new occurrence alerts as its earlier one did.
+CREATE OR REPLACE FUNCTION public.reminder_shifted_alerts(alerts jsonb, days integer)
+RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT COALESCE(jsonb_agg(
+    CASE WHEN alert.value ->> 'kind' = 'AT'
+      THEN jsonb_set(alert.value, '{at}', to_jsonb(to_char(
+        (alert.value ->> 'at')::timestamp without time zone + make_interval(days => days), 'YYYY-MM-DD"T"HH24:MI')))
+      ELSE alert.value
+    END ORDER BY alert.ordinality), '[]'::jsonb)
+  FROM jsonb_array_elements(alerts) WITH ORDINALITY AS alert(value, ordinality)
+$$;
+
+-- The WHEN_TALKING alerts waiting for their person, who set them. A fired alert stays fired, so an edit never fires it
+-- again; a changed target is a new alert. The call that says someone talked with a target is not part of this service
+-- yet: only the definitions are kept and listed.
+CREATE TABLE IF NOT EXISTS public.reminder_talk_alert (
+  application_id uuid NOT NULL DEFAULT nullif(current_setting('app.application_id', true), '')::uuid,
+  tenant_id uuid NOT NULL DEFAULT nullif(current_setting('app.tenant_id', true), '')::uuid,
+  reminder_id uuid NOT NULL REFERENCES public.reminder (id) ON DELETE CASCADE,
+  alert_index integer NOT NULL,
+  recipient_id uuid NOT NULL,
+  target_person_id uuid,
+  target_provider_id uuid,
+  fired_at timestamp with time zone,
+  CONSTRAINT reminder_talk_alert_pkey PRIMARY KEY (reminder_id, alert_index, recipient_id),
+  CONSTRAINT reminder_talk_alert_one_target CHECK ((target_person_id IS NULL) <> (target_provider_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS reminder_talk_alert_person_idx
+  ON public.reminder_talk_alert (application_id, tenant_id, target_person_id) WHERE fired_at IS NULL;
+CREATE INDEX IF NOT EXISTS reminder_talk_alert_provider_idx
+  ON public.reminder_talk_alert (application_id, tenant_id, target_provider_id) WHERE fired_at IS NULL;
+CREATE INDEX IF NOT EXISTS reminder_talk_alert_recipient_idx ON public.reminder_talk_alert (recipient_id);
+
+ALTER TABLE public.reminder_list ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.reminder_list FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.reminder ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.reminder FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.reminder_talk_alert ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.reminder_talk_alert FORCE ROW LEVEL SECURITY;
+
+DO $$
+DECLARE
+  name text;
+BEGIN
+  FOREACH name IN ARRAY ARRAY['reminder_list', 'reminder', 'reminder_talk_alert'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', name);
+    EXECUTE format('CREATE POLICY tenant_isolation ON public.%I
+      USING (application_id = nullif(current_setting(''app.application_id'', true), '''')::uuid
+        AND tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)', name);
+    EXECUTE format('DROP POLICY IF EXISTS owner_access ON public.%I', name);
+    EXECUTE format('CREATE POLICY owner_access ON public.%I TO reminders_owner USING (true)', name);
+  END LOOP;
+END
+$$;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.reminder_list, public.reminder, public.reminder_talk_alert
+  TO reminders_runtime;
+
+-- Bring a Reminder's waiting WHEN_TALKING alerts in line with its alerts: one per WHEN_TALKING alert for the person
+-- who set it, none for a completed Reminder.
+CREATE OR REPLACE FUNCTION public.reminder_desired_talk_alerts(target_reminder_id uuid)
+RETURNS TABLE (alert_index integer, recipient_id uuid, target_person_id uuid, target_provider_id uuid)
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT (alert.ordinality - 1)::integer, reminder.created_by_id,
+    (alert.value ->> 'targetPersonId')::uuid, (alert.value ->> 'targetProviderId')::uuid
+  FROM public.reminder
+  CROSS JOIN LATERAL jsonb_array_elements(reminder.alerts) WITH ORDINALITY AS alert(value, ordinality)
+  WHERE reminder.id = target_reminder_id AND reminder.completed_at IS NULL
+    AND reminder.created_by_id IS NOT NULL AND alert.value ->> 'kind' = 'WHEN_TALKING'
+$$;
+
+CREATE OR REPLACE FUNCTION public.reminder_sync_talk_alerts(target_reminder_id uuid)
+RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  DELETE FROM public.reminder_talk_alert waiting
+  WHERE waiting.reminder_id = target_reminder_id AND waiting.fired_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM public.reminder_desired_talk_alerts(target_reminder_id) desired
+      WHERE desired.alert_index = waiting.alert_index AND desired.recipient_id = waiting.recipient_id
+        AND desired.target_person_id IS NOT DISTINCT FROM waiting.target_person_id
+        AND desired.target_provider_id IS NOT DISTINCT FROM waiting.target_provider_id);
+  INSERT INTO public.reminder_talk_alert (reminder_id, alert_index, recipient_id, target_person_id,
+    target_provider_id)
+  SELECT target_reminder_id, desired.alert_index, desired.recipient_id, desired.target_person_id,
+    desired.target_provider_id
+  FROM public.reminder_desired_talk_alerts(target_reminder_id) desired
+  ON CONFLICT ON CONSTRAINT reminder_talk_alert_pkey DO UPDATE
+    SET target_person_id = EXCLUDED.target_person_id, target_provider_id = EXCLUDED.target_provider_id,
+      fired_at = NULL
+    WHERE reminder_talk_alert.target_person_id IS DISTINCT FROM EXCLUDED.target_person_id
+      OR reminder_talk_alert.target_provider_id IS DISTINCT FROM EXCLUDED.target_provider_id;
+END
+$$;
+
+-- The alerts a person is waiting for when talking with a target, not yet fired, with the key a delivery uses so that
+-- it happens once. It changes nothing.
+CREATE OR REPLACE FUNCTION public.reminder_talk_alerts_waiting(talked_person_id uuid, talked_provider_id uuid)
+RETURNS TABLE (reminder_id uuid, alert_index integer, recipient_id uuid, idempotency_key text)
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT waiting.reminder_id, waiting.alert_index, waiting.recipient_id,
+    'reminder-talk:' || waiting.reminder_id || ':' || waiting.alert_index || ':' || waiting.recipient_id || ':'
+      || COALESCE(waiting.target_person_id, waiting.target_provider_id)
+  FROM public.reminder_talk_alert waiting
+  WHERE waiting.fired_at IS NULL
+    AND ((talked_person_id IS NOT NULL AND waiting.target_person_id = talked_person_id)
+      OR (talked_provider_id IS NOT NULL AND waiting.target_provider_id = talked_provider_id))
+  ORDER BY waiting.reminder_id, waiting.alert_index, waiting.recipient_id
+$$;
+
+-- The alerts of one open Reminder, given whom the application says it reaches: one per alert and recipient, at the
+-- alert's moment in that recipient's time zone. recipients is a list of {ownerId, recipientId, timeZone}; a Reminder
+-- reaches the recipients of its list's owner, or only its assignee when it has one. An alert before a due date with no
+-- time falls at 9:00 on the day it falls on. A completed Reminder has none.
+CREATE OR REPLACE FUNCTION public.reminder_scheduled_alerts(target_reminder_id uuid, recipients jsonb)
+RETURNS TABLE (recipient_id uuid, due_at timestamp with time zone, insist_until_confirmed boolean,
+  idempotency_key text)
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  WITH target AS (
+    SELECT reminder.id, reminder.alerts, reminder.due_date, reminder.due_time, reminder.assignee_id,
+      list.owner_id
+    FROM public.reminder JOIN public.reminder_list list ON list.id = reminder.list_id
+    WHERE reminder.id = target_reminder_id AND reminder.completed_at IS NULL
+  ), recipient AS (
+    SELECT item."recipientId" AS id, item."timeZone" AS time_zone
+    FROM target
+    JOIN jsonb_to_recordset(recipients) AS item("ownerId" uuid, "recipientId" uuid, "timeZone" text)
+      ON item."ownerId" = target.owner_id
+    WHERE target.assignee_id IS NULL OR item."recipientId" = target.assignee_id
+  ), instant AS (
+    SELECT recipient.id AS recipient_id, alert.ordinality - 1 AS alert_index,
+      COALESCE((alert.value ->> 'insistUntilConfirmed')::boolean, false) AS insist_until_confirmed,
+      CASE alert.value ->> 'kind'
+        WHEN 'AT' THEN (alert.value ->> 'at')::timestamp without time zone AT TIME ZONE recipient.time_zone
+        WHEN 'BEFORE_DUE' THEN CASE
+          WHEN target.due_time IS NULL THEN
+            (((target.due_date + time '09:00') - make_interval(mins => (alert.value ->> 'offsetMinutes')::integer))::date
+              + time '09:00') AT TIME ZONE recipient.time_zone
+          ELSE ((target.due_date + target.due_time) AT TIME ZONE recipient.time_zone)
+            - make_interval(mins => (alert.value ->> 'offsetMinutes')::integer)
+        END
+      END AS due_at
+    FROM target
+    CROSS JOIN LATERAL jsonb_array_elements(target.alerts) WITH ORDINALITY AS alert(value, ordinality)
+    CROSS JOIN recipient
+  )
+  SELECT instant.recipient_id, instant.due_at, instant.insist_until_confirmed,
+    'reminder-alert:' || target_reminder_id || ':' || instant.alert_index || ':' || instant.recipient_id || ':'
+      || to_char(instant.due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+  FROM instant
+  WHERE instant.due_at IS NOT NULL
+$$;
+
+-- The alerts of every open Reminder that fall from the start of a window to its end, excluding the end.
+CREATE OR REPLACE FUNCTION public.reminder_alerts_due(window_start timestamp with time zone,
+  window_end timestamp with time zone, recipients jsonb)
+RETURNS TABLE (reminder_id uuid, recipient_id uuid, due_at timestamp with time zone,
+  insist_until_confirmed boolean, idempotency_key text)
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT reminder.id, alert.recipient_id, alert.due_at, alert.insist_until_confirmed, alert.idempotency_key
+  FROM public.reminder
+  CROSS JOIN LATERAL public.reminder_scheduled_alerts(reminder.id, recipients) alert
+  WHERE reminder.completed_at IS NULL AND alert.due_at >= window_start AND alert.due_at < window_end
+  ORDER BY alert.due_at, reminder.id, alert.idempotency_key
+$$;
+
+-- Complete a Reminder. Completing a recurring one keeps it as the done occurrence and creates the next, returning its
+-- id; completing it again changes nothing. The next occurrence is the first one on or after the completer's today,
+-- which the application gives as a date in the completer's time zone. Its assignee is kept.
+CREATE OR REPLACE FUNCTION public.reminder_complete_occurrence(target_reminder_id uuid, completer_today date)
+RETURNS uuid
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  completed public.reminder%ROWTYPE;
+  next_due date;
+  next_id uuid;
+BEGIN
+  UPDATE public.reminder SET completed_at = pg_catalog.now()
+  WHERE reminder.id = target_reminder_id AND reminder.completed_at IS NULL
+  RETURNING reminder.* INTO completed;
+  PERFORM public.reminder_sync_talk_alerts(target_reminder_id);
+  IF completed.id IS NULL OR completed.recurrence IS NULL THEN
+    RETURN NULL;
+  END IF;
+  next_due := public.reminder_next_due(completed.due_date, completed.recurrence, completer_today);
+  IF next_due IS NULL THEN
+    RETURN NULL;
+  END IF;
+  INSERT INTO public.reminder (list_id, section, title, notes, links, tags, priority, flagged, parent_reminder_id,
+    due_date, due_time, alerts, recurrence, daily_summary, created_by_id, assignee_id)
+  VALUES (completed.list_id, completed.section, completed.title, completed.notes, completed.links, completed.tags,
+    completed.priority, completed.flagged, completed.parent_reminder_id, next_due, completed.due_time,
+    public.reminder_shifted_alerts(completed.alerts, next_due - completed.due_date), completed.recurrence,
+    completed.daily_summary, completed.created_by_id, completed.assignee_id)
+  RETURNING reminder.id INTO next_id;
+  PERFORM public.reminder_sync_talk_alerts(next_id);
+  RETURN next_id;
+END
+$$;
+
+-- Move a daily summary to its next day once an alert of its current day was delivered or dropped, so a day that could
+-- not be sent does not stop the days after it. Only an alert of the summary's current day moves it: the application
+-- gives that alert's idempotency key, so a redelivery, or another recipient's alert for the same day, does not move it
+-- again. A summary whose recurrence has ended is completed. It returns whether it moved or ended the summary.
+CREATE OR REPLACE FUNCTION public.reminder_advance_daily_summary(target_reminder_id uuid, ended_idempotency_key text,
+  recipients jsonb, recipient_today date)
+RETURNS boolean
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  summary public.reminder%ROWTYPE;
+  next_due date;
+BEGIN
+  SELECT * INTO summary FROM public.reminder
+  WHERE reminder.id = target_reminder_id AND reminder.daily_summary AND reminder.completed_at IS NULL
+  FOR UPDATE;
+  IF summary.id IS NULL OR ended_idempotency_key NOT IN (
+    SELECT alert.idempotency_key FROM public.reminder_scheduled_alerts(summary.id, recipients) alert)
+  THEN
+    RETURN false;
+  END IF;
+  next_due := public.reminder_next_due(summary.due_date, summary.recurrence,
+    COALESCE(recipient_today, summary.due_date + 1));
+  IF next_due IS NULL THEN
+    UPDATE public.reminder SET completed_at = pg_catalog.now() WHERE reminder.id = summary.id;
+    RETURN true;
+  END IF;
+  UPDATE public.reminder
+  SET due_date = next_due, alerts = public.reminder_shifted_alerts(summary.alerts, next_due - summary.due_date)
+  WHERE reminder.id = summary.id;
+  RETURN true;
+END
+$$;
+
+-- Erase a person: the lists they own go with their reminders, they stop being the assignee anywhere, and the
+-- WHEN_TALKING alerts they set, or that wait for them, go. It returns how many lists went.
+CREATE OR REPLACE FUNCTION public.reminder_erase_person(erased_person_id uuid)
+RETURNS integer
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  lists integer;
+BEGIN
+  DELETE FROM public.reminder_talk_alert
+  WHERE recipient_id = erased_person_id OR target_person_id = erased_person_id;
+  UPDATE public.reminder SET assignee_id = NULL WHERE assignee_id = erased_person_id;
+  UPDATE public.reminder
+  SET alerts = COALESCE((SELECT jsonb_agg(alert.value ORDER BY alert.ordinality)
+      FROM jsonb_array_elements(reminder.alerts) WITH ORDINALITY AS alert(value, ordinality)
+      WHERE NOT (alert.value ->> 'kind' = 'WHEN_TALKING'
+        AND (reminder.created_by_id = erased_person_id OR alert.value ->> 'targetPersonId' = erased_person_id::text))),
+    '[]'::jsonb)
+  WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(reminder.alerts) AS alert(value)
+    WHERE alert.value ->> 'kind' = 'WHEN_TALKING'
+      AND (reminder.created_by_id = erased_person_id OR alert.value ->> 'targetPersonId' = erased_person_id::text));
+  UPDATE public.reminder SET created_by_id = NULL WHERE created_by_id = erased_person_id;
+  DELETE FROM public.reminder_list WHERE owner_kind = 'PERSON' AND owner_id = erased_person_id;
+  GET DIAGNOSTICS lists = ROW_COUNT;
+  RETURN lists;
+END
+$$;
+
+GRANT EXECUTE ON FUNCTION public.reminder_recurrence_is_valid(jsonb), public.reminder_next_due(date, jsonb, date),
+  public.reminder_shifted_alerts(jsonb, integer), public.reminder_desired_talk_alerts(uuid),
+  public.reminder_sync_talk_alerts(uuid), public.reminder_talk_alerts_waiting(uuid, uuid),
+  public.reminder_scheduled_alerts(uuid, jsonb), public.reminder_alerts_due(timestamp with time zone,
+    timestamp with time zone, jsonb), public.reminder_complete_occurrence(uuid, date),
+  public.reminder_advance_daily_summary(uuid, text, jsonb, date), public.reminder_erase_person(uuid)
+  TO reminders_runtime;

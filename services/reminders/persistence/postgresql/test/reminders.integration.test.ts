@@ -1,0 +1,514 @@
+import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import type { Reminder as ReminderType } from "../../../src/domain/entities/reminder/reminder.ts";
+import { Reminder } from "../../../src/domain/entities/reminder/reminder.ts";
+import type {
+  ReminderOwner,
+  ReminderRecipient,
+  ReminderScope,
+} from "../../../src/domain/repositories/reminder/i-reminder-repository.ts";
+import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
+import { PostgreSqlReminders } from "../../../src/infrastructure/postgresql/reminder/postgresql-reminders.ts";
+import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
+
+type ReminderContent = Parameters<ReminderType["edit"]>[1];
+
+interface CountRow
+{
+  readonly count: string;
+}
+
+interface NextDueRow
+{
+  readonly next: string | null;
+}
+
+let environment: DatabaseEnvironment;
+let admin: pg.Pool;
+let database: Kysely<DB>;
+let reminders: PostgreSqlReminders;
+
+const scope: ReminderScope = { applicationId: randomUUID(), tenantId: randomUUID() };
+const otherTenant: ReminderScope = { applicationId: scope.applicationId, tenantId: randomUUID() };
+const personId = randomUUID();
+const memberId = randomUUID();
+const groupId = randomUUID();
+const person: ReminderOwner = { id: personId, kind: "PERSON" };
+const group: ReminderOwner = { id: groupId, kind: "GROUP" };
+const created = "2026-12-19T12:00:00.000Z";
+
+/** The people the application says an alert reaches, each in their own time zone. */
+const recipients: readonly ReminderRecipient[] = [
+  { ownerId: personId, recipientId: personId, timeZone: "America/Sao_Paulo" },
+  { ownerId: groupId, recipientId: personId, timeZone: "America/Sao_Paulo" },
+  { ownerId: groupId, recipientId: memberId, timeZone: "Europe/Lisbon" },
+];
+
+function content(overrides: Partial<ReminderContent> = {}): ReminderContent
+{
+  return {
+    title: "Levar o carro na oficina",
+    notes: null,
+    section: null,
+    links: [],
+    tags: [],
+    priority: null,
+    flagged: false,
+    parentReminderId: null,
+    dueDate: "2999-01-05",
+    dueTime: "09:00",
+    alerts: [{ kind: "AT", at: "2999-01-05T09:00", insistUntilConfirmed: false }],
+    recurrence: null,
+    dailySummary: false,
+    assigneeId: null,
+    ...overrides,
+  };
+}
+
+async function save(
+  owner: ReminderOwner,
+  overrides: Partial<ReminderContent> = {},
+  where: ReminderScope = scope,
+  name = "Lembretes",
+): Promise<ReminderType>
+{
+  const list = await reminders.listNamed(where, owner, name);
+  return reminders.save(where, [owner], Reminder.create(list.id, content(overrides), personId, created));
+}
+
+const wide = { start: "2999-01-01T00:00:00Z", end: "2999-02-01T00:00:00Z" };
+
+beforeAll(async () =>
+{
+  environment = await startDatabaseEnvironment();
+  admin = new pg.Pool({ connectionString: environment.connectionUrl("reminders_owner") });
+  database = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("reminders") }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  reminders = new PostgreSqlReminders(database);
+}, 300000);
+
+afterAll(async () =>
+{
+  await database.destroy();
+  await admin.end();
+  await environment.stop();
+}, 300000);
+
+it("shows each owner its lists, names a list once whatever its letters, and nothing to another tenant", async () =>
+{
+  await reminders.listNamed(scope, person, "Casa");
+  const shopping = await reminders.listNamed(scope, group, "Compras");
+  expect((await reminders.listNamed(scope, group, " compras ")).id).toBe(shopping.id);
+  expect((await reminders.lists(scope, [person, group])).map((list) => list.name)).toEqual(
+    expect.arrayContaining(["Casa", "Compras"]),
+  );
+  expect((await reminders.lists(scope, [group])).map((list) => list.name)).toEqual(["Compras"]);
+  expect(await reminders.lists(scope, [])).toEqual([]);
+  expect(await reminders.lists(otherTenant, [person, group])).toEqual([]);
+  expect(await reminders.lists({ ...scope, applicationId: randomUUID() }, [person, group])).toEqual([]);
+});
+
+it("hides a Reminder from another owner and another tenant, and refuses their changes", async () =>
+{
+  const reminder = await save(person, { title: "Só minha" });
+  expect((await reminders.read(scope, [person], reminder.id))?.reminder.title).toBe("Só minha");
+  expect(await reminders.read(scope, [group], reminder.id)).toBeNull();
+  expect(await reminders.read(otherTenant, [person], reminder.id)).toBeNull();
+  await expect(reminders.save(scope, [group], reminder.edit(reminder.listId, content({ title: "Invadida" }))))
+    .rejects.toThrow();
+  await expect(reminders.complete(scope, [group], reminder.id, "2026-12-19")).rejects.toThrow();
+  await expect(reminders.delete(otherTenant, [person], reminder.id)).rejects.toThrow();
+  expect((await reminders.read(scope, [person], reminder.id))?.reminder.completedAt).toBeNull();
+});
+
+it("keeps rows invisible to a transaction that names no tenant", async () =>
+{
+  await save(person, { title: "Escopo" });
+  const count = await database.selectFrom("reminder").select(({ fn }) => fn.countAll<string>().as("count"))
+    .executeTakeFirstOrThrow();
+  expect(Number(count.count)).toBe(0);
+  const forced = await admin.query<CountRow>("SELECT count(*) FROM public.reminder");
+  expect(Number(forced.rows[0]?.count)).toBeGreaterThan(0);
+});
+
+it("says a timed alert falls at its local moment in each recipient's time zone, with a stable key", async () =>
+{
+  const reminder = await save(person, {
+    alerts: [{ kind: "AT", at: "2999-01-05T09:00", insistUntilConfirmed: true }],
+  });
+  const [alert] = (await reminders.alertsDue(scope, [person], wide, recipients)).filter((item) =>
+    item.reminderId === reminder.id
+  );
+  expect(alert?.dueAt).toBe("2999-01-05T12:00:00.000Z");
+  expect(alert?.insistUntilConfirmed).toBe(true);
+  expect(alert?.recipientId).toBe(personId);
+  expect(alert?.idempotencyKey).toBe(`reminder-alert:${reminder.id}:0:${personId}:2999-01-05T12:00:00Z`);
+  const again = await reminders.alertsDue(scope, [person], wide, recipients);
+  expect(again.filter((item) => item.reminderId === reminder.id)).toEqual([alert]);
+});
+
+it("alerts every member of a group's list in their own time zone, and only the assignee when it has one", async () =>
+{
+  const shared = await save(
+    group,
+    {
+      dueDate: "2999-02-10",
+      alerts: [{ kind: "AT", at: "2999-02-10T09:00", insistUntilConfirmed: false }],
+    },
+    scope,
+    "Compras",
+  );
+  const window = { start: "2999-02-01T00:00:00Z", end: "2999-03-01T00:00:00Z" };
+  const everyone = (await reminders.alertsDue(scope, [group], window, recipients))
+    .filter((item) => item.reminderId === shared.id);
+  expect(everyone.map((item) => [item.recipientId, item.dueAt]).sort()).toEqual([
+    [memberId, "2999-02-10T09:00:00.000Z"],
+    [personId, "2999-02-10T12:00:00.000Z"],
+  ].sort());
+  await reminders.save(
+    scope,
+    [group],
+    shared.edit(
+      shared.listId,
+      content({
+        dueDate: "2999-02-10",
+        alerts: [{ kind: "AT", at: "2999-02-10T09:00", insistUntilConfirmed: false }],
+        assigneeId: memberId,
+      }),
+    ),
+  );
+  const assigned = (await reminders.alertsDue(scope, [group], window, recipients))
+    .filter((item) => item.reminderId === shared.id);
+  expect(assigned.map((item) => item.recipientId)).toEqual([memberId]);
+});
+
+it("alerts at 9:00 of the day before a due day with no time, and a window excludes its end", async () =>
+{
+  const reminder = await save(person, {
+    dueDate: "2999-03-10",
+    dueTime: null,
+    alerts: [{ kind: "BEFORE_DUE", offsetMinutes: 1440, insistUntilConfirmed: false }],
+  });
+  const from = "2999-03-09T12:00:00.000Z";
+  const due = await reminders.alertsDue(
+    scope,
+    [person],
+    { start: from, end: "2999-03-09T12:00:01Z" },
+    recipients,
+  );
+  expect(due.filter((item) => item.reminderId === reminder.id).map((item) => item.dueAt)).toEqual([from]);
+  const ended = await reminders.alertsDue(
+    scope,
+    [person],
+    { start: "2999-03-09T11:00:00Z", end: from },
+    recipients,
+  );
+  expect(ended.filter((item) => item.reminderId === reminder.id)).toEqual([]);
+});
+
+it("moves an alert before a timed due moment by its offset", async () =>
+{
+  const reminder = await save(person, {
+    dueDate: "2999-04-10",
+    dueTime: "15:30",
+    alerts: [{ kind: "BEFORE_DUE", offsetMinutes: 90, insistUntilConfirmed: false }],
+  });
+  const due = await reminders.alertsDue(scope, [person], {
+    start: "2999-04-01T00:00:00Z",
+    end: "2999-05-01T00:00:00Z",
+  }, recipients);
+  expect(due.find((item) => item.reminderId === reminder.id)?.dueAt).toBe("2999-04-10T17:00:00.000Z");
+});
+
+it("says no alert for a completed Reminder, and completing it again changes nothing", async () =>
+{
+  const reminder = await save(person, {
+    dueDate: "2999-05-10",
+    alerts: [{ kind: "AT", at: "2999-05-10T09:00", insistUntilConfirmed: false }],
+  });
+  const first = await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  expect(first.reminder.completedAt).not.toBeNull();
+  expect(first.next).toBeNull();
+  const second = await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  expect(second.reminder.completedAt).toBe(first.reminder.completedAt);
+  const due = await reminders.alertsDue(scope, [person], {
+    start: "2999-05-01T00:00:00Z",
+    end: "2999-06-01T00:00:00Z",
+  }, recipients);
+  expect(due.filter((item) => item.reminderId === reminder.id)).toEqual([]);
+});
+
+it("completes one occurrence of a recurring Reminder and creates the next once, with its alerts moved", async () =>
+{
+  const reminder = await save(person, {
+    dueDate: "2999-06-01",
+    alerts: [{ kind: "AT", at: "2999-06-01T08:00", insistUntilConfirmed: false }],
+    recurrence: { frequency: "WEEKLY", interval: 1 },
+    assigneeId: personId,
+  });
+  const done = await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  expect(done.next?.dueDate).toBe("2999-06-08");
+  expect(done.next?.alerts[0]?.at).toBe("2999-06-08T08:00");
+  expect(done.next?.assigneeId).toBe(personId);
+  await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  const open = await reminders.find(scope, [person], { status: "OPEN", text: "oficina" }, 100);
+  expect(open.filter((entry) => entry.reminder.dueDate === "2999-06-08")).toHaveLength(1);
+});
+
+it("follows an occurrence completed late with the first one still to come, and ends the series at its end", async () =>
+{
+  const reminder = await save(person, {
+    dueDate: "2999-07-01",
+    alerts: [],
+    recurrence: { frequency: "DAILY", interval: 1, until: "2999-07-10" },
+  });
+  const late = await reminders.complete(scope, [person], reminder.id, "2999-07-05");
+  expect(late.next?.dueDate).toBe("2999-07-05");
+  if (late.next === null) throw new Error("The next occurrence is missing");
+  const last = await reminders.complete(scope, [person], late.next.id, "2999-07-10");
+  expect(last.next?.dueDate).toBe("2999-07-10");
+  if (last.next === null) throw new Error("The next occurrence is missing");
+  expect((await reminders.complete(scope, [person], last.next.id, "2999-07-11")).next).toBeNull();
+});
+
+it("refuses a malformed recurrence, a recurrence without a due date and a daily summary that does not repeat", async () =>
+{
+  await expect(save(person, { recurrence: { frequency: "DAILY", interval: 0 } })).rejects.toThrow();
+  await expect(
+    save(person, {
+      dueDate: null,
+      dueTime: null,
+      alerts: [],
+      recurrence: { frequency: "DAILY", interval: 1 },
+    }),
+  )
+    .rejects.toThrow();
+  await expect(save(person, { dailySummary: true })).rejects.toThrow();
+  await expect(
+    admin.query(
+      "SELECT public.reminder_recurrence_is_valid('{\"frequency\":\"DAILY\",\"interval\":1,\"weekdays\":[1]}')",
+    ),
+  )
+    .resolves.toMatchObject({ rows: [{ reminder_recurrence_is_valid: false }] });
+});
+
+it("computes the next occurrence of each recurrence, from its own day and never before the earliest day", async () =>
+{
+  const nextDue = async (due: string, recurrence: unknown, earliest: string): Promise<string | null> =>
+    (await admin.query<NextDueRow>(
+      "SELECT public.reminder_next_due($1::date, $2::jsonb, $3::date)::text AS next",
+      [due, JSON.stringify(recurrence), earliest],
+    )).rows[0]?.next ?? null;
+  const daily = { frequency: "DAILY", interval: 1 };
+  expect(await nextDue("2027-01-10", daily, "2027-01-10")).toBe("2027-01-11");
+  expect(await nextDue("2027-01-10", { frequency: "DAILY", interval: 3 }, "2027-01-10")).toBe("2027-01-13");
+  expect(await nextDue("2027-01-10", { frequency: "WEEKLY", interval: 2 }, "2027-01-10")).toBe("2027-01-24");
+  // Mondays, Wednesdays and Fridays: 11 January 2027 is a Monday.
+  const weekdays = { frequency: "WEEKLY", interval: 1, weekdays: [5, 1, 3] };
+  expect(await nextDue("2027-01-11", weekdays, "2027-01-11")).toBe("2027-01-13");
+  expect(await nextDue("2027-01-15", weekdays, "2027-01-15")).toBe("2027-01-18");
+  expect(await nextDue("2027-01-15", { ...weekdays, interval: 2 }, "2027-01-15")).toBe("2027-01-25");
+  expect(await nextDue("2027-01-10", { frequency: "MONTHLY", interval: 6 }, "2027-01-10")).toBe("2027-07-10");
+  expect(await nextDue("2027-01-31", { frequency: "MONTHLY", interval: 1 }, "2027-01-31")).toBe("2027-02-28");
+  expect(await nextDue("2028-02-29", { frequency: "YEARLY", interval: 1 }, "2028-02-29")).toBe("2029-02-28");
+  // The end is the last day it may repeat on.
+  expect(
+    await nextDue("2027-01-10", { frequency: "MONTHLY", interval: 1, until: "2027-02-10" }, "2027-01-10"),
+  )
+    .toBe("2027-02-10");
+  expect(
+    await nextDue("2027-01-10", { frequency: "MONTHLY", interval: 1, until: "2027-02-09" }, "2027-01-10"),
+  )
+    .toBeNull();
+  // Completed late, the next occurrence is the first one still to come, counted from the late one's day.
+  expect(await nextDue("2026-01-10", { frequency: "MONTHLY", interval: 6 }, "2027-03-01")).toBe("2027-07-10");
+  expect(await nextDue("2026-12-01", daily, "2026-12-19")).toBe("2026-12-19");
+  expect(
+    await nextDue("2026-01-10", { frequency: "MONTHLY", interval: 6, until: "2026-12-31" }, "2027-03-01"),
+  )
+    .toBeNull();
+});
+
+it("deletes a Reminder with its subtasks, and refuses a subtask on another list", async () =>
+{
+  const parent = await save(person, { title: "Mudança" });
+  const sub = await reminders.save(
+    scope,
+    [person],
+    Reminder.create(
+      parent.listId,
+      content({ title: "Caixas", parentReminderId: parent.id }),
+      personId,
+      created,
+    ),
+  );
+  const other = await reminders.listNamed(scope, person, "Outra");
+  await expect(
+    reminders.save(
+      scope,
+      [person],
+      Reminder.create(other.id, content({ parentReminderId: parent.id }), personId, created),
+    ),
+  )
+    .rejects.toThrow();
+  await reminders.delete(scope, [person], parent.id);
+  expect(await reminders.read(scope, [person], parent.id)).toBeNull();
+  expect(await reminders.read(scope, [person], sub.id)).toBeNull();
+});
+
+it("finds a day's open Reminders, the late ones and the undated ones together", async () =>
+{
+  const list = await reminders.listNamed(scope, person, "Resumo");
+  const make = (title: string, dueDate: string | null) =>
+    reminders.save(
+      scope,
+      [person],
+      Reminder.create(list.id, content({ title, dueDate, dueTime: null, alerts: [] }), personId, created),
+    );
+  await Promise.all([
+    make("atrasado", "2998-12-30"),
+    make("hoje", "2999-01-02"),
+    make("depois", "2999-01-20"),
+    make("sem data", null),
+  ]);
+  const found = await reminders.find(scope, [person], {
+    listId: list.id,
+    status: "OPEN",
+    dueTo: "2999-01-02",
+    includeUndated: true,
+  }, 10);
+  expect(found.map((entry) => entry.reminder.title).sort()).toEqual(["atrasado", "hoje", "sem data"]);
+  expect(await reminders.find(scope, [person], { listId: list.id, status: "OPEN" }, 2)).toHaveLength(2);
+  expect(() => reminders.find(scope, [person], { status: "ALL" }, 0)).toThrow();
+});
+
+it("keeps a WHEN_TALKING alert's definition and lists it for the one talked with, once set and not after completion", async () =>
+{
+  const target = randomUUID();
+  const reminder = await save(person, {
+    dueDate: null,
+    dueTime: null,
+    alerts: [{
+      kind: "WHEN_TALKING",
+      targetPersonId: target,
+      targetName: "Carlos",
+      insistUntilConfirmed: false,
+    }],
+  });
+  const waiting = await reminders.talkAlertsWaiting(scope, [person], { personId: target, providerId: null });
+  expect(waiting).toEqual([{
+    reminderId: reminder.id,
+    alertIndex: 0,
+    recipientId: personId,
+    idempotencyKey: `reminder-talk:${reminder.id}:0:${personId}:${target}`,
+  }]);
+  expect(await reminders.talkAlertsWaiting(scope, [person], { personId: randomUUID(), providerId: null }))
+    .toEqual([]);
+  expect(await reminders.talkAlertsWaiting(otherTenant, [person], { personId: target, providerId: null }))
+    .toEqual([]);
+  await reminders.complete(scope, [person], reminder.id, "2026-12-19");
+  expect(await reminders.talkAlertsWaiting(scope, [person], { personId: target, providerId: null })).toEqual(
+    [],
+  );
+});
+
+it("moves a daily summary to its next day once its alert ended, and never for another alert's key", async () =>
+{
+  const summary = await save(person, {
+    dueDate: "2999-08-01",
+    dueTime: null,
+    alerts: [{ kind: "AT", at: "2999-08-01T07:00", insistUntilConfirmed: false }],
+    recurrence: { frequency: "DAILY", interval: 1 },
+    dailySummary: true,
+  });
+  const window = { start: "2999-08-01T00:00:00Z", end: "2999-08-02T00:00:00Z" };
+  const [alert] = (await reminders.alertsDue(scope, [person], window, recipients)).filter((item) =>
+    item.reminderId === summary.id
+  );
+  if (alert === undefined) throw new Error("The summary's alert is missing");
+  expect(
+    await reminders.advanceDailySummary(scope, [person], summary.id, "other-key", recipients, "2999-08-01"),
+  ).toBe(false);
+  expect(
+    await reminders.advanceDailySummary(
+      scope,
+      [person],
+      summary.id,
+      alert.idempotencyKey,
+      recipients,
+      "2999-08-01",
+    ),
+  ).toBe(true);
+  expect((await reminders.read(scope, [person], summary.id))?.reminder.dueDate).toBe("2999-08-02");
+  expect(
+    await reminders.advanceDailySummary(
+      scope,
+      [person],
+      summary.id,
+      alert.idempotencyKey,
+      recipients,
+      "2999-08-01",
+    ),
+  ).toBe(false);
+});
+
+it("erases a person: their lists, their assignments and the talk alerts they set or wait for, and no one else's", async () =>
+{
+  const erased = randomUUID();
+  const kept = randomUUID();
+  const own: ReminderOwner = { id: erased, kind: "PERSON" };
+  const shared = await save(
+    group,
+    { title: "Do grupo", assigneeId: erased, alerts: [], dueDate: null, dueTime: null },
+    scope,
+    "Grupo apagar",
+  );
+  const mine = await save(
+    own,
+    { title: "Da pessoa apagada", alerts: [], dueDate: null, dueTime: null },
+    scope,
+    "Dela",
+  );
+  await reminders.listNamed(scope, { id: kept, kind: "PERSON" }, "Dele");
+  const talkAbout = await save(
+    { id: kept, kind: "PERSON" },
+    {
+      dueDate: null,
+      dueTime: null,
+      alerts: [{
+        kind: "WHEN_TALKING",
+        targetPersonId: erased,
+        targetName: "Apagada",
+        insistUntilConfirmed: false,
+      }],
+    },
+    scope,
+    "Dele",
+  );
+  expect(
+    await reminders.talkAlertsWaiting(scope, [{ id: kept, kind: "PERSON" }], {
+      personId: erased,
+      providerId: null,
+    }),
+  ).toHaveLength(1);
+  expect(await reminders.erasePerson(otherTenant, erased)).toBe(0);
+  expect((await reminders.read(scope, [own], mine.id))?.reminder.id).toBe(mine.id);
+  expect(await reminders.erasePerson(scope, erased)).toBe(1);
+  expect(await reminders.read(scope, [own], mine.id)).toBeNull();
+  expect((await reminders.read(scope, [group], shared.id))?.reminder.assigneeId).toBeNull();
+  expect(
+    await reminders.talkAlertsWaiting(scope, [{ id: kept, kind: "PERSON" }], {
+      personId: erased,
+      providerId: null,
+    }),
+  ).toEqual([]);
+  const survivor = (await reminders.read(scope, [{ id: kept, kind: "PERSON" }], talkAbout.id))?.reminder;
+  expect(survivor?.alerts).toEqual([]);
+  expect(await reminders.erasePerson(scope, erased)).toBe(0);
+});

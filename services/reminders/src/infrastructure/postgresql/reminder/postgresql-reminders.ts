@@ -1,0 +1,443 @@
+import { type Kysely, sql } from "kysely";
+import { ReminderList } from "../../../domain/entities/reminder/reminder-list.ts";
+import { Reminder } from "../../../domain/entities/reminder/reminder.ts";
+import type {
+  CompletedReminder,
+  IReminderRepository,
+  ReminderAlert,
+  ReminderEntry,
+  ReminderFilter,
+  ReminderOwner,
+  ReminderRecipient,
+  ReminderScope,
+  ReminderTalkAlert,
+  ReminderTalkTarget,
+  ReminderWindow,
+} from "../../../domain/repositories/reminder/i-reminder-repository.ts";
+import type { DB } from "../generated/database.ts";
+import { inScope } from "../tenant-transaction.ts";
+
+/** A Reminder with its list as one query returns them; dates and times are read as the local text they are. */
+interface ReminderEntryRow
+{
+  readonly id: string;
+  readonly listId: string;
+  readonly section: string | null;
+  readonly title: string;
+  readonly notes: string | null;
+  readonly links: readonly string[];
+  readonly tags: readonly string[];
+  readonly priority: string | null;
+  readonly flagged: boolean;
+  readonly parentReminderId: string | null;
+  readonly dueDate: string | null;
+  readonly dueTime: string | null;
+  readonly alerts: unknown;
+  readonly recurrence: unknown;
+  readonly dailySummary: boolean;
+  readonly assigneeId: string | null;
+  readonly completedAt: Date | string | null;
+  readonly createdById: string | null;
+  readonly createdAt: Date | string;
+  readonly listName: string;
+  readonly listOwnerId: string;
+  readonly listOwnerKind: string;
+  readonly listSections: readonly string[];
+  readonly listCreatedAt: Date | string;
+}
+
+interface ReminderListRow
+{
+  readonly id: string;
+  readonly name: string;
+  readonly ownerId: string;
+  readonly ownerKind: string;
+  readonly sections: readonly string[];
+  readonly createdAt: Date | string;
+}
+
+interface NextOccurrenceRow
+{
+  readonly nextId: string | null;
+}
+
+interface AlertRow
+{
+  readonly reminderId: string;
+  readonly recipientId: string;
+  readonly dueAt: Date | string;
+  readonly insistUntilConfirmed: boolean;
+  readonly idempotencyKey: string;
+}
+
+interface TalkAlertRow
+{
+  readonly reminderId: string;
+  readonly alertIndex: number;
+  readonly recipientId: string;
+  readonly idempotencyKey: string;
+}
+
+interface AdvancedRow
+{
+  readonly advanced: boolean;
+}
+
+interface ErasedRow
+{
+  readonly lists: number;
+}
+
+function instant(value: Date | string): string
+{
+  return new Date(value).toISOString();
+}
+
+function listOf(row: ReminderListRow): ReminderList
+{
+  return new ReminderList({
+    id: row.id,
+    name: row.name,
+    ownerId: row.ownerId,
+    ownerKind: row.ownerKind,
+    sections: row.sections,
+    createdAt: instant(row.createdAt),
+  });
+}
+
+function reminderEntry(row: ReminderEntryRow): ReminderEntry
+{
+  return {
+    reminder: new Reminder({
+      id: row.id,
+      listId: row.listId,
+      section: row.section,
+      title: row.title,
+      notes: row.notes,
+      links: row.links,
+      tags: row.tags,
+      priority: row.priority,
+      flagged: row.flagged,
+      parentReminderId: row.parentReminderId,
+      dueDate: row.dueDate,
+      dueTime: row.dueTime,
+      alerts: row.alerts,
+      recurrence: row.recurrence,
+      dailySummary: row.dailySummary,
+      assigneeId: row.assigneeId,
+      completedAt: row.completedAt === null ? null : instant(row.completedAt),
+      createdById: row.createdById,
+      createdAt: instant(row.createdAt),
+    }),
+    list: listOf({
+      id: row.listId,
+      name: row.listName,
+      ownerId: row.listOwnerId,
+      ownerKind: row.listOwnerKind,
+      sections: row.listSections,
+      createdAt: row.listCreatedAt,
+    }),
+  };
+}
+
+function ownerIds(owners: readonly ReminderOwner[]): string[]
+{
+  return owners.map((owner) => owner.id);
+}
+
+export class PostgreSqlReminders implements IReminderRepository
+{
+  constructor(private readonly database: Kysely<DB>)
+  {}
+
+  lists(scope: ReminderScope, owners: readonly ReminderOwner[]): Promise<readonly ReminderList[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const rows = await this.listRows(transaction).where(
+        "list.ownerId",
+        "in",
+        ownerIds(owners).concat(nobody),
+      )
+        .orderBy("list.ownerKind", "desc").orderBy(sql`lower(list.name)`).orderBy("list.id").execute();
+      return rows.map(listOf);
+    });
+  }
+
+  listNamed(scope: ReminderScope, owner: ReminderOwner, name: string): Promise<ReminderList>
+  {
+    const trimmed = name.trim();
+    if (trimmed.length === 0) throw new Error("A Reminder list needs a name");
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await sql`INSERT INTO public.reminder_list (name, owner_id, owner_kind)
+        VALUES (${trimmed}, ${owner.id}, ${owner.kind}) ON CONFLICT DO NOTHING`.execute(transaction);
+      const row = await this.listRows(transaction).where("list.ownerId", "=", owner.id)
+        .where(sql<boolean>`lower(list.name) = lower(${trimmed})`).executeTakeFirst();
+      if (row === undefined) throw new Error("The Reminder list is not available");
+      return listOf(row);
+    });
+  }
+
+  save(scope: ReminderScope, owners: readonly ReminderOwner[], reminder: Reminder): Promise<Reminder>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const list = await this.listRows(transaction).where("list.id", "=", reminder.listId)
+        .where("list.ownerId", "in", ownerIds(owners).concat(nobody)).executeTakeFirst();
+      if (list === undefined) throw new Error("The Reminder list is not available to these owners");
+      const previous = await this.readRow(transaction, reminder.id, owners);
+      if (previous === undefined)
+      {
+        const existing = await transaction.selectFrom("reminder").select("id").where("id", "=", reminder.id)
+          .executeTakeFirst();
+        if (existing !== undefined) throw new Error("The Reminder is not available to these owners");
+      }
+      if (reminder.parentReminderId !== null)
+      {
+        const parent = await this.readRow(transaction, reminder.parentReminderId, owners);
+        if (parent === undefined || parent.listId !== reminder.listId)
+        {
+          throw new Error("A subtask belongs to a Reminder on the same list");
+        }
+      }
+      const state = reminder.toJSON();
+      const { id: _id, createdAt: _createdAt, createdById: _author, ...changes } = state;
+      const columns = {
+        ...changes,
+        links: [...changes.links],
+        tags: [...changes.tags],
+        alerts: JSON.stringify(changes.alerts),
+        recurrence: changes.recurrence === null ? null : JSON.stringify(changes.recurrence),
+      };
+      await transaction.insertInto("reminder").values({
+        ...columns,
+        id: state.id,
+        createdAt: state.createdAt,
+        createdById: state.createdById,
+      }).onConflict((conflict) => conflict.column("id").doUpdateSet(columns)).execute();
+      await sql`SELECT public.reminder_sync_talk_alerts(${reminder.id})`.execute(transaction);
+      const saved = await this.readRow(transaction, reminder.id, owners);
+      if (saved === undefined) throw new Error("The saved Reminder is not available");
+      return reminderEntry(saved).reminder;
+    });
+  }
+
+  read(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderId: string,
+  ): Promise<ReminderEntry | null>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const row = await this.readRow(transaction, reminderId, owners);
+      return row === undefined ? null : reminderEntry(row);
+    });
+  }
+
+  complete(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderId: string,
+    completerToday: string,
+  ): Promise<CompletedReminder>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      if (await this.readRow(transaction, reminderId, owners) === undefined)
+      {
+        throw new Error("The Reminder is not available to these owners");
+      }
+      const completion = await sql<NextOccurrenceRow>`SELECT
+        public.reminder_complete_occurrence(${reminderId}, ${completerToday}::date) AS "nextId"`
+        .execute(transaction);
+      const nextId = completion.rows[0]?.nextId ?? null;
+      const row = await this.readRow(transaction, reminderId, owners);
+      if (row === undefined) throw new Error("The completed Reminder is not available");
+      const next = nextId === null ? undefined : await this.readRow(transaction, nextId, owners);
+      if (next === undefined && nextId !== null) throw new Error("The next occurrence is not available");
+      return {
+        reminder: reminderEntry(row).reminder,
+        next: next === undefined ? null : reminderEntry(next).reminder,
+      };
+    });
+  }
+
+  delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      if (await this.readRow(transaction, reminderId, owners) === undefined)
+      {
+        throw new Error("The Reminder is not available to these owners");
+      }
+      await transaction.deleteFrom("reminder").where("id", "=", reminderId).execute();
+    });
+  }
+
+  find(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    filter: ReminderFilter,
+    limit: number,
+  ): Promise<readonly ReminderEntry[]>
+  {
+    if (!Number.isInteger(limit) || limit <= 0)
+    {
+      throw new Error("Reminder query limit must be a positive integer");
+    }
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const text = filter.text?.trim();
+      const undated = filter.includeUndated === true ? sql`reminder.due_date IS NULL` : sql`false`;
+      const rows = await this.entryRows(transaction)
+        .where("list.ownerId", "in", ownerIds(owners).concat(nobody))
+        .$if(filter.listId !== undefined, (query) => query.where("reminder.listId", "=", filter.listId ?? ""))
+        .$if(filter.status === "OPEN", (query) => query.where("reminder.completedAt", "is", null))
+        .$if(filter.status === "COMPLETED", (query) => query.where("reminder.completedAt", "is not", null))
+        .$if(
+          filter.dueFrom !== undefined,
+          (query) => query.where(sql<boolean>`(reminder.due_date >= ${filter.dueFrom}::date OR ${undated})`),
+        )
+        .$if(
+          filter.dueTo !== undefined,
+          (query) => query.where(sql<boolean>`(reminder.due_date <= ${filter.dueTo}::date OR ${undated})`),
+        )
+        .$if(
+          text !== undefined && text.length > 0,
+          (query) =>
+            query.where(
+              sql<boolean>`(reminder.title ILIKE ${`%${text ?? ""}%`} OR reminder.notes ILIKE ${`%${
+                text ?? ""
+              }%`})`,
+            ),
+        )
+        .orderBy(sql`reminder.completed_at IS NOT NULL`).orderBy(sql`reminder.due_date NULLS LAST`)
+        .orderBy(sql`reminder.due_time NULLS LAST`).orderBy("reminder.createdAt").orderBy("reminder.id")
+        .limit(limit).execute();
+      return rows.map(reminderEntry);
+    });
+  }
+
+  alertsDue(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    window: ReminderWindow,
+    recipients: readonly ReminderRecipient[],
+  ): Promise<readonly ReminderAlert[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<AlertRow>`SELECT alert.reminder_id AS "reminderId",
+          alert.recipient_id AS "recipientId", alert.due_at AS "dueAt",
+          alert.insist_until_confirmed AS "insistUntilConfirmed", alert.idempotency_key AS "idempotencyKey"
+        FROM public.reminder_alerts_due(${window.start}::timestamptz, ${window.end}::timestamptz,
+          ${JSON.stringify(recipients)}::jsonb) alert
+        JOIN public.reminder ON reminder.id = alert.reminder_id
+        JOIN public.reminder_list list ON list.id = reminder.list_id
+        WHERE list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::uuid[])
+        ORDER BY alert.due_at, alert.reminder_id, alert.idempotency_key`.execute(transaction);
+      return rows.map((row) => ({ ...row, dueAt: instant(row.dueAt) }));
+    });
+  }
+
+  talkAlertsWaiting(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    target: ReminderTalkTarget,
+  ): Promise<readonly ReminderTalkAlert[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<TalkAlertRow>`SELECT waiting.reminder_id AS "reminderId",
+          waiting.alert_index AS "alertIndex", waiting.recipient_id AS "recipientId",
+          waiting.idempotency_key AS "idempotencyKey"
+        FROM public.reminder_talk_alerts_waiting(${target.personId}::uuid, ${target.providerId}::uuid) waiting
+        JOIN public.reminder ON reminder.id = waiting.reminder_id
+        JOIN public.reminder_list list ON list.id = reminder.list_id
+        WHERE list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::uuid[])`.execute(transaction);
+      return rows;
+    });
+  }
+
+  advanceDailySummary(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderId: string,
+    endedIdempotencyKey: string,
+    recipients: readonly ReminderRecipient[],
+    recipientToday: string,
+  ): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      if (await this.readRow(transaction, reminderId, owners) === undefined) return false;
+      const { rows } = await sql<AdvancedRow>`SELECT public.reminder_advance_daily_summary(${reminderId},
+        ${endedIdempotencyKey}, ${JSON.stringify(recipients)}::jsonb, ${recipientToday}::date) AS advanced`
+        .execute(transaction);
+      return rows[0]?.advanced === true;
+    });
+  }
+
+  erasePerson(scope: ReminderScope, personId: string): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ErasedRow>`SELECT public.reminder_erase_person(${personId}) AS lists`
+        .execute(transaction);
+      return rows[0]?.lists ?? 0;
+    });
+  }
+
+  private listRows(database: Kysely<DB>)
+  {
+    return database.selectFrom("reminderList as list")
+      .select(["list.id", "list.name", "list.ownerId", "list.ownerKind", "list.sections", "list.createdAt"]);
+  }
+
+  private entryRows(database: Kysely<DB>)
+  {
+    return database.selectFrom("reminder")
+      .innerJoin("reminderList as list", "list.id", "reminder.listId")
+      .select([
+        "reminder.id",
+        "reminder.listId",
+        "reminder.section",
+        "reminder.title",
+        "reminder.notes",
+        "reminder.links",
+        "reminder.tags",
+        "reminder.priority",
+        "reminder.flagged",
+        "reminder.parentReminderId",
+        sql<string | null>`to_char(reminder.due_date, 'YYYY-MM-DD')`.as("dueDate"),
+        sql<string | null>`to_char(reminder.due_time, 'HH24:MI')`.as("dueTime"),
+        "reminder.alerts",
+        "reminder.recurrence",
+        "reminder.dailySummary",
+        "reminder.assigneeId",
+        "reminder.completedAt",
+        "reminder.createdById",
+        "reminder.createdAt",
+        "list.name as listName",
+        "list.ownerId as listOwnerId",
+        "list.ownerKind as listOwnerKind",
+        "list.sections as listSections",
+        "list.createdAt as listCreatedAt",
+      ]);
+  }
+
+  private readRow(
+    database: Kysely<DB>,
+    reminderId: string,
+    owners: readonly ReminderOwner[],
+  ): Promise<ReminderEntryRow | undefined>
+  {
+    return this.entryRows(database).where("reminder.id", "=", reminderId)
+      .where("list.ownerId", "in", ownerIds(owners).concat(nobody)).executeTakeFirst();
+  }
+}
+
+/** An id no owner has, so that an empty list of owners sees nothing instead of failing as an empty IN. */
+const nobody = "00000000-0000-0000-0000-000000000000";
