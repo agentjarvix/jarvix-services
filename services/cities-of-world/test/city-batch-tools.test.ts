@@ -7,6 +7,10 @@ import type {
   ICityBatches,
   RegionView,
 } from "../src/domain/repositories/catalog/i-city-batches.ts";
+import type {
+  IRegionRepository,
+  RegionCityQuery,
+} from "../src/domain/repositories/catalog/i-region-repository.ts";
 import { createCitiesMcpServer } from "../src/infrastructure/mcp/cities-mcp-server.ts";
 import { maximumRegionIds } from "../src/infrastructure/mcp/city-batch-tools.ts";
 import type { ToolResultSize } from "../src/infrastructure/mcp/tool-result-size.ts";
@@ -44,13 +48,26 @@ const batches: ICityBatches = {
     );
   },
 };
+const searched: RegionCityQuery[] = [];
+const regions: Pick<IRegionRepository, "searchCities"> = {
+  searchCities: (query) =>
+  {
+    searched.push(query);
+    const candidates = Array.from({ length: query.city === "Springfield" ? 11 : 1 }, (_, index) => ({
+      regionId: `01900000-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
+      name: query.city,
+      subdivision: query.subdivision ?? null,
+    }));
+    return Promise.resolve(candidates);
+  },
+};
 const sizes: ToolResultSize[] = [];
 const clients: Client[] = [];
 
 async function connect(): Promise<Client>
 {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createCitiesMcpServer({ batches, log: (size) => sizes.push(size) }).connect(serverSide);
+  await createCitiesMcpServer({ batches, regions, log: (size) => sizes.push(size) }).connect(serverSide);
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(clientSide);
   clients.push(client);
@@ -61,6 +78,7 @@ afterEach(async () =>
 {
   await Promise.all(clients.splice(0).map((client) => client.close()));
   sizes.length = 0;
+  searched.length = 0;
   asked.length = 0;
 });
 
@@ -69,6 +87,7 @@ it("offers the three batch reads and logs the size of each result", async () =>
   const client = await connect();
   expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
     "classify_points",
+    "find_city",
     "read_boundaries",
     "read_regions",
   ]);
@@ -105,4 +124,33 @@ it("refuses a call over the limits, a region id that is not a uuid v7 and a poin
   ).toBe(true);
   expect(asked).toEqual([]);
   expect(sizes).toEqual([]);
+});
+
+it("finds the cities a place name may mean, without the state or country the caller leaves null", async () =>
+{
+  const client = await connect();
+  const one = await client.callTool({
+    name: "find_city",
+    arguments: { city: "Campinas", subdivision: "São Paulo", country: null },
+  });
+  expect(one.structuredContent).toEqual({
+    cities: [{
+      regionId: "01900000-0000-7000-8000-000000000100",
+      name: "Campinas",
+      subdivision: "São Paulo",
+    }],
+    narrowFirst: false,
+  });
+  expect(searched).toEqual([{ city: "Campinas", subdivision: "São Paulo" }]);
+  const many = await client.callTool({ name: "find_city", arguments: { city: "Springfield" } });
+  expect(many.structuredContent).toEqual({
+    cities: Array.from({ length: 10 }, (_, index) => ({
+      regionId: `01900000-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
+      name: "Springfield",
+      subdivision: null,
+    })),
+    narrowFirst: true,
+  });
+  expect(sizes.map((size) => size.tool)).toEqual(["find_city", "find_city"]);
+  expect((await client.callTool({ name: "find_city", arguments: { city: "   " } })).isError).toBe(true);
 });
