@@ -1,0 +1,132 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { FinanceScope } from "../../domain/repositories/finance/i-finance-repository.ts";
+import { ApplicationFinanceOperations } from "../../domain/services/finance/application-finance-operations.ts";
+import {
+  AccountOutputSchema,
+  CancelTransactionInputSchema,
+  CashbookOutputSchema,
+  ChangeSentTransactionInputSchema,
+  RefundTransactionInputSchema,
+  SaveTenantAccountInputSchema,
+  SaveTenantCashbookInputSchema,
+  SendTransactionInputSchema,
+  SentTransactionOutputSchema,
+  TransactionOutputSchema,
+} from "./finance-tool-schemas.ts";
+import type { FinanceToolDependencies } from "./finance-tools.ts";
+import { accountView, answered, cashbookView, cents, transactionView } from "./finance-views.ts";
+import { sized } from "./tool-result-size.ts";
+
+/**
+ * The tools only the application calls, at /mcp/application, to write in the tenant's own cashbook on nobody's behalf. No
+ * model is offered them, and they reach no cashbook of a person or of a group.
+ */
+export function registerApplicationFinanceTools(
+  server: McpServer,
+  scope: FinanceScope,
+  dependencies: FinanceToolDependencies,
+): void
+{
+  const { repository, log } = dependencies;
+  const operations = new ApplicationFinanceOperations(repository);
+
+  server.registerTool("save_tenant_cashbook", {
+    description: "Open the tenant's own cashbook in one currency, or get the one that already has that name.",
+    inputSchema: SaveTenantCashbookInputSchema,
+    outputSchema: CashbookOutputSchema,
+  }, (input) =>
+    sized(log, "save_tenant_cashbook", async () => ({
+      cashbook: cashbookView(await operations.saveCashbook(scope, input.name, input.currency)),
+    })));
+
+  server.registerTool("save_tenant_account", {
+    description:
+      "Create an account or a category in the tenant's cashbook, or get the one that already has that name. For a card, give its closing and due days.",
+    inputSchema: SaveTenantAccountInputSchema,
+    outputSchema: AccountOutputSchema,
+  }, (input) =>
+    sized(log, "save_tenant_account", async () =>
+      answered(
+        await operations.saveAccount(scope, {
+          cashbookId: input.cashbookId,
+          name: input.name,
+          kind: input.kind,
+          ...(input.parentAccountId == null ? {} : { parentAccountId: input.parentAccountId }),
+          ...(input.cardClosingDay == null ? {} : { cardClosingDay: input.cardClosingDay }),
+          ...(input.cardDueDay == null ? {} : { cardDueDay: input.cardDueDay }),
+        }),
+        (account) => ({ account: accountView(account) }),
+      )));
+
+  server.registerTool("send_transaction", {
+    description:
+      "Record a payment the application received or made in the tenant's cashbook. It carries the application's own id: sent twice, it is one transaction, and created says whether this call made it.",
+    inputSchema: SendTransactionInputSchema,
+    outputSchema: SentTransactionOutputSchema,
+  }, (input) =>
+    sized(log, "send_transaction", async () =>
+      answered(
+        await operations.send(scope, {
+          externalId: input.externalId,
+          cashbookId: input.cashbookId,
+          date: input.date,
+          amountCents: cents(input.amount),
+          fromAccountId: input.fromAccountId,
+          toAccountId: input.toAccountId,
+          description: input.description ?? "",
+          tags: input.tags ?? [],
+        }),
+        ({ transaction, created }) => ({ transaction: transactionView(transaction), created }),
+      )));
+
+  server.registerTool(
+    "cancel_transaction",
+    {
+      description:
+        "A payment recorded by mistake: it is cancelled and counts in no balance, as if it had never come in. Cancelling it again changes nothing.",
+      inputSchema: CancelTransactionInputSchema,
+      outputSchema: TransactionOutputSchema,
+    },
+    (input) =>
+      sized(
+        log,
+        "cancel_transaction",
+        async () =>
+          answered(await operations.cancel(scope, input.externalId), (transaction) => ({
+            transaction: transactionView(transaction),
+          })),
+      ),
+  );
+
+  server.registerTool("refund_transaction", {
+    description:
+      "A refund or a dispute: a new transaction on the day the money went back, linked to the original and for the amount returned. The original stays as it was, so the month it was paid in does not change. Sent again with the same refund id, it is one refund.",
+    inputSchema: RefundTransactionInputSchema,
+    outputSchema: SentTransactionOutputSchema,
+  }, (input) =>
+    sized(log, "refund_transaction", async () =>
+      answered(
+        await operations.refund(scope, {
+          originalExternalId: input.originalExternalId,
+          externalId: input.externalId,
+          date: input.date,
+          amountCents: cents(input.amount),
+          description: input.description ?? "",
+        }),
+        ({ transaction, created }) => ({ transaction: transactionView(transaction), created }),
+      )));
+
+  server.registerTool("change_sent_transaction", {
+    description: "Change the amount or the date of a transaction the application sent. A person cannot.",
+    inputSchema: ChangeSentTransactionInputSchema,
+    outputSchema: TransactionOutputSchema,
+  }, (input) =>
+    sized(log, "change_sent_transaction", async () =>
+      answered(
+        await operations.change(scope, input.externalId, {
+          ...(input.date == null ? {} : { date: input.date }),
+          ...(input.amount == null ? {} : { amountCents: cents(input.amount) }),
+        }),
+        (transaction) => ({ transaction: transactionView(transaction) }),
+      )));
+}
