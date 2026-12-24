@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
   maximumWebExcerptCharacters,
+  maximumWebPhonesPerCandidate,
   WebProviderDiscovery,
 } from "../src/application/providers/web-provider-discovery.ts";
 import { WebSearchQuotaExhausted } from "../src/domain/exceptions/provider/web-search-quota-exhausted.ts";
@@ -74,11 +75,47 @@ it("reports an exhausted quota or an unavailable search without candidates", asy
   await expect(new WebProviderDiscovery(exhausted.source).read(request)).resolves.toEqual({
     status: "QUOTA_EXHAUSTED",
     candidates: [],
+    phonesCut: 0,
   });
   const broken = web([], {});
   broken.search.mockRejectedValue(new Error("down"));
   await expect(new WebProviderDiscovery(broken.source).read(request)).resolves.toEqual({
     status: "UNAVAILABLE",
     candidates: [],
+    phonesCut: 0,
   });
+});
+
+it("keeps the numbers written in international form when the search names no country", async () =>
+{
+  const { source } = web(
+    [
+      { title: "International", url: "https://a.example/", content: "Ligue +55 45 99999-1234" },
+      { title: "National", url: "https://b.example/", content: "Ligue 45 99999-1234" },
+    ],
+    {},
+  );
+  const result = await new WebProviderDiscovery(source).read({
+    query: request.query,
+    deadline: request.deadline,
+  });
+  expect(result.candidates.map((candidate) => [candidate.site, candidate.phones])).toEqual([
+    ["a.example", ["+5545999991234"]],
+  ]);
+});
+
+it("keeps the first telephones a page writes, in page order, and counts the ones it cut", async () =>
+{
+  const { source } = web(
+    [{
+      title: "Many",
+      url: "https://a.example/",
+      content: "+55 45 99999-0001 +55 45 99999-0002 +55 45 99999-0003",
+    }],
+    { "https://a.example/": { text: "+55 45 99999-0004 +55 45 99999-0005", failure: null } },
+  );
+  const result = await new WebProviderDiscovery(source).read(request);
+  expect(maximumWebPhonesPerCandidate).toBe(3);
+  expect(result.candidates[0]?.phones).toEqual(["+5545999990001", "+5545999990002", "+5545999990003"]);
+  expect(result.phonesCut).toBe(2);
 });

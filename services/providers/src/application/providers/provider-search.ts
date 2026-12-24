@@ -66,6 +66,8 @@ export interface ProviderSearchLogFields
   readonly operationId: string;
   readonly hits: number;
   readonly characters: number;
+  /** Telephones the web pages wrote beyond the bound of each candidate. */
+  readonly phonesCut: number;
 }
 
 export interface ProviderSearchLogger
@@ -78,6 +80,8 @@ export interface ProviderSearchOutcome
 {
   readonly result: ProviderSearchResult;
   readonly webCandidates: readonly WebProviderCandidate[];
+  /** Telephones the pages wrote beyond the bound of each candidate. */
+  readonly phonesCut: number;
 }
 
 export interface ProviderSearchWebOutput
@@ -150,12 +154,13 @@ export class ProviderSearch
   /** The result as the model reads it: compact, with no contact value; its size is logged per call. */
   async search(request: ProviderSearchRequest): Promise<ProviderSearchModelOutput>
   {
-    const { result, webCandidates } = await this.execute(request);
+    const { result, webCandidates, phonesCut } = await this.execute(request);
     const output = { ...providerSearchModelOutput(result), webCandidates };
     this.dependencies.logger.info("Provider search result", {
       operationId: request.operationId,
       hits: output.hits.length,
       characters: JSON.stringify(output).length,
+      phonesCut,
     });
     return output;
   }
@@ -185,6 +190,7 @@ export class ProviderSearch
           hits: [],
         },
         webCandidates: [],
+        phonesCut: 0,
       };
     }
     const { audience } = request;
@@ -282,6 +288,7 @@ export class ProviderSearch
         }),
       },
       webCandidates: web.candidates,
+      phonesCut: web.phonesCut,
     };
   }
 }

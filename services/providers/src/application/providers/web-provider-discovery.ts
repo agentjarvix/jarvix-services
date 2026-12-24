@@ -5,6 +5,9 @@ import type { IWebSearch, WebSearchResult } from "../../domain/repositories/prov
 /** A page can be long: only this many characters of its search excerpt reach the caller. */
 export const maximumWebExcerptCharacters = 400;
 
+/** My own number, not Jarvix's: how many of the telephones a page writes one candidate keeps, in page order. */
+export const maximumWebPhonesPerCandidate = 3;
+
 /** The limits Jarvix reads a page with today. */
 const pageLimits = { maxBytes: 1048576, maxRedirects: 3 } as const;
 
@@ -32,6 +35,8 @@ export interface WebProviderDiscoveryResult
 {
   readonly status: WebProviderDiscoveryStatus;
   readonly candidates: readonly WebProviderCandidate[];
+  /** How many telephones the pages wrote beyond the candidates' bound. */
+  readonly phonesCut: number;
 }
 
 function siteOf(url: string): string
@@ -53,6 +58,7 @@ export class WebProviderDiscovery
       if (timeout <= 0) throw new Error("Web Provider search timed out");
       return timeout;
     };
+    let phonesCut = 0;
     try
     {
       const results = await this.web.search(request.query, remaining());
@@ -64,19 +70,19 @@ export class WebProviderDiscovery
       {
         const text = [result.content, page.failure === null ? page.text : ""].join(" ");
         // A page that writes no telephone is no candidate: Jarvix drops a proposal whose phone does not normalize.
-        const phones = request.countryCode === undefined
-          ? []
-          : Provider.telephonesIn(text, request.countryCode);
+        const phones = Provider.telephonesIn(text, request.countryCode);
         if (phones.length === 0) return [];
-        return [candidateOf(result, phones)];
+        phonesCut += Math.max(0, phones.length - maximumWebPhonesPerCandidate);
+        return [candidateOf(result, phones.slice(0, maximumWebPhonesPerCandidate))];
       });
-      return { status: "COMPLETE", candidates };
+      return { status: "COMPLETE", candidates, phonesCut };
     }
     catch (error)
     {
       return {
         status: error instanceof WebSearchQuotaExhausted ? "QUOTA_EXHAUSTED" : "UNAVAILABLE",
         candidates: [],
+        phonesCut: 0,
       };
     }
   }

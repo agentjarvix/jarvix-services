@@ -172,5 +172,7 @@ describe("telephones written in a text", () =>
       "+5541988887777",
     ]);
     expect(Provider.telephonesIn("sem número aqui, só 2026", "BR")).toEqual([]);
+    // Without a country, only a number written in international form is kept.
+    expect(Provider.telephonesIn("Ligue 45 99876-1234 ou +55 41 98888-7777")).toEqual(["+5541988887777"]);
   });
 });

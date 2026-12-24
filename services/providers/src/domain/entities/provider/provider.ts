@@ -136,17 +136,21 @@ export class Provider implements ProviderState
   }
 
   /**
-   * The telephone numbers a text writes, normalized and without repeats. A number written without its country code
-   * belongs to the given country.
+   * The telephone numbers a text writes, normalized and without repeats, in the order the text writes them. A number
+   * written without its country code belongs to the given country; without a country, only a number written in
+   * international form is kept.
    */
-  static telephonesIn(text: string, countryCode: string): readonly string[]
+  static telephonesIn(text: string, countryCode?: string): readonly string[]
   {
-    if (!isSupportedCountry(countryCode)) return [];
-    const telephones = findPhoneNumbersInText(text, { defaultCountry: countryCode }).flatMap(({ number }) =>
-    {
-      const telephone = Provider.normalizePhone(number.number);
-      return telephone === null ? [] : [telephone];
-    });
+    const defaultCountry = countryCode !== undefined && isSupportedCountry(countryCode)
+      ? countryCode
+      : undefined;
+    const telephones = findPhoneNumbersInText(text, defaultCountry === undefined ? {} : { defaultCountry })
+      .flatMap(({ number }) =>
+      {
+        const telephone = Provider.normalizePhone(number.number);
+        return telephone === null ? [] : [telephone];
+      });
     return [...new Set(telephones)];
   }
 

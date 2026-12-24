@@ -48,6 +48,7 @@ function fixture(regions: readonly CityRegion[])
       phones: ["+5545999991234"],
       excerpt: "Encanador",
     }],
+    phonesCut: 4,
   });
   const placesSearch = vi.fn<ProviderSearchDependencies["live"]["places"]["search"]>().mockResolvedValue({
     status: "COMPLETE",
@@ -152,6 +153,7 @@ it("returns the compact model output and logs its size", async () =>
     operationId: "op-1",
     hits: output.hits.length,
     characters: JSON.stringify(output).length,
+    phonesCut: 4,
   });
   // The compact hit carries no contact value.
   expect(JSON.stringify(output.hits)).not.toMatch(/\+55\d{8,}/u);
