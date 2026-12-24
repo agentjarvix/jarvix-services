@@ -14,6 +14,7 @@ import {
   startElasticsearchEnvironment,
 } from "./support/elasticsearch-environment.ts";
 import { createProviderSourceFixture, sourceRequest } from "./support/provider-source-fixture.ts";
+import { uuidV7 } from "./support/uuid-v7.ts";
 
 const StoredDocumentSchema = z.object({ _source: z.record(z.string(), z.unknown()) });
 
@@ -120,4 +121,47 @@ it("copies the previous catalog with its ids, drops the community fields, writes
     conflicts: 0,
   });
   expect(await keys()).toEqual(copied);
+});
+
+it("keeps a shared key with the oldest Provider, counts the other as a conflict and runs again without change", async () =>
+{
+  const previousPrefix = `${elasticsearch.indexPrefix}shared-`;
+  const previous = createProviderSourceFixture(pool, elasticsearch.node, fetch, previousPrefix);
+  await previous.repository.initialize();
+  const [written] = await previous.writer.write([sourceRequest("shared-gers", "OVERTURE", "gers-shared")]);
+  if (written === undefined || !("provider" in written)) throw new Error("Expected a written Provider");
+  const alias = providerIndex(previousPrefix).alias;
+  const stored = StoredDocumentSchema.parse(
+    await (await fetch(new URL(`${alias}/_doc/${written.provider.providerId}`, elasticsearch.node))).json(),
+  );
+  // A newer document of the previous catalog that holds the same keys under another id.
+  const newer = uuidV7();
+  await fetch(new URL(`${alias}/_doc/${newer}?refresh=true`, elasticsearch.node), {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...stored._source, providerId: newer }),
+  });
+  await pool.query("DELETE FROM public.provider_key");
+  const target = new ElasticsearchProviderRepository(
+    elasticsearch.node,
+    undefined,
+    undefined,
+    undefined,
+    `${elasticsearch.indexPrefix}shared-target-`,
+  );
+  await target.initialize();
+  const source = new ElasticsearchProviderCatalogSource(
+    elasticsearch.node,
+    undefined,
+    undefined,
+    previousPrefix,
+  );
+  const first = await copyProviders(source, target, pool);
+  expect(first.conflicts).toBeGreaterThan(0);
+  const held = await keys();
+  expect(held.length).toBeGreaterThan(0);
+  // UUIDv7 order is creation order: the older id holds every key.
+  expect(held.every((entry) => entry.endsWith(`=${written.provider.providerId}`))).toBe(true);
+  expect(await copyProviders(source, target, pool)).toMatchObject({ inserted: 0, written: 0 });
+  expect(await keys()).toEqual(held);
 });

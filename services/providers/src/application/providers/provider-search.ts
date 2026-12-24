@@ -1,4 +1,5 @@
 import type { ICities } from "../../domain/repositories/cities/i-cities.ts";
+import type { ICityLoadRequests } from "../../domain/repositories/provider/i-city-load-requests.ts";
 import type {
   IProviderHistoryRepository,
   ProviderCaseOwner,
@@ -74,6 +75,14 @@ export interface ProviderSearchLogFields
 export interface ProviderSearchLogger
 {
   info(message: string, fields: ProviderSearchLogFields): void;
+  /** A city load that could not be asked for; the ids only, never the error's text. */
+  warn(message: string, fields: CityLoadFailureFields): void;
+}
+
+export interface CityLoadFailureFields
+{
+  readonly operationId: string;
+  readonly cityRegionId: string;
 }
 
 /** The merged result and the web pages that wrote a telephone, which the caller reads and decides on. */
@@ -98,6 +107,8 @@ export interface ProviderSearchDependencies
 {
   readonly providers: Pick<IProviderRepository, "search"> & IProviderDiscoveryFilter;
   readonly cities: ICities;
+  /** Asked, without waiting, to start the load of the city a search landed on. */
+  readonly cityLoads: ICityLoadRequests;
   readonly history: IProviderHistoryRepository;
   readonly live: LiveProviderSearchDependencies;
   readonly web: Pick<WebProviderDiscovery, "read">;
@@ -126,7 +137,7 @@ async function searchLocation(
     : regions.find(({ id, kind, deleted }) =>
       id === place.neighborhoodRegionId && kind === "NEIGHBORHOOD" && !deleted
     );
-  if (place.neighborhoodRegionId !== undefined && neighborhood === undefined) return "LOCATION_UNKNOWN";
+  // A neighborhood cities does not know as a live one does not stop the search: the city is searched.
   const neighboringCities = place.neighboringCityRegionIds === undefined
     ? undefined
     : regions.filter(({ id, kind, deleted }) =>
@@ -195,6 +206,15 @@ export class ProviderSearch
         phonesCut: 0,
       };
     }
+    // Today's Jarvix does the same: a search that lands on a live city asks for its load and answers with what exists.
+    const loadedCityId = location.cityRegionId ?? location.regionId;
+    this.dependencies.cityLoads.request(loadedCityId).catch(() =>
+    {
+      this.dependencies.logger.warn("City load request was unavailable during Provider search", {
+        operationId: request.operationId,
+        cityRegionId: loadedCityId,
+      });
+    });
     const { audience } = request;
     const owners: readonly ProviderCaseOwner[] = [
       audience.requester,

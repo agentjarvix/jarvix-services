@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { ChannelVerificationRecorder } from "../src/application/providers/channel-verification.ts";
 import {
   ProviderSearch,
   type ProviderSearchDependencies,
@@ -74,6 +75,7 @@ beforeAll(async () =>
   const history: IProviderHistoryRepository = {
     record: vi.fn(),
     erasePerson: vi.fn(),
+    eraseGroup: vi.fn(),
     setPreference: (scope, owner, providerId, preference) =>
     {
       preferences.push({ scope, owner, providerId, preference });
@@ -125,12 +127,14 @@ beforeAll(async () =>
     },
     web: { read: () => Promise.resolve({ status: "COMPLETE", candidates: [], phonesCut: 0 }) },
     webCandidates: { keep: () => Promise.resolve([]), take: () => Promise.resolve(null) },
-    logger: { info: () => undefined },
+    cityLoads: { request: () => Promise.resolve() },
+    logger: { info: () => undefined, warn: () => undefined },
   };
   const tools = new ProviderTools(
     new ProviderSearch(dependencies),
     history,
     new WebProviderPromoter(dependencies.webCandidates, dependencies.live.writer),
+    new ChannelVerificationRecorder({ read: () => Promise.resolve(null) }, dependencies.live.writer),
     {
       searchLimits: { results: 10, bytes: 32768 },
       searchTimeoutMs: 5000,
@@ -275,6 +279,7 @@ it("does not gate a tool by the run of the call", async () =>
     expect(tools.map(({ name }) => name).sort()).toEqual([
       "promote_web_candidate",
       "provider_search",
+      "record_channel_verification",
       "set_provider_preference",
     ]);
     await client.close();
@@ -345,4 +350,20 @@ it("lands a Group preference on the Group of the call only, and a person's on th
       preference: "PREFER",
     },
   ]);
+});
+
+it("refuses to record a Channel answer for a Provider the catalog does not hold, whatever the run of the call", async () =>
+{
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { ...viaEnvoy, "x-envoy-run": "SOMETHING-NEW" } },
+    }),
+  );
+  const result = await client.callTool({
+    name: "record_channel_verification",
+    arguments: { providerId: "019b1000-0000-7000-8000-0000000000cc", contactIndex: 0, result: "REGISTERED" },
+  });
+  expect(result.isError).toBe(true);
+  await client.close();
 });

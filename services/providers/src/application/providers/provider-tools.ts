@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 import { WebCandidateRefused } from "../../domain/exceptions/provider/web-candidate-refused.ts";
 import type { IProviderHistoryRepository } from "../../domain/repositories/provider/i-provider-history-repository.ts";
 import type { ProviderSearchLimits } from "../../domain/repositories/provider/provider-operations.ts";
+import { type ChannelVerificationRecorder, ChannelVerificationRefused } from "./channel-verification.ts";
 import type { ProviderSearch, ProviderSearchModelOutput } from "./provider-search.ts";
 import {
+  type ChannelVerificationRecorded,
   type IProviderTools,
   type PromoteWebCandidateToolInput,
   type ProviderPreferenceRecorded,
   type ProviderSearchToolInput,
   type ProviderToolCaller,
   ProviderToolRefusal,
+  type RecordChannelVerificationToolInput,
   type SetProviderPreferenceToolInput,
   type WebCandidatePromoted,
 } from "./provider-tools-contract.ts";
@@ -30,6 +33,7 @@ export class ProviderTools implements IProviderTools
     private readonly providerSearch: Pick<ProviderSearch, "search">,
     private readonly history: Pick<IProviderHistoryRepository, "setPreference">,
     private readonly promoter: Pick<WebProviderPromoter, "promote">,
+    private readonly verification: Pick<ChannelVerificationRecorder, "record">,
     private readonly configuration: ProviderToolsConfiguration,
   )
   {}
@@ -118,6 +122,27 @@ export class ProviderTools implements IProviderTools
       if (error instanceof WebCandidateRefused)
       {
         throw new ProviderToolRefusal(`The web candidate cannot be promoted: ${error.reason}.`, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  }
+
+  async recordChannelVerification(
+    _caller: ProviderToolCaller,
+    input: RecordChannelVerificationToolInput,
+  ): Promise<ChannelVerificationRecorded>
+  {
+    try
+    {
+      return await this.verification.record(input.providerId, input.contactIndex, input.result);
+    }
+    catch (error)
+    {
+      if (error instanceof ChannelVerificationRefused)
+      {
+        throw new ProviderToolRefusal(`The verification cannot be recorded: ${error.reason}.`, {
           cause: error,
         });
       }

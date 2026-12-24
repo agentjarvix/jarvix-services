@@ -69,4 +69,6 @@ export interface IProviderHistoryRepository
   ): Promise<ProviderSearchPreferences>;
   /** Erases a person: their Cases' history and their preferences. */
   erasePerson(scope: ProviderHistoryScope, personId: string): Promise<void>;
+  /** Erases the Cases and the preferences of one Group. The Providers themselves are not this repository's. */
+  eraseGroup(scope: ProviderHistoryScope, groupId: string): Promise<void>;
 }

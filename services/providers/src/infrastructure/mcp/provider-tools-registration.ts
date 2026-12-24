@@ -8,6 +8,8 @@ import {
   ProviderSearchToolInputSchema,
   type ProviderToolCaller,
   ProviderToolRefusal,
+  recordChannelVerificationToolDescription,
+  RecordChannelVerificationToolInputSchema,
   setProviderPreferenceToolDescription,
   SetProviderPreferenceToolInputSchema,
 } from "../../application/providers/provider-tools-contract.ts";
@@ -62,6 +64,17 @@ export function registerProviderTools(
     (input) =>
       answered(log, "promote_web_candidate", async () => ({
         ...await tools.promoteWebCandidate(caller, input),
+      })),
+  );
+  server.registerTool(
+    "record_channel_verification",
+    {
+      description: recordChannelVerificationToolDescription,
+      inputSchema: RecordChannelVerificationToolInputSchema,
+    },
+    (input) =>
+      answered(log, "record_channel_verification", async () => ({
+        ...await tools.recordChannelVerification(caller, input),
       })),
   );
 }
