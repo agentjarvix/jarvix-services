@@ -1,7 +1,7 @@
 ---
 id: 9acd42f4-c315-43b0-b215-cbf8d9f748cf
 title: Cities of World
-status: draft
+status: in_progress
 ---
 # Cities of World
 
