@@ -4,6 +4,7 @@ import { ReminderList } from "../../../domain/entities/reminder/reminder-list.ts
 import { Reminder } from "../../../domain/entities/reminder/reminder.ts";
 import type {
   CompletedReminder,
+  FiredTalkAlert,
   IReminderRepository,
   ReminderAlert,
   ReminderCallerFacts,
@@ -104,6 +105,15 @@ interface ChangedRow
 interface ReminderIdRow
 {
   readonly id: string;
+}
+
+interface FiredTalkRow
+{
+  readonly reminderId: string;
+  readonly alertIndex: number;
+  readonly title: string;
+  readonly targetName: string;
+  readonly noticeId: string;
 }
 
 interface OfferedRow
@@ -536,6 +546,24 @@ export class PostgreSqlReminders implements IReminderRepository
         recipientId: personId,
         timeZone: zoneOf(personId),
       }));
+    });
+  }
+
+  fireTalkAlerts(
+    scope: ReminderScope,
+    recipientId: string,
+    target: ReminderTalkTarget,
+  ): Promise<readonly FiredTalkAlert[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<
+        FiredTalkRow
+      >`SELECT reminder_id AS "reminderId", alert_index AS "alertIndex", title,
+        target_name AS "targetName", notice_id AS "noticeId"
+        FROM public.reminder_fire_talk_alerts(${recipientId}, ${target.personId}, ${target.providerId})`
+        .execute(transaction);
+      return rows;
     });
   }
 

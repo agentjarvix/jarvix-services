@@ -343,6 +343,26 @@ const FindRemindersOutputSchema = z.strictObject({
   reminders: z.array(ModelReminderSchema).readonly(),
   refused: z.string().optional(),
 });
+export const FireTalkAlertsInputSchema = z.strictObject({
+  talkedPersonId: z.string().min(1).max(200).nullable().describe(
+    "The id of the person the caller just talked with; null when it was a provider. Exactly one of the two is given.",
+  ),
+  talkedProviderId: z.string().min(1).max(200).nullable().describe(
+    "The id of the provider the caller just talked with; null when it was a person.",
+  ),
+}).refine((input) => (input.talkedPersonId === null) !== (input.talkedProviderId === null), {
+  error: "Give exactly one of talkedPersonId and talkedProviderId.",
+});
+const FireTalkAlertsOutputSchema = z.strictObject({
+  fired: z.array(z.strictObject({
+    reminderId: z.uuid(),
+    alertIndex: z.int(),
+    title: z.string(),
+    targetName: z.string(),
+    noticeId: z.uuid(),
+  })).readonly(),
+  refused: z.string().optional(),
+});
 const OfferReminderOutputSchema = z.strictObject({ offered: z.boolean(), refused: z.string().optional() });
 
 const noPersonRefusal =
@@ -598,6 +618,22 @@ export function registerReminderTools(
       if (found.length > maximumFoundReminders) limited = maximumFoundReminders;
       return { reminders: found.slice(0, maximumFoundReminders).map(modelReminder) };
     }, () => limited));
+
+  server.registerTool("fire_talk_alerts", {
+    description:
+      "Fire the \"when talking\" alerts of the caller that wait for the person or provider they just talked with: each fires once, and the application is told in a notice. Call it when the caller exchanges a message with that person or provider, never for the caller's own message.",
+    inputSchema: FireTalkAlertsInputSchema,
+    outputSchema: FireTalkAlertsOutputSchema,
+  }, (input) =>
+    sized(log, "fire_talk_alerts", async () =>
+    {
+      if (audience === null) return { fired: [], refused: noPersonRefusal };
+      const fired = await reminders.fireTalkAlerts(audience.scope, audience.actorId, {
+        personId: input.talkedPersonId,
+        providerId: input.talkedProviderId,
+      });
+      return { fired };
+    }));
 
   server.registerTool("offer_reminder", {
     description:

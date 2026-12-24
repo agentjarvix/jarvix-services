@@ -61,6 +61,17 @@ const DeletedSchema = z.object({ deleted: z.boolean(), refused: z.string().optio
 const FoundSchema = z.object({ reminders: z.array(ReminderSchema) });
 const OfferedSchema = z.object({ offered: z.boolean(), refused: z.string().optional() });
 
+const FiredSchema = z.object({
+  fired: z.array(z.object({
+    reminderId: z.uuid(),
+    alertIndex: z.number(),
+    title: z.string(),
+    targetName: z.string(),
+    noticeId: z.uuid(),
+  })),
+  refused: z.string().optional(),
+});
+
 const call = <Schema extends z.ZodType>(
   caller: Caller,
   name: string,
@@ -338,7 +349,7 @@ it("creates the group's list for an offer only when the offer is made, and in a 
   expect(created.reminder?.list).toBe("Pendências");
 });
 
-it("offers exactly these five tools and these two resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>
+it("offers exactly these six tools and these two resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>
 {
   const { connect } = await import("./support/mcp-harness.ts");
   const client = await connect(harness, person());
@@ -348,6 +359,7 @@ it("offers exactly these five tools and these two resources: no calendar sync, n
       "complete_reminder",
       "delete_reminder",
       "find_reminders",
+      "fire_talk_alerts",
       "offer_reminder",
       "save_reminder",
     ]);
@@ -355,6 +367,41 @@ it("offers exactly these five tools and these two resources: no calendar sync, n
       "reminders://lists",
       "reminders://open_items",
     ]);
+  }
+  finally
+  {
+    await client.close();
+  }
+});
+
+it("fires the alerts that wait for whom the caller talked with, once each, only the caller's own, and refuses an input naming neither or both (REM-013)", async () =>
+{
+  const alert = {
+    reminderId: randomUUID(),
+    alertIndex: 0,
+    title: "Falar do orçamento",
+    targetName: "Carlos",
+    noticeId: randomUUID(),
+  };
+  harness.store.waitingTalk.push({ recipientId: "person-1", personId: "person-9", alert });
+  const caller = person();
+  const talked = { talkedPersonId: "person-9", talkedProviderId: null };
+  const other = { ...caller, headers: { ...caller.headers, "x-envoy-person": "person-2" } };
+  expect((await call(other, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([]);
+  expect(await call(caller, "fire_talk_alerts", talked, FiredSchema)).toEqual({ fired: [alert] });
+  expect((await call(caller, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([]);
+  const nobody: Caller = { access: caller.access, headers: { "x-envoy-tenant": "t-nobody" } };
+  expect((await call(nobody, "fire_talk_alerts", talked, FiredSchema)).refused).toEqual(expect.any(String));
+  const client = await (await import("./support/mcp-harness.ts")).connect(harness, caller);
+  try
+  {
+    for (const bad of [
+      { talkedPersonId: null, talkedProviderId: null },
+      { talkedPersonId: "a", talkedProviderId: "b" },
+    ])
+    {
+      expect((await client.callTool({ name: "fire_talk_alerts", arguments: bad })).isError).toBe(true);
+    }
   }
   finally
   {

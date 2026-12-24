@@ -93,6 +93,16 @@ export interface ReminderTalkTarget
   readonly providerId: string | null;
 }
 
+/** A WHEN_TALKING alert that fired, and the notice that tells the application. */
+export interface FiredTalkAlert
+{
+  readonly reminderId: string;
+  readonly alertIndex: number;
+  readonly title: string;
+  readonly targetName: string;
+  readonly noticeId: string;
+}
+
 /** A notice kept to be sent: the event's id, its text as it is sent, and how many attempts failed so far. */
 export interface ReminderNotice
 {
@@ -217,6 +227,15 @@ export interface IReminderRepository
     owners: readonly ReminderOwner[],
     target: ReminderTalkTarget,
   ): Promise<readonly ReminderTalkAlert[]>;
+  /**
+   * Fire, once each, the alerts of a person that are waiting for whom they talked with: each is marked fired and kept
+   * as a notice for the application, together. An alert that fired is not fired again until its target changes.
+   */
+  fireTalkAlerts(
+    scope: ReminderScope,
+    recipientId: string,
+    target: ReminderTalkTarget,
+  ): Promise<readonly FiredTalkAlert[]>;
   /** Move a daily summary to its next day after an alert of its current day ended; whether it moved or ended. */
   advanceDailySummary(
     scope: ReminderScope,

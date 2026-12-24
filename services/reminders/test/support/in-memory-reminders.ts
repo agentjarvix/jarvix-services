@@ -3,6 +3,7 @@ import { ReminderList } from "../../src/domain/entities/reminder/reminder-list.t
 import { Reminder } from "../../src/domain/entities/reminder/reminder.ts";
 import type {
   CompletedReminder,
+  FiredTalkAlert,
   IReminderRepository,
   ReminderAlert,
   ReminderCallerFacts,
@@ -14,12 +15,21 @@ import type {
   ReminderRecipient,
   ReminderScope,
   ReminderTalkAlert,
+  ReminderTalkTarget,
 } from "../../src/domain/repositories/reminder/i-reminder-repository.ts";
 
 interface Tenant
 {
   readonly lists: ReminderList[];
   readonly reminders: Map<string, Reminder>;
+}
+
+/** An alert a test says waits for a person, to be fired for its recipient. */
+export interface WaitingTalkAlert
+{
+  readonly recipientId: string;
+  readonly personId: string;
+  readonly alert: FiredTalkAlert;
 }
 
 /**
@@ -245,6 +255,24 @@ export class InMemoryReminders implements IReminderRepository
   {
     this.offers.push(offer);
     return Promise.resolve(true);
+  }
+
+  /** What a test says is waiting: the alerts fire when the talked-with target and the recipient match. */
+  readonly waitingTalk: WaitingTalkAlert[] = [];
+  readonly fireCalls: string[] = [];
+
+  fireTalkAlerts(
+    _scope: ReminderScope,
+    recipientId: string,
+    target: ReminderTalkTarget,
+  ): Promise<readonly FiredTalkAlert[]>
+  {
+    this.fireCalls.push(`${recipientId}:${target.personId ?? ""}:${target.providerId ?? ""}`);
+    const hit = this.waitingTalk.filter((item) =>
+      item.recipientId === recipientId && item.personId === target.personId
+    );
+    for (const item of hit) this.waitingTalk.splice(this.waitingTalk.indexOf(item), 1);
+    return Promise.resolve(hit.map((item) => item.alert));
   }
 
   talkAlertsWaiting(): Promise<readonly ReminderTalkAlert[]>

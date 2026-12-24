@@ -1136,3 +1136,57 @@ it("cancels the alerts of a Reminder when it is completed or deleted, and of its
   await reminders.delete(own, [person], parent.id);
   expect(await reminders.alertsDue(own, [person], window)).toEqual([]);
 });
+
+it("fires the alerts waiting for whom the person talked with once each, only the person's own, and tells the application in a notice (REM-013)", async () =>
+{
+  const own = freshScope();
+  const provider = randomUUID();
+  const colleague = randomUUID();
+  const talking = [
+    {
+      kind: "WHEN_TALKING" as const,
+      targetProviderId: provider,
+      targetName: "Mecânico",
+      insistUntilConfirmed: false,
+    },
+    {
+      kind: "WHEN_TALKING" as const,
+      targetPersonId: colleague,
+      targetName: "Carlos",
+      insistUntilConfirmed: false,
+    },
+  ];
+  const reminder = await save(person, {
+    title: "Falar do orçamento",
+    dueDate: null,
+    dueTime: null,
+    alerts: talking,
+  }, own);
+  expect(await reminders.fireTalkAlerts(own, memberId, { personId: null, providerId: provider })).toEqual([]);
+  expect(await reminders.fireTalkAlerts(otherTenant, personId, { personId: null, providerId: provider }))
+    .toEqual([]);
+  const fired = await reminders.fireTalkAlerts(own, personId, { personId: null, providerId: provider });
+  expect(fired.map(({ noticeId: _notice, ...rest }) => rest)).toEqual([{
+    reminderId: reminder.id,
+    alertIndex: 0,
+    title: "Falar do orçamento",
+    targetName: "Mecânico",
+  }]);
+  expect(await reminders.fireTalkAlerts(own, personId, { personId: null, providerId: provider })).toEqual([]);
+  const [notice] = await reminders.noticesDue(own, "2999-01-01T00:00:00Z", 10);
+  const event = ReminderEventSchema.parse(JSON.parse(notice?.body ?? ""));
+  expect(event.id).toBe(fired[0]?.noticeId);
+  expect(event.event).toBe("reminder.talk_alert_fired");
+  expect(event.payload).toMatchObject({
+    reminderId: reminder.id,
+    recipientId: personId,
+    idempotencyKey: `reminder-talk:${reminder.id}:0:${personId}:${provider}`,
+  });
+  // The other alert still waits, for the person it names.
+  expect(
+    (await reminders.fireTalkAlerts(own, personId, { personId: colleague, providerId: null })).map((item) =>
+      item.alertIndex
+    ),
+  )
+    .toEqual([1]);
+});

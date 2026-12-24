@@ -32,6 +32,19 @@ export const ReminderOfferedEventSchema = EventEnvelopeSchema.extend({
   }),
 });
 
+/** A "when talking" alert fired: its person talked with whom it waited for, so the application reminds them. */
+export const ReminderTalkAlertFiredEventSchema = EventEnvelopeSchema.extend({
+  event: z.literal("reminder.talk_alert_fired"),
+  payload: z.strictObject({
+    reminderId: z.uuid(),
+    alertIndex: z.int().nonnegative(),
+    recipientId: ApplicationIdSchema,
+    title: z.string().min(1),
+    targetName: z.string(),
+    idempotencyKey: z.string().min(1),
+  }),
+});
+
 /** A daily summary, which is itself a recurring reminder, is due for one recipient. */
 export const DailySummaryDueEventSchema = EventEnvelopeSchema.extend({
   event: z.literal("reminder.daily_summary_due"),
@@ -60,6 +73,7 @@ export const ReminderEventSchema = z.discriminatedUnion("event", [
   DailySummaryDueEventSchema,
   RoutineDueEventSchema,
   ReminderOfferedEventSchema,
+  ReminderTalkAlertFiredEventSchema,
 ]);
 
 export type ReminderEvent = z.infer<typeof ReminderEventSchema>;
