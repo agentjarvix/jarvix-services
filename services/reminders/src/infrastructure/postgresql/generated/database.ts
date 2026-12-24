@@ -27,6 +27,7 @@ export interface Reminder {
   alerts: Generated<Json>;
   applicationId: Generated<string>;
   assigneeId: string | null;
+  caseId: string | null;
   completedAt: Timestamp | null;
   createdAt: Generated<Timestamp>;
   createdById: string | null;
@@ -40,6 +41,7 @@ export interface Reminder {
   notes: string | null;
   parentReminderId: string | null;
   priority: string | null;
+  recipient: Json | null;
   recurrence: Json | null;
   section: string | null;
   tags: Generated<string[]>;

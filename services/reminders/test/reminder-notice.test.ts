@@ -21,6 +21,9 @@ const event: ReminderEvent = {
     dueAt: "2026-12-24T12:00:00Z",
     insistUntilConfirmed: false,
     idempotencyKey: "reminder-alert:x:0:y:2026-12-24T12:00:00Z",
+    assigneeId: null,
+    recipient: null,
+    caseId: null,
   },
 };
 

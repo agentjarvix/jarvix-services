@@ -73,6 +73,8 @@ function content(overrides: Partial<ReminderContent> = {}): ReminderContent
     recurrence: null,
     dailySummary: false,
     assigneeId: null,
+    recipient: null,
+    caseId: null,
     ...overrides,
   };
 }
@@ -709,4 +711,95 @@ it("refuses a subtask or a talk alert that points into another tenant", async ()
     "INSERT INTO public.reminder_talk_alert (application_id, tenant_id, reminder_id, alert_index, recipient_id, target_person_id) VALUES ($1, $2, $3, 0, $4, $4)",
     [foreign.applicationId, foreign.tenantId, parent.id, personId],
   )).rejects.toThrow();
+});
+
+it("keeps the recipient and the case the caller set, and tells them with the assignee and the insist flag in its notice", async () =>
+{
+  const own = freshScope();
+  const caseId = randomUUID();
+  const recipient = { address: "5511999990000@s.whatsapp.net", note: ["opaque", 1] };
+  const saved = await save(person, {
+    assigneeId: personId,
+    recipient,
+    caseId,
+    alerts: [{ kind: "AT", at: "2999-02-01T09:00", insistUntilConfirmed: true }],
+  }, own);
+  expect(saved.recipient).toEqual(recipient);
+  expect(saved.caseId).toBe(caseId);
+  const read = (await reminders.read(own, [person], saved.id))?.reminder;
+  expect(read?.recipient).toEqual(recipient);
+  expect(read?.caseId).toBe(caseId);
+  expect(await reminders.sweep(own, "2999-02-01T12:00:01Z", 100)).toBe(1);
+  const [notice] = await reminders.noticesDue(own, "2999-02-01T12:00:01Z", 10);
+  const event = ReminderEventSchema.parse(JSON.parse(notice?.body ?? ""));
+  expect(event.payload).toMatchObject({
+    assigneeId: personId,
+    insistUntilConfirmed: true,
+    recipient,
+    caseId,
+  });
+});
+
+it("carries the recipient and the case on to the next occurrence of a recurring Reminder", async () =>
+{
+  const own = freshScope();
+  const caseId = randomUUID();
+  const reminder = await save(person, {
+    recipient: { address: "x" },
+    caseId,
+    dueDate: "2999-03-01",
+    alerts: [],
+    recurrence: { frequency: "DAILY", interval: 1 },
+  }, own);
+  const done = await reminders.complete(own, [person], reminder.id, "2026-12-19", recipients);
+  expect(done.next?.recipient).toEqual({ address: "x" });
+  expect(done.next?.caseId).toBe(caseId);
+});
+
+it("takes the application's ids as text, so a call made directly and one made through Envoy see the same rows", async () =>
+{
+  const text: ReminderScope = { applicationId: "acme-app", tenantId: `tenant ${randomUUID()}` };
+  const owner: ReminderOwner = { id: "person-ünï-42", kind: "PERSON" };
+  const recipientsText: readonly ReminderRecipient[] = [
+    { ownerId: owner.id, recipientId: owner.id, timeZone: "America/Sao_Paulo" },
+  ];
+  const list = await reminders.listNamed(text, owner, "Casa");
+  const saved = await reminders.save(
+    text,
+    [owner],
+    Reminder.create(list.id, content({ assigneeId: "user:7", alerts: [] }), "user:7", created),
+    recipientsText,
+  );
+  // A second caller, with its own connection, names the same text ids and reads the same rows.
+  const other = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("reminders") }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  try
+  {
+    const through = new PostgreSqlReminders(other);
+    const found = await through.read({ ...text }, [{ ...owner }], saved.id);
+    expect(found?.reminder).toEqual(saved);
+    expect(found?.list.ownerId).toBe("person-ünï-42");
+    expect(found?.reminder.assigneeId).toBe("user:7");
+    expect(await through.read({ ...text, tenantId: "other" }, [owner], saved.id)).toBeNull();
+  }
+  finally
+  {
+    await other.destroy();
+  }
+});
+
+it("refuses an empty id or one that is too long, and never asks for a uuid", async () =>
+{
+  const owner: ReminderOwner = { id: "x", kind: "PERSON" };
+  await expect(reminders.lists({ applicationId: "", tenantId: "t" }, [owner])).rejects.toThrow();
+  await expect(reminders.lists({ applicationId: "a", tenantId: "t".repeat(201) }, [owner])).rejects.toThrow();
+  await expect(reminders.listNamed(scope, { id: "", kind: "PERSON" }, "Casa")).rejects.toThrow();
+  await expect(reminders.listNamed(scope, { id: "o".repeat(201), kind: "PERSON" }, "Casa")).rejects.toThrow();
+  expect((await reminders.listNamed(scope, { id: "not-a-uuid", kind: "PERSON" }, "Casa")).ownerId).toBe(
+    "not-a-uuid",
+  );
 });

@@ -37,6 +37,8 @@ interface ReminderEntryRow
   readonly recurrence: unknown;
   readonly dailySummary: boolean;
   readonly assigneeId: string | null;
+  readonly recipient: unknown;
+  readonly caseId: string | null;
   readonly completedAt: Date | string | null;
   readonly createdById: string | null;
   readonly createdAt: Date | string;
@@ -142,6 +144,8 @@ function reminderEntry(row: ReminderEntryRow): ReminderEntry
       recurrence: row.recurrence,
       dailySummary: row.dailySummary,
       assigneeId: row.assigneeId,
+      recipient: row.recipient,
+      caseId: row.caseId,
       completedAt: row.completedAt === null ? null : instant(row.completedAt),
       createdById: row.createdById,
       createdAt: instant(row.createdAt),
@@ -231,6 +235,7 @@ export class PostgreSqlReminders implements IReminderRepository
         tags: [...changes.tags],
         alerts: JSON.stringify(changes.alerts),
         recurrence: changes.recurrence === null ? null : JSON.stringify(changes.recurrence),
+        recipient: changes.recipient === null ? null : JSON.stringify(changes.recipient),
       };
       await transaction.insertInto("reminder").values({
         ...columns,
@@ -365,7 +370,7 @@ export class PostgreSqlReminders implements IReminderRepository
         JOIN public.reminder_list list ON list.id = reminder.list_id
         WHERE alert.notified_at IS NULL AND alert.due_at >= ${window.start}::timestamptz
           AND alert.due_at < ${window.end}::timestamptz
-          AND list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::uuid[])
+          AND list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::text[])
         ORDER BY alert.due_at, alert.reminder_id, alert.idempotency_key`.execute(transaction);
       return rows.map((row) => ({ ...row, dueAt: instant(row.dueAt) }));
     });
@@ -442,10 +447,10 @@ export class PostgreSqlReminders implements IReminderRepository
       const { rows } = await sql<TalkAlertRow>`SELECT waiting.reminder_id AS "reminderId",
           waiting.alert_index AS "alertIndex", waiting.recipient_id AS "recipientId",
           waiting.idempotency_key AS "idempotencyKey"
-        FROM public.reminder_talk_alerts_waiting(${target.personId}::uuid, ${target.providerId}::uuid) waiting
+        FROM public.reminder_talk_alerts_waiting(${target.personId}::text, ${target.providerId}::text) waiting
         JOIN public.reminder ON reminder.id = waiting.reminder_id
         JOIN public.reminder_list list ON list.id = reminder.list_id
-        WHERE list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::uuid[])`.execute(transaction);
+        WHERE list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::text[])`.execute(transaction);
       return rows;
     });
   }
@@ -506,6 +511,8 @@ export class PostgreSqlReminders implements IReminderRepository
         "reminder.recurrence",
         "reminder.dailySummary",
         "reminder.assigneeId",
+        "reminder.recipient",
+        "reminder.caseId",
         "reminder.completedAt",
         "reminder.createdById",
         "reminder.createdAt",

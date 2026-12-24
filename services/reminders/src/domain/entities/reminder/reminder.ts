@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { ApplicationIdSchema } from "../../services/reminder/application-id.ts";
 
 const reminderPriorities = ["LOW", "MEDIUM", "HIGH"] as const;
 const reminderAlertKinds = ["AT", "BEFORE_DUE", "WHEN_TALKING"] as const;
@@ -38,9 +39,9 @@ const ReminderAlertSchema = z.strictObject({
   /** How many minutes before the due date and time a BEFORE_DUE alert fires. */
   offsetMinutes: z.int().nonnegative().optional(),
   /** The person a WHEN_TALKING alert waits for. */
-  targetPersonId: z.uuid().optional(),
+  targetPersonId: ApplicationIdSchema.optional(),
   /** The Provider a WHEN_TALKING alert waits for. */
-  targetProviderId: z.uuid().optional(),
+  targetProviderId: ApplicationIdSchema.optional(),
   /** The name of whom a WHEN_TALKING alert waits for, as the person was shown it. */
   targetName: z.string().trim().min(1).optional(),
   /** Whether the alert repeats until the person confirms it. */
@@ -110,9 +111,13 @@ export class Reminder implements ReminderState
     /** Whether this recurring Reminder is the person's summary of each day's Reminders, sent at its alert. */
     dailySummary: z.boolean(),
     /** The member of the list's group this Reminder is assigned to, whom alone its alerts reach; null when unassigned. */
-    assigneeId: z.uuid().nullable(),
+    assigneeId: ApplicationIdSchema.nullable(),
+    /** Whom Jarvix writes to at the Reminder's time when it is not its own audience; opaque, the caller's JSON. */
+    recipient: z.json().nullable(),
+    /** The case this Reminder belongs to; opaque, the caller's id. */
+    caseId: z.uuid().nullable(),
     completedAt: z.iso.datetime({ offset: true }).nullable(),
-    createdById: z.uuid().nullable(),
+    createdById: ApplicationIdSchema.nullable(),
     createdAt: z.iso.datetime({ offset: true }),
   }).superRefine((reminder, context) =>
   {
@@ -169,6 +174,8 @@ export class Reminder implements ReminderState
   declare readonly recurrence: ReminderState["recurrence"];
   declare readonly dailySummary: ReminderState["dailySummary"];
   declare readonly assigneeId: ReminderState["assigneeId"];
+  declare readonly recipient: ReminderState["recipient"];
+  declare readonly caseId: ReminderState["caseId"];
   declare readonly completedAt: ReminderState["completedAt"];
   declare readonly createdById: ReminderState["createdById"];
   declare readonly createdAt: ReminderState["createdAt"];
