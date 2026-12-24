@@ -138,7 +138,7 @@ export class ProviderTools implements IProviderTools
   {
     try
     {
-      return await this.verification.record(input.providerId, input.contactIndex, input.result);
+      return await this.verification.record(input.providerId, input.address, input.result);
     }
     catch (error)
     {

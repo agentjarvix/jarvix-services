@@ -10,7 +10,7 @@ it("keeps contact values out of the model's view of a Provider search so a summa
   const projected = providerSearchModelOutput(result);
   const serialized = JSON.stringify(projected);
   for (const contact of raw) expect(serialized).not.toContain(contact.value);
-  // Each contact keeps its position in the Provider's contacts, which contactIndex resolves.
+  // Each contact keeps its position in the Provider's contacts, which code resolves.
   for (const [index, hit] of result.hits.entries())
   {
     expect(projected.hits[index]?.contacts).toEqual(
@@ -20,5 +20,16 @@ it("keeps contact values out of the model's view of a Provider search so a summa
         whatsapp: "UNVERIFIED",
       })),
     );
+  }
+});
+
+it("gives each hit a ready contactReference naming its Provider, for the model to copy", () =>
+{
+  const result = providerSearchResultFixture();
+  const projected = providerSearchModelOutput(result);
+  expect(result.hits.length).toBeGreaterThan(0);
+  for (const [index, hit] of result.hits.entries())
+  {
+    expect(projected.hits[index]?.contactReference).toBe(`provider:${hit.provider.providerId}`);
   }
 });

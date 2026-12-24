@@ -12,7 +12,7 @@ export type ChannelAnswer = "REGISTERED" | "UNREGISTERED" | "INDETERMINATE";
 export interface ChannelVerificationOutcome
 {
   readonly providerId: string;
-  readonly contactIndex: number;
+  readonly address: string;
   readonly result: ChannelAnswer;
   readonly recorded: boolean;
 }
@@ -27,12 +27,16 @@ export class ChannelVerificationRefused extends Error
   }
 }
 
-/** The WhatsApp address of the telephone at an index of the Provider's contacts, or null for none. */
-export function providerContactAddress(provider: Provider, index: number): string | null
+/** The WhatsApp address a Provider lists for a telephone, or null when it lists no such telephone. */
+export function providerContactAddress(provider: Provider, address: string): string | null
 {
-  const candidate = provider.contactCandidates?.[index];
-  if (candidate === undefined || candidate.kind === "EMAIL") return null;
-  return Provider.normalizePhone(candidate.value, candidate.countryCode);
+  const requested = Provider.normalizePhone(address);
+  if (requested === null) return null;
+  const listed = (provider.contactCandidates ?? []).some((candidate) =>
+    candidate.kind !== "EMAIL"
+    && Provider.normalizePhone(candidate.value, candidate.countryCode) === requested
+  );
+  return listed ? requested : null;
 }
 
 /** The recorded answer when the latest answers for this address agree; conflicting answers are none. */
@@ -100,7 +104,7 @@ export class ChannelVerificationRecorder
 
   async record(
     providerId: string,
-    contactIndex: number,
+    telephone: string,
     result: ChannelAnswer,
   ): Promise<ChannelVerificationOutcome>
   {
@@ -109,11 +113,11 @@ export class ChannelVerificationRecorder
     {
       throw new ChannelVerificationRefused("UNKNOWN_PROVIDER");
     }
-    const address = providerContactAddress(provider, contactIndex);
+    const address = providerContactAddress(provider, telephone);
     if (address === null) throw new ChannelVerificationRefused("NO_SUCH_TELEPHONE");
     if (result === "INDETERMINATE" || recordedWhatsAppAnswer(provider, address) === result)
     {
-      return { providerId, contactIndex, result, recorded: false };
+      return { providerId, address, result, recorded: false };
     }
     const [entry] = await this.writer.write([
       qualificationRequest(address, result, this.now().toISOString()),
@@ -126,6 +130,6 @@ export class ChannelVerificationRecorder
     {
       throw new Error("Channel verification was recorded on another Provider");
     }
-    return { providerId, contactIndex, result, recorded: true };
+    return { providerId, address, result, recorded: true };
   }
 }

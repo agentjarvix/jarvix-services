@@ -367,7 +367,11 @@ it("refuses to record a Channel answer for a Provider the catalog does not hold,
   );
   const result = await client.callTool({
     name: "record_channel_verification",
-    arguments: { providerId: "019b1000-0000-7000-8000-0000000000cc", contactIndex: 0, result: "REGISTERED" },
+    arguments: {
+      providerId: "019b1000-0000-7000-8000-0000000000cc",
+      address: "+5545900000901",
+      result: "REGISTERED",
+    },
   });
   expect(result.isError).toBe(true);
   await client.close();

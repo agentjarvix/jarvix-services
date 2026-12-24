@@ -17,7 +17,7 @@ const criteria = ProviderSearchCriteriaSchema.shape;
 
 /** How the model reads the Provider search tool; copied from today's Jarvix, with the cities named by id. */
 export const providerSearchToolDescription =
-  "Discover candidate Providers in the current catalog and on the web. Reason from the resident's symptoms into relevant service terms and alternative source wording (Portuguese and English where useful); preserve diagnostic uncertainty. Exact diagnosis and repair details are not prerequisites when the initial service family and city suffice for discovery. Stored descriptions may contain only broad Portuguese or English categories: include concise service-family aliases in both languages, as well as specific hypotheses. Use excludedTerms for incompatible activities/settings supported by the actual context; business names go in preferredNames when the requested activity is known. Names, descriptions and classification descriptions are searchable; services contain IDs/status, not labels. The city is given by its cities-of-world id; give neighboringCityRegionIds only after the person agrees to search neighboring cities. Phone country and area code are clues, never a city. Never broaden a required location silently. Use the person's own preferences and history only through this service; exclusions override preferences. A hit is not confirmed capability, its city is not service-area proof, PHONE is not WhatsApp, and hit order and rating are not qualification. Each hit lists, as system and code, the classifications the catalog search matched and its first (principal) classification, each described once in classificationDescriptions under system:code. It lists its contacts by index, kind and WhatsApp status, never their value. neighboringCitiesQuestionApplies is true when this search completed locally and the person may be asked whether to search neighboring cities. neighboringCities lists the neighboring cities this search covered; an empty list means the city has no known boundary, so the search could not be broadened: tell the person so. webCandidates are pages the web returned that write a telephone, each with the id that promotes it; they are not Providers yet. Sources are for your reasoning only: never name a source to the person. Empty/limited discovery does not prove real-world absence. This read does not contact anyone.";
+  "Discover candidate Providers in the current catalog and on the web. Reason from the resident's symptoms into relevant service terms and alternative source wording (Portuguese and English where useful); preserve diagnostic uncertainty. Exact diagnosis and repair details are not prerequisites when the initial service family and city suffice for discovery. Stored descriptions may contain only broad Portuguese or English categories: include concise service-family aliases in both languages, as well as specific hypotheses. Use excludedTerms for incompatible activities/settings supported by the actual context; business names go in preferredNames when the requested activity is known. Names, descriptions and classification descriptions are searchable; services contain IDs/status, not labels. The city is given by its cities-of-world id; give neighboringCityRegionIds only after the person agrees to search neighboring cities. Phone country and area code are clues, never a city. Never broaden a required location silently. Use the person's own preferences and history only through this service; exclusions override preferences. A hit is not confirmed capability, its city is not service-area proof, PHONE is not WhatsApp, and hit order and rating are not qualification. Each hit lists, as system and code, the classifications the catalog search matched and its first (principal) classification, each described once in classificationDescriptions under system:code. It lists its contacts by index, kind and WhatsApp status, never their value. Each hit carries a contactReference: copy it, exactly as given, into the contact input; never build it. neighboringCitiesQuestionApplies is true when this search completed locally and the person may be asked whether to search neighboring cities. neighboringCities lists the neighboring cities this search covered; an empty list means the city has no known boundary, so the search could not be broadened: tell the person so. webCandidates are pages the web returned that write a telephone, each with the id that promotes it; they are not Providers yet. Sources are for your reasoning only: never name a source to the person. Empty/limited discovery does not prove real-world absence. This read does not contact anyone.";
 
 export const ProviderSearchToolInputSchema = z.strictObject({
   cityRegionId: z.uuidv7().describe("The city to search, by its cities-of-world id."),
@@ -76,8 +76,8 @@ export interface WebCandidatePromoted
 
 export const RecordChannelVerificationToolInputSchema = z.strictObject({
   providerId: z.uuidv7().describe("The Provider's id, as a search hit shows it."),
-  contactIndex: z.int().nonnegative().describe(
-    "The index of the telephone in this Provider's contacts, as the search result shows them.",
+  address: z.string().regex(/^\+[1-9]\d{7,14}$/u).describe(
+    "The telephone the Channel was asked about, in E.164, as one the Provider lists.",
   ),
   result: z.enum(["REGISTERED", "UNREGISTERED", "INDETERMINATE"]).describe(
     "What the Channel answered when asked, without sending a message, whether the telephone is on WhatsApp.",
@@ -86,12 +86,12 @@ export const RecordChannelVerificationToolInputSchema = z.strictObject({
 export type RecordChannelVerificationToolInput = z.infer<typeof RecordChannelVerificationToolInputSchema>;
 
 export const recordChannelVerificationToolDescription =
-  "Record what the Channel answered for one telephone of a Provider, so the answer serves every later search and Case. Ask the Channel first, without sending a message. REGISTERED or UNREGISTERED is recorded on the Provider; INDETERMINATE records nothing, so ask again later or try another candidate. An answer already on record is not written again.";
+  "Record what the Channel answered for one telephone a Provider lists, given by its address in E.164, so the answer serves every later search and Case. Ask the Channel first, without sending a message. REGISTERED or UNREGISTERED is recorded on the Provider; INDETERMINATE records nothing, so ask again later or try another candidate. An answer already on record is not written again.";
 
 export interface ChannelVerificationRecorded
 {
   readonly providerId: string;
-  readonly contactIndex: number;
+  readonly address: string;
   readonly result: "REGISTERED" | "UNREGISTERED" | "INDETERMINATE";
   /** False when the answer changed nothing: indeterminate, or already the answer on record. */
   readonly recorded: boolean;

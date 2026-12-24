@@ -61,6 +61,8 @@ function modelHit(hit: ProviderSearchHit, providerReference: string)
   ];
   return {
     providerReference,
+    // Ready to copy into a contact input, never built by the model.
+    contactReference: `provider:${hit.provider.providerId}`,
     // The service keeps no retained references between calls, so a later call names the Provider by its id.
     providerId: provider.providerId,
     ...(name === undefined ? {} : { name }),
@@ -69,7 +71,7 @@ function modelHit(hit: ProviderSearchHit, providerReference: string)
     ...(location?.neighborhood === undefined ? {} : { neighborhood: location.neighborhood }),
     ...(place?.rating === undefined ? {} : { rating: place.rating }),
     ...(place?.userRatingCount === undefined ? {} : { userRatingCount: place.userRatingCount }),
-    // Contact values never reach the model: code inserts an authorized value through contactIndex, the index here.
+    // Contact values never reach the model: code inserts an authorized value through the contactReference of the hit.
     contacts: (provider.contactCandidates ?? []).map((contact, index) => ({
       index,
       kind: contact.kind,
