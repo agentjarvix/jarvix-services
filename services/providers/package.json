@@ -7,7 +7,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p persistence/postgresql/tsconfig.json"
   },
   "dependencies": {
-    "@jarvix/sdk": "file:../../vendor/jarvix-sdk-0.1.0-9856581.tgz",
+    "@jarvix/sdk": "file:../../vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz",
     "@mastra/core": "1.91.0",
     "@mastra/pg": "1.41.1",
     "@modelcontextprotocol/sdk": "1.32.3",
