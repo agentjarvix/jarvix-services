@@ -126,7 +126,7 @@ async function searchLocation(
     : regions.find(({ id, kind, deleted }) =>
       id === place.neighborhoodRegionId && kind === "NEIGHBORHOOD" && !deleted
     );
-  if (place.neighborhoodRegionId !== undefined && neighborhood === undefined) return "LOCATION_UNKNOWN";
+  // A neighborhood cities does not know as a live one does not stop the search: the city is searched.
   const neighboringCities = place.neighboringCityRegionIds === undefined
     ? undefined
     : regions.filter(({ id, kind, deleted }) =>

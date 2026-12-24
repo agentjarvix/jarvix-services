@@ -363,3 +363,23 @@ it("marks Places unavailable when saving its places fails, never as no result", 
   expect(result.sources?.find(({ source }) => source === "GOOGLE_PLACES")?.status).toBe("UNAVAILABLE");
   expect(result.hits.length).toBeGreaterThan(0);
 });
+
+it("searches the city when the neighborhood is not a live neighborhood cities knows", async () =>
+{
+  for (
+    const neighborhood of [undefined, { ...region(neighborhoodId, "Centro", "NEIGHBORHOOD"), deleted: true }]
+  )
+  {
+    const { service, request, search } = fixture([
+      region(cityId, "Foz do Iguaçu", "CITY"),
+      ...(neighborhood === undefined ? [] : [neighborhood]),
+    ]);
+    const { result } = await service.execute({
+      ...request,
+      place: { cityRegionId: cityId, neighborhoodRegionId: neighborhoodId },
+    });
+    expect(result.status).not.toBe("CLARIFICATION_REQUIRED");
+    const [, location] = search.mock.calls[0] ?? [];
+    expect(location).toEqual({ regionId: cityId, city: "Foz do Iguaçu", countryCode: "BR" });
+  }
+});
