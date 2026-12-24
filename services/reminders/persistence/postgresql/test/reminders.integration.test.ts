@@ -927,3 +927,212 @@ it("keeps what it is told apart by application and tenant, and erases it with th
   expect((await reminders.recipients(first, [group], memberId, "UTC")).map((item) => item.recipientId))
     .toEqual([memberId]);
 });
+
+it("moves a Reminder's alerts to whom its new list reaches (REM-007)", async () =>
+{
+  const own = freshScope();
+  const reminder = await save(person, {
+    dueDate: "2999-06-10",
+    alerts: [{ kind: "AT", at: "2999-06-10T09:00", insistUntilConfirmed: false }],
+  }, own);
+  const window = { start: "2999-06-01T00:00:00Z", end: "2999-07-01T00:00:00Z" };
+  const owners = [person, group];
+  const whom = async () =>
+    (await reminders.alertsDue(own, owners, window)).filter((item) => item.reminderId === reminder.id)
+      .map((item) => item.recipientId).sort();
+  expect(await whom()).toEqual([personId]);
+  const shared = await reminders.listNamed(own, group, "Casa");
+  await reminders.save(
+    own,
+    owners,
+    reminder.edit(
+      shared.id,
+      content({
+        dueDate: "2999-06-10",
+        alerts: [{ kind: "AT", at: "2999-06-10T09:00", insistUntilConfirmed: false }],
+      }),
+    ),
+    recipients,
+  );
+  expect(await whom()).toEqual([memberId, personId].sort());
+});
+
+it("writes a notice from the Reminder as it is now, edited or not since its alert was scheduled (REM-044)", async () =>
+{
+  const own = freshScope();
+  const reminder = await save(person, {
+    title: "Antes da edição",
+    dueDate: "2999-10-01",
+    alerts: [{ kind: "AT", at: "2999-10-01T09:00", insistUntilConfirmed: false }],
+  }, own);
+  await reminders.save(
+    own,
+    [person],
+    reminder.edit(
+      reminder.listId,
+      content({
+        title: "Depois da edição",
+        dueDate: "2999-10-01",
+        alerts: [{ kind: "AT", at: "2999-10-01T09:00", insistUntilConfirmed: false }],
+      }),
+    ),
+    recipients,
+  );
+  expect(await reminders.sweep(own, "2999-10-01T12:00:01Z", 100)).toBe(1);
+  const [notice] = await reminders.noticesDue(own, "2999-10-01T12:00:01Z", 10);
+  expect(ReminderEventSchema.parse(JSON.parse(notice?.body ?? "")).payload).toMatchObject({
+    title: "Depois da edição",
+  });
+});
+
+it("keeps the assignee on the next occurrence of a recurring Reminder (REM-020)", async () =>
+{
+  const own = freshScope();
+  const reminder = await save(
+    group,
+    {
+      dueDate: "2999-07-10",
+      dueTime: null,
+      alerts: [],
+      recurrence: { frequency: "DAILY", interval: 1 },
+      assigneeId: memberId,
+    },
+    own,
+    "Compras",
+  );
+  const { next } = await reminders.complete(own, [group], reminder.id, "2026-12-19", recipients);
+  expect(next?.assigneeId).toBe(memberId);
+  expect(next?.dueDate).toBe("2999-07-11");
+});
+
+it("keeps a fired WHEN_TALKING alert fired through an edit, waits anew for a changed target, stops when completed and waits anew in the next occurrence (REM-015)", async () =>
+{
+  const own = freshScope();
+  const first = randomUUID();
+  const second = randomUUID();
+  const talking = (target: string) => [{
+    kind: "WHEN_TALKING" as const,
+    targetPersonId: target,
+    targetName: "Carlos",
+    insistUntilConfirmed: false,
+  }];
+  const waitingFor = async (target: string) =>
+    (await reminders.talkAlertsWaiting(own, [person], { personId: target, providerId: null }))
+      .map((item) => item.reminderId);
+  const reminder = await save(person, { dueDate: null, dueTime: null, alerts: talking(first) }, own);
+  expect(await waitingFor(first)).toEqual([reminder.id]);
+  await admin.query("UPDATE public.reminder_talk_alert SET fired_at = now() WHERE reminder_id = $1", [
+    reminder.id,
+  ]);
+  expect(await waitingFor(first)).toEqual([]);
+  // An edit that leaves the alert as it was does not bring it back.
+  await reminders.save(
+    own,
+    [person],
+    reminder.edit(
+      reminder.listId,
+      content({ title: "Outro título", dueDate: null, dueTime: null, alerts: talking(first) }),
+    ),
+    recipients,
+  );
+  expect(await waitingFor(first)).toEqual([]);
+  // A changed target waits, and fires, anew.
+  await reminders.save(
+    own,
+    [person],
+    reminder.edit(reminder.listId, content({ dueDate: null, dueTime: null, alerts: talking(second) })),
+    recipients,
+  );
+  expect(await waitingFor(second)).toEqual([reminder.id]);
+  await reminders.complete(own, [person], reminder.id, "2026-12-19", recipients);
+  expect(await waitingFor(second)).toEqual([]);
+  const repeating = await save(person, {
+    dueDate: "2999-08-01",
+    dueTime: null,
+    alerts: talking(first),
+    recurrence: { frequency: "DAILY", interval: 1 },
+  }, own);
+  expect(await waitingFor(first)).toEqual([repeating.id]);
+  const { next } = await reminders.complete(own, [person], repeating.id, "2026-12-19", recipients);
+  expect(await waitingFor(first)).toEqual([next?.id]);
+});
+
+it("asks once when two inputs of a burst offer at the same time (REM-041)", async () =>
+{
+  const own = freshScope();
+  const offer = {
+    senderId: personId,
+    groupId,
+    title: "Voltar ao lead",
+    status: null,
+    listName: "Pendências",
+  };
+  await Promise.all([
+    reminders.offer(own, { ...offer, sourceMessageId: "burst-1" }),
+    reminders.offer(own, { ...offer, sourceMessageId: "burst-2", title: "Voltar ao lead João" }),
+  ]);
+  expect(await reminders.noticesDue(own, "2999-01-01T00:00:00Z", 10)).toHaveLength(1);
+});
+
+it("finds Reminders by list, status, due range and words of the title or notes, each with its list (REM-032)", async () =>
+{
+  const own = freshScope();
+  const shopping = await save(
+    person,
+    { title: "Comprar leite", notes: "integral", dueDate: "2999-05-02", dueTime: null, alerts: [] },
+    own,
+    "Compras",
+  );
+  await save(
+    person,
+    { title: "Pagar luz", notes: null, dueDate: "2999-05-20", dueTime: null, alerts: [] },
+    own,
+    "Casa",
+  );
+  const done = await save(
+    person,
+    { title: "Comprar pão", dueDate: null, dueTime: null, alerts: [] },
+    own,
+    "Compras",
+  );
+  await reminders.complete(own, [person], done.id, "2026-12-19", recipients);
+  const titles = async (filter: Parameters<typeof reminders.find>[2]) =>
+    (await reminders.find(own, [person], filter, 50)).map((entry) => entry.reminder.title).sort();
+  expect(await titles({ status: "ALL" })).toEqual(["Comprar leite", "Comprar pão", "Pagar luz"]);
+  expect(await titles({ status: "OPEN" })).toEqual(["Comprar leite", "Pagar luz"]);
+  expect(await titles({ status: "COMPLETED" })).toEqual(["Comprar pão"]);
+  expect(await titles({ status: "ALL", listId: shopping.listId })).toEqual(["Comprar leite", "Comprar pão"]);
+  expect(await titles({ status: "OPEN", dueFrom: "2999-05-10", dueTo: "2999-05-31" })).toEqual(["Pagar luz"]);
+  expect(await titles({ status: "ALL", text: "INTEGRAL" })).toEqual(["Comprar leite"]);
+  expect((await reminders.find(own, [person], { status: "ALL", text: "pão" }, 50))[0]?.list.name).toBe(
+    "Compras",
+  );
+});
+
+it("cancels the alerts of a Reminder when it is completed or deleted, and of its subtasks (REM-031)", async () =>
+{
+  const own = freshScope();
+  const parent = await save(person, { title: "Mudança", dueDate: null, dueTime: null, alerts: [] }, own);
+  const sub = await reminders.save(
+    own,
+    [person],
+    Reminder.create(
+      parent.listId,
+      content({
+        title: "Caixas",
+        parentReminderId: parent.id,
+        dueDate: "2999-11-10",
+        alerts: [{ kind: "AT", at: "2999-11-10T09:00", insistUntilConfirmed: false }],
+      }),
+      personId,
+      created,
+    ),
+    recipients,
+  );
+  const window = { start: "2999-11-01T00:00:00Z", end: "2999-12-01T00:00:00Z" };
+  expect((await reminders.alertsDue(own, [person], window)).some((item) => item.reminderId === sub.id)).toBe(
+    true,
+  );
+  await reminders.delete(own, [person], parent.id);
+  expect(await reminders.alertsDue(own, [person], window)).toEqual([]);
+});
