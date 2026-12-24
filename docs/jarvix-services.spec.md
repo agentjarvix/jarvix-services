@@ -38,6 +38,8 @@ services own subjects: their data, rules and functions.
   and never says whose they were. The rest of a history with a provider is private.
 - Each service evolves on its own. It has its own data, tests, version and deploy, and it
   asks another one only through that one's functions. All of them live in one repository.
+- Code that two services share, such as the reader of Overture's files, goes into
+  `jarvix-sdk`. This repository has no library of its own.
 - An application, or another service, enters with an access issued by the same external
   provider that Envoy uses. The service only checks it, by the open standards. In our
   deploy it is Keycloak, with the realm `jarvix`.
