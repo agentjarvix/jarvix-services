@@ -9,8 +9,8 @@ const kebabCaseFile = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.d)?\.ts$/u;
 const domainRoles = new Set(["entities", "repositories", "services", "exceptions"]);
 /** Domain roles grouped by subdomain. */
 const subdomainRoles = new Set(["entities", "repositories"]);
-/** Pure packages the domain may use: schemas, hashes and the writer of a spreadsheet, which works in memory. */
-const domainPackages = new Set(["zod", "node:crypto", "libphonenumber-js", "write-excel-file/node"]);
+/** Pure packages the domain may use: schemas and hashes. */
+const domainPackages = new Set(["zod", "node:crypto", "libphonenumber-js"]);
 /** Where a schema is a static definition: the module, and a class field such as an entity's schema. */
 const staticScopes = new Set(["module", "class-field-initializer"]);
 const transportCalls = new Set(["fetch"]);

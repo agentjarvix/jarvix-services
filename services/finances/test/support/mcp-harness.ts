@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { financesMcpHttpServer } from "../../src/infrastructure/mcp/finances-mcp-server.ts";
 import type { ToolResultSize } from "../../src/infrastructure/mcp/tool-result-size.ts";
+import { XlsxWriter } from "../../src/infrastructure/spreadsheet/xlsx-writer.ts";
 import { InMemoryFinances } from "./in-memory-finances.ts";
 import { InMemoryReceiptStorage } from "./in-memory-receipt-storage.ts";
 
@@ -80,6 +81,7 @@ export async function startHarness(): Promise<McpHarness>
     log: (size) => logged.push(size),
     repository: store,
     storage,
+    spreadsheets: new XlsxWriter(),
     now: () => harness.now,
     fileLimitBytes: 25 * 1024 * 1024,
   });

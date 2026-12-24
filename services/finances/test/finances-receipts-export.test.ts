@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { cashbookAudience } from "../src/domain/services/finance/cashbook-audience.ts";
 import { FinanceErasure } from "../src/domain/services/finance/finance-erasure.ts";
 import { FinanceOperations } from "../src/domain/services/finance/finance-operations.ts";
+import { XlsxWriter } from "../src/infrastructure/spreadsheet/xlsx-writer.ts";
 import { zipArchive } from "../src/infrastructure/storage/zip-archive.ts";
 import { InMemoryFinances } from "./support/in-memory-finances.ts";
 import { InMemoryReceiptStorage } from "./support/in-memory-receipt-storage.ts";
@@ -12,7 +13,12 @@ async function world()
 {
   const store = new InMemoryFinances();
   const storage = new InMemoryReceiptStorage();
-  const operations = new FinanceOperations(store, () => new Date("2026-12-24T12:00:00Z"), storage);
+  const operations = new FinanceOperations(
+    store,
+    () => new Date("2026-12-24T12:00:00Z"),
+    storage,
+    new XlsxWriter(),
+  );
   const caller = { applicationId: "app", tenantId: "t", personId: "p1", tenantCashbookAllowed: false };
   const audience = cashbookAudience(caller);
   const stranger = cashbookAudience({ ...caller, personId: "p2" });

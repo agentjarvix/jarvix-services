@@ -12,6 +12,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IFinanceRepository } from "../../domain/repositories/finance/i-finance-repository.ts";
 import type { IReceiptStorage } from "../../domain/repositories/finance/i-receipt-storage.ts";
+import type { ISpreadsheetWriter } from "../../domain/repositories/finance/i-spreadsheet-writer.ts";
 import { registerApplicationFinanceTools } from "./finance-application-tools.ts";
 import { registerFinanceTools } from "./finance-tools.ts";
 import { financesAudience } from "./finances-audience.ts";
@@ -29,6 +30,7 @@ export interface FinancesMcpDependencies
   readonly log: ResultLog;
   readonly repository: IFinanceRepository;
   readonly storage: IReceiptStorage;
+  readonly spreadsheets: ISpreadsheetWriter;
   readonly now: () => Date;
   /** The most the files of one export may have together, and half of what one call may carry. */
   readonly fileLimitBytes: number;
@@ -53,6 +55,7 @@ export function createFinancesMcpServer(
   const tools = {
     repository: dependencies.repository,
     storage: dependencies.storage,
+    spreadsheets: dependencies.spreadsheets,
     now: dependencies.now,
     log: dependencies.log,
     exportLimitBytes: dependencies.fileLimitBytes,

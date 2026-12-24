@@ -1,7 +1,7 @@
-import writeExcelFile, { type Cell, type Row } from "write-excel-file/node";
 import type { Cashbook } from "../../entities/finance/cashbook.ts";
 import type { FinanceAccount } from "../../entities/finance/finance-account.ts";
 import type { FinanceTransaction, Receipt } from "../../entities/finance/finance-transaction.ts";
+import type { Sheet, SheetCell } from "../../repositories/finance/i-spreadsheet-writer.ts";
 import { fromCents } from "./money.ts";
 
 /** The titles of the spreadsheet, in the person's language. */
@@ -93,26 +93,19 @@ export function accountPath(account: FinanceAccount, accounts: ReadonlyMap<strin
   return parent === undefined ? account.name : `${parent.name} › ${account.name}`;
 }
 
-function day(date: string): Date
-{
-  const [year = 1970, month = 1, dayOfMonth = 1] = date.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, dayOfMonth));
-}
-
-const dateFormat = "dd/mm/yyyy";
-const numberFormat = "#,##0.00";
+const columnWidths = [12, 36, 24, 24, 14, 8, 12, 20, 48];
 
 /**
- * The transactions of a cashbook, one row each, as an Excel file made in memory. Dates are dates and amounts are numbers,
- * a refund is a negative one, and the receipts column names the file of each receipt inside the archive.
+ * The transactions of a cashbook, one row each, as a sheet. Dates are dates and amounts are numbers, a refund is a
+ * negative one, and the receipts column names the file of each receipt inside the archive.
  */
-export async function transactionsXlsx(
+export function transactionsSheet(
   cashbook: Cashbook,
   transactions: readonly FinanceTransaction[],
   accounts: ReadonlyMap<string, FinanceAccount>,
   receipts: readonly Receipt[],
   locale: string,
-): Promise<ExportedFile>
+): Sheet
 {
   const titles = exportTitles(locale);
   const nameOf = (id: string | null): string =>
@@ -120,7 +113,8 @@ export async function transactionsXlsx(
     const account = id === null ? undefined : accounts.get(id);
     return account === undefined ? "" : accountPath(account, accounts);
   };
-  const header: Row = [
+  const text = (value: string): SheetCell => ({ kind: "TEXT", value });
+  const header = [
     titles.date,
     titles.description,
     titles.from,
@@ -130,41 +124,30 @@ export async function transactionsXlsx(
     titles.status,
     titles.tags,
     titles.receipts,
-  ].map((value): Cell => ({ value, fontWeight: "bold" }));
-  const rows = transactions.map((transaction): Row => [
-    { value: day(transaction.date), type: Date, format: dateFormat },
-    transaction.description,
-    nameOf(transaction.fromAccountId),
-    nameOf(transaction.toAccountId),
+  ].map((value): SheetCell => ({ kind: "TEXT", value, bold: true }));
+  const rows = transactions.map((transaction): readonly SheetCell[] => [
+    { kind: "DAY", value: transaction.date },
+    text(transaction.description),
+    text(nameOf(transaction.fromAccountId)),
+    text(nameOf(transaction.toAccountId)),
     {
+      kind: "NUMBER",
       value: fromCents(transaction.refundOfId === null ? transaction.amountCents : -transaction.amountCents),
-      type: Number,
-      format: numberFormat,
     },
-    cashbook.currency,
-    titles.statuses[transaction.status],
-    transaction.tags.join(" "),
-    receipts.filter(({ transactionId }) => transactionId === transaction.id).map(receiptArchivePath).join(
-      "\n",
+    text(cashbook.currency),
+    text(titles.statuses[transaction.status]),
+    text(transaction.tags.join(" ")),
+    text(
+      receipts.filter(({ transactionId }) => transactionId === transaction.id).map(receiptArchivePath).join(
+        "\n",
+      ),
     ),
   ]);
-  const bytes = await writeExcelFile([header, ...rows], {
-    sheet: titles.sheet,
-    columns: [
-      { width: 12 },
-      { width: 36 },
-      { width: 24 },
-      { width: 24 },
-      { width: 14 },
-      { width: 8 },
-      { width: 12 },
-      { width: 20 },
-      { width: 48 },
-    ],
-  }).toBuffer();
-  return {
-    fileName: `${cashbook.name}.xlsx`.replaceAll(/[\\/:*?"<>|]/gu, "_"),
-    contentType: xlsxContentType,
-    bytes,
-  };
+  return { name: titles.sheet, columnWidths, rows: [header, ...rows] };
+}
+
+/** The name of the spreadsheet file of a cashbook. */
+export function spreadsheetFileName(cashbook: Cashbook): string
+{
+  return `${cashbook.name}.xlsx`.replaceAll(/[\\/:*?"<>|]/gu, "_");
 }

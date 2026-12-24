@@ -5,6 +5,7 @@ import pino from "pino";
 import { financesMcpHttpServer } from "../../infrastructure/mcp/finances-mcp-server.ts";
 import { PostgreSqlFinances } from "../../infrastructure/postgresql/finance/postgresql-finances.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
+import { XlsxWriter } from "../../infrastructure/spreadsheet/xlsx-writer.ts";
 import { S3ReceiptStorage } from "../../infrastructure/storage/s3-receipt-storage.ts";
 
 function requiredVariable(name: string): string
@@ -56,6 +57,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       accessKeyId: requiredVariable("FINANCES_RECEIPTS_ACCESS_KEY_ID"),
       secretAccessKey: requiredVariable("FINANCES_RECEIPTS_SECRET_ACCESS_KEY"),
     }),
+    spreadsheets: new XlsxWriter(),
     now: () => new Date(),
     fileLimitBytes: positiveInteger("FINANCES_FILE_LIMIT_BYTES", 25 * 1024 * 1024),
   });

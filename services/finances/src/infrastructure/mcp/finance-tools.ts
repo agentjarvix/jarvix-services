@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { IFinanceRepository } from "../../domain/repositories/finance/i-finance-repository.ts";
 import type { IReceiptStorage } from "../../domain/repositories/finance/i-receipt-storage.ts";
+import type { ISpreadsheetWriter } from "../../domain/repositories/finance/i-spreadsheet-writer.ts";
 import { CardBillOperations } from "../../domain/services/finance/card-bill-operations.ts";
 import type { CashbookAudience } from "../../domain/services/finance/cashbook-audience.ts";
 import { type CategoryTotal, FinanceOperations } from "../../domain/services/finance/finance-operations.ts";
@@ -49,6 +50,7 @@ export interface FinanceToolDependencies
   readonly now: () => Date;
   readonly log: ResultLog;
   readonly storage: IReceiptStorage;
+  readonly spreadsheets: ISpreadsheetWriter;
   /** The most the files of one export may have together. */
   readonly exportLimitBytes: number;
 }
@@ -115,8 +117,8 @@ export function registerFinanceTools(
   dependencies: FinanceToolDependencies,
 ): void
 {
-  const { repository, now, log, storage } = dependencies;
-  const operations = new FinanceOperations(repository, now, storage);
+  const { repository, now, log, storage, spreadsheets } = dependencies;
+  const operations = new FinanceOperations(repository, now, storage, spreadsheets);
   const cardBills = new CardBillOperations(repository);
 
   server.registerTool("list_cashbooks", {

@@ -1,6 +1,7 @@
 import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { financesMcpHttpServer } from "../src/infrastructure/mcp/finances-mcp-server.ts";
+import { XlsxWriter } from "../src/infrastructure/spreadsheet/xlsx-writer.ts";
 import { InMemoryFinances } from "./support/in-memory-finances.ts";
 import { InMemoryReceiptStorage } from "./support/in-memory-receipt-storage.ts";
 import {
@@ -157,6 +158,7 @@ it("answers 503 when the provider's keys are unreadable", async () =>
     log: () => undefined,
     repository: new InMemoryFinances(),
     storage: new InMemoryReceiptStorage(),
+    spreadsheets: new XlsxWriter(),
     now: () => new Date(),
     fileLimitBytes: 25 * 1024 * 1024,
   });

@@ -13,9 +13,16 @@ import type {
 } from "../../entities/finance/finance-transaction.ts";
 import type { IFinanceRepository, Period } from "../../repositories/finance/i-finance-repository.ts";
 import type { IReceiptStorage } from "../../repositories/finance/i-receipt-storage.ts";
+import type { ISpreadsheetWriter } from "../../repositories/finance/i-spreadsheet-writer.ts";
 import { billDueDateFor } from "./card-bill.ts";
 import type { CashbookAudience } from "./cashbook-audience.ts";
-import { type ExportedFile, receiptArchivePath, transactionsXlsx } from "./export-xlsx.ts";
+import {
+  type ExportedFile,
+  receiptArchivePath,
+  spreadsheetFileName,
+  transactionsSheet,
+  xlsxContentType,
+} from "./export-sheet.ts";
 import { accountNotFound, accountsOf, balancesOf, openCashbook } from "./finance-support.ts";
 import { scheduledInstallments } from "./installments.ts";
 import { firstDayOfMonth, lastDayOfMonth, monthOf } from "./local-date.ts";
@@ -116,6 +123,7 @@ export class FinanceOperations
     private readonly repository: IFinanceRepository,
     private readonly now: () => Date,
     private readonly storage: IReceiptStorage,
+    private readonly spreadsheets: ISpreadsheetWriter,
   )
   {}
 
@@ -480,7 +488,14 @@ export class FinanceOperations
     {
       return refuse("The receipts of this period are too large to send together. Ask for a shorter period.");
     }
-    const spreadsheet = await transactionsXlsx(cashbook.value, transactions, accounts, receipts, locale);
+    const bytes = await this.spreadsheets.write(
+      transactionsSheet(cashbook.value, transactions, accounts, receipts, locale),
+    );
+    const spreadsheet: ExportedFile = {
+      fileName: spreadsheetFileName(cashbook.value),
+      contentType: xlsxContentType,
+      bytes,
+    };
     if (receiptBytes + spreadsheet.bytes.length > limitBytes)
     {
       return refuse("The receipts of this period are too large to send together. Ask for a shorter period.");
