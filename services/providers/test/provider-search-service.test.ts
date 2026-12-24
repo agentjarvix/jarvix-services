@@ -6,12 +6,29 @@ import {
 } from "../src/application/providers/provider-search.ts";
 import type { CityRegion, ICities } from "../src/domain/repositories/cities/i-cities.ts";
 import type { IProviderHistoryRepository } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
+import type {
+  ProviderDiscoveryCandidate,
+  ProviderSearchCriteria,
+  ProviderSearchPreferences,
+} from "../src/domain/repositories/provider/provider-operations.ts";
 import { providerSearchResultFixture } from "./support/provider-search-result-fixture.ts";
 
 const cityId = "0199d000-0000-7000-8000-000000000011";
 const neighborhoodId = "0199d000-0000-7000-8000-000000000012";
 const neighborId = "0199d000-0000-7000-8000-000000000013";
 const closedProviderId = "019b1000-0000-7000-8000-0000000000aa";
+
+interface FilterCall
+{
+  readonly candidates: readonly ProviderDiscoveryCandidate[];
+  readonly criteria: ProviderSearchCriteria;
+  readonly signals: ProviderSearchPreferences;
+}
+
+interface FilterOutcome
+{
+  mode: "ALL" | "NONE" | "FAIL";
+}
 
 function region(id: string, name: string, kind: CityRegion["kind"]): CityRegion
 {
@@ -22,9 +39,20 @@ function fixture(regions: readonly CityRegion[])
 {
   const catalog = { ...providerSearchResultFixture(), status: "COMPLETE" as const, reason: null };
   const search = vi.fn<ProviderSearchDependencies["providers"]["search"]>().mockResolvedValue(catalog);
+  const filterCalls: FilterCall[] = [];
+  const filterOutcome: FilterOutcome = { mode: "ALL" };
   const filterProviderDiscovery: ProviderSearchDependencies["providers"]["filterProviderDiscovery"] = (
     candidates,
-  ) => Promise.resolve([...candidates]);
+    criteria,
+    _location,
+    signals,
+  ) =>
+  {
+    filterCalls.push({ candidates: [...candidates], criteria, signals });
+    if (filterOutcome.mode === "FAIL") return Promise.reject(new Error("Elasticsearch is down"));
+    return Promise.resolve(filterOutcome.mode === "NONE" ? [] : [...candidates]);
+  };
+  const write = vi.fn<ProviderSearchDependencies["live"]["writer"]["write"]>();
   const readRegions = vi.fn<ICities["readRegions"]>().mockResolvedValue(regions);
   const history: IProviderHistoryRepository = {
     record: vi.fn(),
@@ -60,7 +88,7 @@ function fixture(regions: readonly CityRegion[])
     providers: { search, filterProviderDiscovery },
     cities: { readRegions, readBoundaries: vi.fn(), classifyPoints: vi.fn() },
     history,
-    live: { places: { search: placesSearch }, writer: { write: vi.fn() } },
+    live: { places: { search: placesSearch }, writer: { write } },
     web: { read: webRead },
     webCandidates: {
       keep: (_scope, candidates) => Promise.resolve(candidates.map((_, index) => `id-${String(index)}`)),
@@ -95,6 +123,10 @@ function fixture(regions: readonly CityRegion[])
     webRead,
     info,
     placesSearch,
+    filterCalls,
+    filterOutcome,
+    write,
+    catalog,
   };
 }
 
@@ -168,4 +200,147 @@ it("returns the compact model output and logs its size", async () =>
   });
   // The compact hit carries no contact value.
   expect(JSON.stringify(output.hits)).not.toMatch(/\+55\d{8,}/u);
+});
+
+it("lists each source's status and goes on without one whose quota is exhausted or that is unavailable", async () =>
+{
+  const { service, request, placesSearch, webRead } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  placesSearch.mockResolvedValue({ status: "QUOTA_EXHAUSTED" });
+  webRead.mockResolvedValue({ status: "UNAVAILABLE", candidates: [], phonesCut: 0 });
+  const { result } = await service.execute(request);
+  expect(result.sources).toEqual([
+    { source: "CATALOG", status: "COMPLETE" },
+    { source: "GOOGLE_PLACES", status: "QUOTA_EXHAUSTED" },
+    { source: "WEB_SEARCH", status: "UNAVAILABLE" },
+  ]);
+  expect(result.hits.length).toBeGreaterThan(0);
+});
+
+it("starts every source at once, so a slow one holds none of the others back", async () =>
+{
+  const { service, request, placesSearch, webRead, search } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+  ]);
+  let releasePlaces: () => void = () => undefined;
+  placesSearch.mockReturnValue(
+    new Promise((resolve) =>
+    {
+      releasePlaces = () =>
+        resolve({ status: "COMPLETE", observedAt: Date.now(), candidates: [], discardedOutsideCity: 0 });
+    }),
+  );
+  const running = service.execute(request);
+  await vi.waitFor(() =>
+  {
+    expect(search).toHaveBeenCalledOnce();
+    expect(webRead).toHaveBeenCalledOnce();
+    expect(placesSearch).toHaveBeenCalledOnce();
+  });
+  releasePlaces();
+  expect((await running).result.sources?.map(({ status }) => status)).toEqual([
+    "COMPLETE",
+    "COMPLETE",
+    "COMPLETE",
+  ]);
+});
+
+it("searches no source when the place is not a live city: a state, a deleted city or an unknown id", async () =>
+{
+  const unknown: readonly (CityRegion | undefined)[] = [
+    region(cityId, "Paraná", "STATE"),
+    { ...region(cityId, "Foz", "CITY"), deleted: true },
+    undefined,
+  ];
+  for (const known of unknown)
+  {
+    const { service, request, search, webRead, placesSearch } = fixture(known === undefined ? [] : [known]);
+    const { result } = await service.execute(request);
+    expect(result).toMatchObject({ status: "CLARIFICATION_REQUIRED", reason: "LOCATION_UNKNOWN", hits: [] });
+    expect(search).not.toHaveBeenCalled();
+    expect(webRead).not.toHaveBeenCalled();
+    expect(placesSearch).not.toHaveBeenCalled();
+  }
+});
+
+it("leaves a neighbor that is not a live city, or is the city itself, out of the broadened search", async () =>
+{
+  const { service, request, search } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+    region(neighborId, "Paraná", "STATE"),
+  ]);
+  await service.execute({
+    ...request,
+    place: { cityRegionId: cityId, neighboringCityRegionIds: [neighborId, cityId] },
+  });
+  const [, location] = search.mock.calls[0] ?? [];
+  expect(location?.neighboringCities).toEqual([]);
+});
+
+it("passes the criteria and the avoided Providers to the eligibility of the live sources", async () =>
+{
+  const { service, request, placesSearch, write, filterCalls, filterOutcome, catalog } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+  ]);
+  const provider = catalog.hits[0]?.provider;
+  if (provider === undefined) throw new Error("The fixture has no Provider");
+  placesSearch.mockResolvedValue({
+    status: "COMPLETE",
+    observedAt: Date.now(),
+    discardedOutsideCity: 0,
+    candidates: [{
+      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5545999991234" },
+      phone: "+5545999991234",
+      location: "WITHIN_CITY",
+    }],
+  });
+  write.mockResolvedValue([{ provider }]);
+  filterOutcome.mode = "NONE";
+  const { result } = await service.execute({
+    ...request,
+    criteria: { ...request.criteria, excludedNames: ["Lima"] },
+  });
+  const call = filterCalls[0];
+  expect(call?.candidates).toEqual([{ providerId: provider.providerId, source: "GOOGLE_PLACES", index: 0 }]);
+  expect(call?.criteria.excludedNames).toEqual(["Lima"]);
+  expect(call?.signals.avoidedProviderIds).toEqual([closedProviderId]);
+  expect(result.sources?.find(({ source }) => source === "GOOGLE_PLACES")?.status).toBe("COMPLETE");
+  // The candidate the eligibility check dropped is not offered.
+  expect(result.hits.some((hit) => hit.evidence?.some((entry) => entry.source === "GOOGLE_PLACES"))).toBe(
+    false,
+  );
+});
+
+it("marks Places unavailable when the eligibility check fails, never as no result", async () =>
+{
+  const { service, request, placesSearch, write, filterOutcome, catalog } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+  ]);
+  const provider = catalog.hits[0]?.provider;
+  if (provider === undefined) throw new Error("The fixture has no Provider");
+  placesSearch.mockResolvedValue({
+    status: "COMPLETE",
+    observedAt: Date.now(),
+    discardedOutsideCity: 0,
+    candidates: [{
+      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5545999991234" },
+      phone: "+5545999991234",
+      location: "WITHIN_CITY",
+    }],
+  });
+  write.mockResolvedValue([{ provider }]);
+  filterOutcome.mode = "FAIL";
+  const { result } = await service.execute(request);
+  expect(result.sources?.find(({ source }) => source === "GOOGLE_PLACES")?.status).toBe("UNAVAILABLE");
+});
+
+it("fails the search, never an empty list, when the catalog fails or the deadline is already spent", async () =>
+{
+  const failing = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  failing.search.mockRejectedValue(new Error("shard failed"));
+  await expect(failing.service.execute(failing.request)).rejects.toThrow("shard failed");
+  const spent = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  await expect(spent.service.execute({ ...spent.request, deadline: Date.now() - 1 })).rejects.toThrow(
+    /deadline/u,
+  );
+  expect(spent.readRegions).not.toHaveBeenCalled();
 });
