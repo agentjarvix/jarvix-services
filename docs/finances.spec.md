@@ -72,12 +72,16 @@ change from the current Jarvix to Envoy.
 
 - **Installments:** "10x de 300" becomes ten scheduled expenses of 300, one in each
   card bill, so each month shows what is committed.
+- **Closing day:** a purchase made until the closing day of the card goes into the bill that
+  closes that day, and a later one into the next. Banks differ about the closing day itself,
+  so what the Person or the PDF of the bill says wins.
 - **Bills:** a bill with a due date ("condomínio de 800 vence dia 10") becomes a
   scheduled expense and gets a [Reminder](reminders.spec.md) before it is due. When
   the Person says it was paid, it becomes a recorded expense.
 - **Receipts:** a receipt or invoice photo is read for amount, date and merchant,
   confirmed when unsure, and kept on the Transaction. The service keeps its own copy, so
-  the receipt lasts as long as the Transaction.
+  the receipt lasts as long as the Transaction. The file is kept outside the database, as in
+  Envoy and in Jarvix.
 
 ### Transactions sent by an application
 
@@ -97,8 +101,13 @@ change from the current Jarvix to Envoy.
 - Before anything is recorded, Envoy shows the total and asks for an OK. Without it,
   nothing is recorded.
 - A purchase that the Person had already told does not enter twice. Neither does an
-  installment already scheduled for that bill: it becomes a recorded expense. When it is
-  not clear whether two purchases are the same, Envoy asks.
+  installment already scheduled: it becomes a recorded expense, also when it had been
+  scheduled for the bill before or after this one. When it is not clear whether two
+  purchases are the same, Envoy asks.
+- Each purchase gets its own category, as any other Transaction, and Envoy asks only when it
+  is unsure.
+- Money that the bill gives back, such as a refund, enters too, so that the total is the one
+  that the Person sees in the PDF.
 
 ### Questions, summaries and export
 
@@ -108,9 +117,16 @@ change from the current Jarvix to Envoy.
   it once, at the end of the first month with Transactions; if accepted, it becomes a
   monthly recurring Reminder. It can always be asked for.
 - **Export:** a Cashbook's Transactions for a period, with their receipts, as a
-  spreadsheet, for reimbursement or for an accountant.
+  spreadsheet, for reimbursement or for an accountant. It is an Excel file, which also opens
+  on the phone, with its titles in the Person's language.
 - Changing, deleting and correcting happen in conversation, except what only the
   application may change.
+
+### Erasing
+
+- When a Person is erased, their own Cashbooks leave, with the receipts. In a Group's
+  Cashbooks and in the tenant's, the Transactions stay, without who told them.
+- When a Group is erased, its Cashbooks leave.
 
 ### Screens
 
@@ -143,7 +159,8 @@ change from the current Jarvix to Envoy.
 11. The PDF of a card bill shows its total and asks for an OK; with it, every purchase of
     the bill is in the Cashbook, and without it nothing changes.
 12. A bill that has a purchase already told, or an installment already scheduled, adds
-    neither of them again.
+    neither of them again, even when the bank put the purchase in another bill than the one
+    expected.
 13. A Person whom the application did not name in the call neither sees nor changes the
     tenant's Cashbook, and loses it as soon as the application stops naming them. In a
     group, it does not open even for a Person who was named, and neither do that Person's
@@ -154,6 +171,10 @@ change from the current Jarvix to Envoy.
     amount that went back.
 16. A Person changes the category of a Transaction sent by an application, and is refused
     when changing its amount or date.
+17. A bill with purchases from a market, a pharmacy and a gas station puts each one in its
+    category, and a refund in the bill lowers its total.
+18. After a Person is erased, nothing of their own Cashbooks is left, and the totals of the
+    Group's and of the tenant's are the same as before.
 
 ## Non-goals
 

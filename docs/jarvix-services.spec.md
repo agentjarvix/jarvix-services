@@ -44,6 +44,8 @@ them.
   person. The notice is signed and repeated in the same format as Envoy's. So a service
   works for any application, even one that does not use Envoy, and never speaks on behalf
   of a customer by itself.
+- A file, such as a receipt or a spreadsheet, goes between Envoy and a service without its
+  content passing through the model, in both directions.
 - For now, services have no screens, only MCP. One may have screens later, and an
   application must be able to embed them in its own.
 - Each service chooses its own technology. The ones that come from the current Jarvix keep
