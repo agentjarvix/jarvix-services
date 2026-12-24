@@ -1,0 +1,118 @@
+import { AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { z } from "zod";
+import { remindersMcpHttpServer } from "../../src/infrastructure/mcp/reminders-mcp-server.ts";
+import type { ToolResultSize } from "../../src/infrastructure/mcp/tool-result-size.ts";
+import { InMemoryReminders } from "./in-memory-reminders.ts";
+
+/** Accesses made for this run, each naming the application it was issued to. */
+const applicationOf = new Map<string, string>([
+  ["access-of-app-a", "app-a"],
+  ["access-of-app-b", "app-b"],
+  ["access-of-envoy", "envoy"],
+]);
+const verify: AccessVerifier = (access) =>
+{
+  const applicationId = applicationOf.get(access);
+  return applicationId === undefined
+    ? Promise.reject(new AccessRefused("signature"))
+    : Promise.resolve(applicationId);
+};
+
+/** One call of a caller: its access and the headers that say for whom it is made. */
+export interface Caller
+{
+  readonly access: string;
+  readonly headers: Record<string, string>;
+}
+
+export const appAPerson: Caller = {
+  access: "access-of-app-a",
+  headers: { "x-envoy-tenant": "t-1", "x-envoy-person": "person-1" },
+};
+export const appAGroup: Caller = {
+  access: "access-of-app-a",
+  headers: { "x-envoy-tenant": "t-1", "x-envoy-person": "person-1", "x-envoy-group": "group-1" },
+};
+export const throughEnvoy: Caller = {
+  access: "access-of-envoy",
+  headers: {
+    "x-envoy-application": "app-a",
+    "x-envoy-tenant": "t-1",
+    "x-envoy-person": "person-1",
+    "x-envoy-run": "CAPTURE",
+  },
+};
+export const appBSameIds: Caller = {
+  access: "access-of-app-b",
+  headers: { "x-envoy-tenant": "t-1", "x-envoy-person": "person-1" },
+};
+
+/** The server of a test, in memory, with what it logged. */
+export interface McpHarness
+{
+  readonly store: InMemoryReminders;
+  readonly logged: ToolResultSize[];
+  readonly url: URL;
+  close(): Promise<void>;
+}
+
+/** A moment well before the alerts of the tests, as a clock that never moves. */
+export const fixedNow = new Date("2026-12-24T12:00:00Z");
+
+export async function startHarness(): Promise<McpHarness>
+{
+  const store = new InMemoryReminders();
+  const logged: ToolResultSize[] = [];
+  const server = remindersMcpHttpServer({
+    verify,
+    trustedClients: new Set(["envoy"]),
+    log: (size) => logged.push(size),
+    reminders: store,
+    now: () => fixedNow,
+    timeZone: "America/Sao_Paulo",
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  return {
+    store,
+    logged,
+    url: new URL(`http://127.0.0.1:${String(address.port)}/mcp`),
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+/** An MCP client of a caller, connected to the harness. */
+export async function connect(harness: McpHarness, caller: Caller): Promise<Client>
+{
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(harness.url, {
+      requestInit: { headers: { authorization: `Bearer ${caller.access}`, ...caller.headers } },
+    }),
+  );
+  return client;
+}
+
+/** One tool call of a caller, its structured result read with the schema. */
+export async function tool<Schema extends z.ZodType>(
+  harness: McpHarness,
+  caller: Caller,
+  name: string,
+  input: Record<string, unknown>,
+  schema: Schema,
+): Promise<z.infer<Schema>>
+{
+  const client = await connect(harness, caller);
+  try
+  {
+    const result = await client.callTool({ name, arguments: input });
+    return schema.parse(result.structuredContent);
+  }
+  finally
+  {
+    await client.close();
+  }
+}

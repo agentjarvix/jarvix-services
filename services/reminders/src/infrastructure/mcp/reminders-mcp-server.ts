@@ -11,6 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
+import { registerReminderResources } from "./reminder-resources.ts";
 import { registerReminderTools } from "./reminder-tools.ts";
 import { reminderAudience } from "./reminders-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
@@ -35,7 +36,9 @@ export function createRemindersMcpServer(
 ): McpServer
 {
   const server = new McpServer({ name: "reminders", version: "0.1.0" });
-  registerReminderTools(server, reminderAudience(caller), dependencies);
+  const audience = reminderAudience(caller);
+  registerReminderTools(server, audience, dependencies);
+  registerReminderResources(server, audience, dependencies);
   return server;
 }
 
