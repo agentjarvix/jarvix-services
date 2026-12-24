@@ -240,8 +240,8 @@ importers:
         specifier: 2.1.13
         version: 2.1.13(hono@5.0.5)
       '@jarvix/sdk':
-        specifier: file:../../vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz
-        version: file:vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
+        specifier: file:../../vendor/jarvix-sdk-0.1.0-cb0e20a.tgz
+        version: file:vendor/jarvix-sdk-0.1.0-cb0e20a.tgz(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
       '@mastra/core':
         specifier: 1.91.0
         version: 1.91.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(express@5.3.0(supports-color@7.2.0))(supports-color@7.2.0)(zod@4.6.7)
@@ -292,8 +292,8 @@ importers:
         specifier: 3.1175.0
         version: 3.1175.0
       '@jarvix/sdk':
-        specifier: file:../../vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz
-        version: file:vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
+        specifier: file:../../vendor/jarvix-sdk-0.1.0-cb0e20a.tgz
+        version: file:vendor/jarvix-sdk-0.1.0-cb0e20a.tgz(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
       '@modelcontextprotocol/sdk':
         specifier: 1.32.3
         version: 1.32.3(supports-color@7.2.0)(zod@4.6.7)
@@ -323,8 +323,8 @@ importers:
   services/providers:
     dependencies:
       '@jarvix/sdk':
-        specifier: file:../../vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz
-        version: file:vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
+        specifier: file:../../vendor/jarvix-sdk-0.1.0-cb0e20a.tgz
+        version: file:vendor/jarvix-sdk-0.1.0-cb0e20a.tgz(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
       '@mastra/core':
         specifier: 1.91.0
         version: 1.91.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(express@5.3.0(supports-color@7.2.0))(supports-color@7.2.0)(zod@4.6.7)
@@ -378,8 +378,8 @@ importers:
   services/reminders:
     dependencies:
       '@jarvix/sdk':
-        specifier: file:../../vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz
-        version: file:vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
+        specifier: file:../../vendor/jarvix-sdk-0.1.0-cb0e20a.tgz
+        version: file:vendor/jarvix-sdk-0.1.0-cb0e20a.tgz(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
       '@modelcontextprotocol/sdk':
         specifier: 1.32.3
         version: 1.32.3(supports-color@7.2.0)(zod@4.6.7)
@@ -909,15 +909,18 @@ packages:
     resolution: {integrity: sha512-VwGZqqjAWPICTmxUZnbpEfO60LhPWzquik+bmyXGY7pYRn6diEvCI5i6Ca+J6o2y4vS73HrpuMTo2dOvUevH8w==}
     engines: {node: '>=12'}
 
-  '@jarvix/sdk@file:vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz':
-    resolution: {integrity: sha512-VYLScqaNhZLLgQEy4CnkzGRCg5183zMLdsNb1+G/QHo/V00mMa7hhg0S1efu72z1DEIkTVqdvqQp+OMYJr94Xw==, tarball: file:vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz}
+  '@jarvix/sdk@file:vendor/jarvix-sdk-0.1.0-cb0e20a.tgz':
+    resolution: {integrity: sha512-zrRouclzFnZ2iS5DWs+sCCcwwhU5BUby5ZpHc98bqrc7wHAGZ8ttkBugQ5AUk53TOS2ba+Cr7fE3OMzXeeBqWw==, tarball: file:vendor/jarvix-sdk-0.1.0-cb0e20a.tgz}
     version: 0.1.0
     engines: {node: '>=26.15.1'}
     peerDependencies:
+      '@modelcontextprotocol/sdk': ^1.32.3
       '@types/pg': ^8.23.1
       hyparquet: ^1.33.1
       pg: ^8.23.1
     peerDependenciesMeta:
+      '@modelcontextprotocol/sdk':
+        optional: true
       '@types/pg':
         optional: true
       hyparquet:
@@ -4008,7 +4011,7 @@ snapshots:
 
   '@isaacs/ttlcache@2.1.5': {}
 
-  '@jarvix/sdk@file:vendor/jarvix-sdk-0.1.0-7bf3e6a.tgz(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)':
+  '@jarvix/sdk@file:vendor/jarvix-sdk-0.1.0-cb0e20a.tgz(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)':
     dependencies:
       '@formatjs/intl-localematcher': 0.10.4
       '@sentry/node': 11.29.0
@@ -4018,6 +4021,7 @@ snapshots:
       standardwebhooks: 1.4.2
       zod: 4.6.7
     optionalDependencies:
+      '@modelcontextprotocol/sdk': 1.32.3(supports-color@7.2.0)(zod@4.6.7)
       '@types/pg': 8.23.1
       hyparquet: 1.33.1
       pg: 8.23.1
