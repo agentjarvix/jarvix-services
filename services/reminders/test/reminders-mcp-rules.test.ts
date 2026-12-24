@@ -499,3 +499,39 @@ it("notifies a new assignee other than the speaker once, and nobody when the ass
   expect(harness.store.assigned.filter((id) => id === given.reminder?.id)).toHaveLength(1);
   expect(harness.store.assigned).not.toContain(own.reminder?.id);
 });
+
+it("in a group, fires every waiting member except the talker, and without the group only the caller (REM-013)", async () =>
+{
+  const tenant = `t-${randomUUID()}`;
+  const group: Caller = {
+    access: "access-of-app-a",
+    headers: {
+      "x-envoy-tenant": tenant,
+      "x-envoy-person": "person-1",
+      "x-envoy-group": "group-1",
+      "x-envoy-group-members": "person-1,person-2,person-3",
+    },
+  };
+  const alertOf = (title: string) => ({
+    reminderId: randomUUID(),
+    alertIndex: 0,
+    title,
+    targetName: "Ana",
+    noticeId: randomUUID(),
+  });
+  const [own, second, third, outside] = [alertOf("dela"), alertOf("do 2"), alertOf("do 3"), alertOf("fora")];
+  harness.store.waitingTalk.push(
+    { recipientId: "person-1", personId: "person-1", alert: own },
+    { recipientId: "person-2", personId: "person-1", alert: second },
+    { recipientId: "person-3", personId: "person-1", alert: third },
+    { recipientId: "person-9", personId: "person-1", alert: outside },
+  );
+  const talked = { talkedPersonId: "person-1", talkedProviderId: null };
+  const direct: Caller = {
+    access: group.access,
+    headers: { "x-envoy-tenant": tenant, "x-envoy-person": "person-2" },
+  };
+  expect((await call(direct, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([second]);
+  harness.store.waitingTalk.push({ recipientId: "person-2", personId: "person-1", alert: second });
+  expect((await call(group, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([third, second]);
+});

@@ -286,14 +286,24 @@ export class InMemoryReminders implements IReminderRepository
   readonly fireCalls: string[] = [];
 
   fireTalkAlerts(
-    _scope: ReminderScope,
+    scope: ReminderScope,
     recipientId: string,
     target: ReminderTalkTarget,
+    groupId: string | null,
   ): Promise<readonly FiredTalkAlert[]>
   {
-    this.fireCalls.push(`${recipientId}:${target.personId ?? ""}:${target.providerId ?? ""}`);
+    this.fireCalls.push(
+      `${recipientId}:${target.personId ?? ""}:${target.providerId ?? ""}:${groupId ?? ""}`,
+    );
+    const members = groupId === null || target.personId === null
+      ? null
+      : this.members.get(JSON.stringify([JSON.stringify([scope.applicationId, scope.tenantId]), groupId]))
+        ?? [];
     const hit = this.waitingTalk.filter((item) =>
-      item.recipientId === recipientId && item.personId === target.personId
+      item.personId === target.personId
+      && (members === null
+        ? item.recipientId === recipientId
+        : item.recipientId !== target.personId && members.includes(item.recipientId))
     );
     for (const item of hit) this.waitingTalk.splice(this.waitingTalk.indexOf(item), 1);
     return Promise.resolve(hit.map((item) => item.alert));
