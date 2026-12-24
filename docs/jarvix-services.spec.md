@@ -54,8 +54,13 @@ services own subjects: their data, rules and functions.
   application that asked, so an application never reaches the data of another one. When
   Envoy asks on behalf of an application, it says which one, and a service accepts that
   only from the callers it was set to trust.
+- A service knows the tenant and the person by the application's own ids, so its data and
+  its notices are the same with or without Envoy. A person to whom the application gave no
+  id is known by Envoy's. If the application gives them one later, what the service kept
+  before stays under the earlier id.
 - An application reaches only the services that the external provider allows it to. The
-  application itself decides which of its tenants use each one.
+  application itself decides which of its tenants use each one. Without a choice, all of
+  them do.
 - For now, services have no screens, only MCP. One may have screens later, and an
   application must be able to embed them in its own.
 - Each service chooses its own technology. The ones that come from the current Jarvix keep
