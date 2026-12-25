@@ -14,9 +14,9 @@ from one finance account to another, and balances are always computed from the
 movements. The user never sees accounting terms.
 
 The service keeps the cashbooks, the transactions and the balances, and offers its
-functions through MCP. Envoy talks with people: it understands what they say by text,
+functions through MCP. Runtime talks with people: it understands what they say by text,
 audio, photo or PDF, asks what is missing and calls the service. An application without
-Envoy may use the service too.
+Runtime may use the service too.
 
 [Jarvix Services](jarvix-services.spec.md) owns what every service shares, such as
 access, tenants and notices. [Reminders](reminders.spec.md) owns bill reminders and
@@ -24,7 +24,7 @@ routines.
 
 The first version only keeps control of the money. It is built after the services' MCP
 door, the access check and the move of Reminders, and production does not wait for it to
-change from the current Jarvix to Envoy.
+change from the current Jarvix to Runtime.
 
 ## Decided
 
@@ -40,7 +40,7 @@ change from the current Jarvix to Envoy.
 ### Cashbooks
 
 - A Cashbook belongs to a Person, to a Group or to the tenant itself, and has one
-  currency. Envoy chooses it by context ("cartão da empresa" goes to the company
+  currency. Runtime chooses it by context ("cartão da empresa" goes to the company
   cashbook, "mercado" to the family Group's) and asks only when it is ambiguous.
 - A purchase in another currency goes to a Cashbook in that currency; a Person who
   buys in dollars in Paraguay has a dollar cashbook. Money changed between
@@ -50,7 +50,7 @@ change from the current Jarvix to Envoy.
   call, that this Person may see and change it. The service keeps no list of these people
   and does not know their roles. In a product for gyms, for example, it may be only the
   manager of the gym, and not the front desk or the manager of the network.
-  - The application says it to Envoy too, in its settings, and Envoy repeats it in each call
+  - The application says it to Runtime too, in its settings, and Runtime repeats it in each call
     that it makes to the service in a private conversation with that Person.
   - Work opened for that Person does not open it, because the work also talks with other
     people.
@@ -66,7 +66,7 @@ change from the current Jarvix to Envoy.
 - A Transaction has a date, an amount, a from-account, a to-account, a description,
   tags and attachments. Examples: salary is income → bank; a card purchase is card →
   expense; paying the card bill is bank → card; a transfer is bank → bank.
-- From what the Person says, Envoy fills the accounts using the Cashbook's history
+- From what the Person says, Runtime fills the accounts using the Cashbook's history
   and asks only when unsure. Until then the Transaction is a draft and counts in no
   balance.
 - Accounts and categories are created as needed, with plain names.
@@ -84,7 +84,7 @@ change from the current Jarvix to Envoy.
 - **Receipts:** a receipt or invoice photo is read for amount, date and merchant,
   confirmed when unsure, and kept on the Transaction. The service keeps its own copy, so
   the receipt lasts as long as the Transaction. The file is kept outside the database, as in
-  Envoy and in Jarvix, in a storage that only this service uses and whose address is
+  Runtime and in Jarvix, in a storage that only this service uses and whose address is
   configurable.
 - A photo sent in a Group is attached only to that Group's Cashbooks, because a Group's file
   is never sent in a private chat.
@@ -105,22 +105,22 @@ change from the current Jarvix to Envoy.
 ### Card bill in PDF
 
 - A Person sends the PDF of a card bill, and its purchases enter the Cashbook.
-- Before anything is recorded, Envoy shows the total and asks for an OK. Without it,
+- Before anything is recorded, Runtime shows the total and asks for an OK. Without it,
   nothing is recorded.
 - A purchase that the Person had already told does not enter twice. Neither does an
   installment already scheduled: it becomes a recorded expense, also when it had been
   scheduled for the bill before or after this one. When it is not clear whether two
-  purchases are the same, Envoy asks.
-- Each purchase gets its own category, as any other Transaction, and Envoy asks only when it
+  purchases are the same, Runtime asks.
+- Each purchase gets its own category, as any other Transaction, and Runtime asks only when it
   is unsure.
 - Money that the bill gives back, such as a refund, enters too, so that the total is the one
   that the Person sees in the PDF.
 
 ### Questions, summaries and export
 
-- Envoy answers questions such as "quanto gastei com mercado em novembro?" and "quanto
+- Runtime answers questions such as "quanto gastei com mercado em novembro?" and "quanto
   tenho na conta?" from computed balances.
-- **Monthly summary:** income and expenses by category for the month. Envoy offers
+- **Monthly summary:** income and expenses by category for the month. Runtime offers
   it once, at the end of the first month with Transactions; if accepted, it becomes a
   monthly recurring Reminder. It can always be asked for.
 - **Export:** a Cashbook's Transactions for a period, with their receipts, as a
@@ -146,7 +146,7 @@ change from the current Jarvix to Envoy.
 ## Acceptance criteria
 
 1. "Gastei 50 no almoço com o cartão da empresa" records a 50 expense from the company
-   card to a meal category in the company cashbook; an ambiguous request makes Envoy
+   card to a meal category in the company cashbook; an ambiguous request makes Runtime
    ask.
 2. A draft never changes a balance; a recorded Transaction always does, and balances
    are never stored apart from Transactions.
@@ -187,7 +187,7 @@ change from the current Jarvix to Envoy.
 ## Non-goals
 
 - Charging, generating a Pix and confirming a payment belong to the finances service or
-  to the application, never to Envoy. For now they stay in the application.
+  to the application, never to Runtime. For now they stay in the application.
 
 Bank or card integration; bank statement import; charging, Pix and confirming payments,
 which stay in the application for now; autonomous payments; budgets and goals;

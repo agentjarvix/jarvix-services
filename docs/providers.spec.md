@@ -9,7 +9,7 @@ status: in_progress
 
 Finds who can solve a problem in a city, such as a plumber, and keeps what is known about
 each business. It has the catalog, the loads that feed it, the search and the history with
-each provider. Talking to a provider is not here: it belongs to Jarvix Envoy.
+each provider. Talking to a provider is not here: it belongs to Jarvix Runtime.
 
 The rules that all the services share, such as access and tenants, are in
 [Jarvix Services](jarvix-services.spec.md). Only the user decides.
@@ -38,7 +38,7 @@ Which city a name refers to, and the borders of each city, come from
 
 Everything below describes the current Jarvix, and is copied with its tests. Where it
 differs from what is decided above, what is above wins. The
-[Parity list](../../jarvix-envoy/docs/parity.md) has each rule and the test that proves it
+[Parity list](../../jarvix-runtime/docs/parity.md) has each rule and the test that proves it
 here.
 
 Given a problem, a relevant region, explicit constraints and authorized

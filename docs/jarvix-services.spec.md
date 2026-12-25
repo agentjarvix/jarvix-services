@@ -13,7 +13,7 @@ one offers its functions through MCP to the agents and applications that need th
 This document holds only what the user decided and what is still open. No agent
 decides anything here: agents bring facts, options and recommendations.
 
-Jarvix Envoy, `jarvix-envoy/docs/jarvix-envoy.spec.md`, owns how to deal with people. These
+Jarvix Runtime, `jarvix-runtime/docs/jarvix-runtime.spec.md`, owns how to deal with people. These
 services own subjects: their data, rules and functions. What was measured before they were
 built is in [Verified Facts](research/services-verified-facts.research.md).
 
@@ -31,9 +31,9 @@ them.
 
 ## What a service is
 
-- They are separate from Jarvix Assistant and from Jarvix Envoy. They have no agent, and
-  talking with people belongs to Envoy. So does understanding what people say, such as a
-  task that a group agreed on: Envoy understands it and calls the service to keep it.
+- They are separate from Jarvix Assistant and from Jarvix Runtime. They have no agent, and
+  talking with people belongs to Runtime. So does understanding what people say, such as a
+  task that a group agreed on: Runtime understands it and calls the service to keep it.
 - Each service offers its functions through MCP to the agents that need them. Examples:
   a product for hospitals uses providers, and one for gyms uses finances.
 - The services are for any agent or application, and not only for our products. An
@@ -41,11 +41,11 @@ them.
 - Each service evolves on its own. It has its own data, tests, version and deploy, and it
   asks another one only through that one's functions. All of them live in one repository.
 - When something happens in a service, such as a reminder that is due or a routine whose
-  time has come, it tells the application, and the application asks Envoy to talk to the
-  person. The notice is signed and repeated in the same format as Envoy's. So a service
-  works for any application, even one that does not use Envoy, and never speaks on behalf
+  time has come, it tells the application, and the application asks Runtime to talk to the
+  person. The notice is signed and repeated in the same format as Runtime's. So a service
+  works for any application, even one that does not use Runtime, and never speaks on behalf
   of a customer by itself.
-- A file, such as a receipt or a spreadsheet, goes between Envoy and a service without its
+- A file, such as a receipt or a spreadsheet, goes between Runtime and a service without its
   content passing through the model, in both directions. For now, only in a conversation.
 - For now, services have no screens, only MCP. One may have screens later, and an
   application must be able to embed them in its own.
@@ -55,7 +55,7 @@ them.
 ## Access and tenants
 
 - An application, or another service, enters with an access issued by the same external
-  provider that Envoy uses. The service only checks it, by the open standards. In our
+  provider that Runtime uses. The service only checks it, by the open standards. In our
   deploy it is Keycloak, with the realm `jarvix`.
 - An application reaches only the services that the external provider allows it to. The
   application itself decides which of its tenants use each one. Without a choice, all of
@@ -64,11 +64,11 @@ them.
   for a service of the community to enter the repository.
 - Each request says the tenant. The service keeps the data of each tenant under the
   application that asked, so an application never reaches the data of another one. When
-  Envoy asks on behalf of an application, it says which one, and a service accepts that
+  Runtime asks on behalf of an application, it says which one, and a service accepts that
   only from the callers it was set to trust.
 - A service knows the tenant and the person by the application's own ids, so its data and
-  its notices are the same with or without Envoy. A person to whom the application gave no
-  id is known by Envoy's. If the application gives them one later, what the service kept
+  its notices are the same with or without Runtime. A person to whom the application gave no
+  id is known by Runtime's. If the application gives them one later, what the service kept
   before stays under the earlier id.
 
 ## Repository and how they are offered
@@ -85,8 +85,8 @@ them.
 ## How they are built, and the move from the current Jarvix
 
 - One agent is responsible for all the services, starting with cities and providers. They
-  are built now, at the same time as Envoy. What the current Jarvix does in cities,
-  providers and reminders moves before Envoy's proofs.
+  are built now, at the same time as Runtime. What the current Jarvix does in cities,
+  providers and reminders moves before Runtime's proofs.
 - What works in the current Jarvix is copied, with its tests. Services that do not depend
   on each other are built at the same time.
 - The finances service comes after the MCP door, the access check and the move of
@@ -98,7 +98,7 @@ them.
 - The current Jarvix's ingester ends when production changes. Each of its loads becomes
   part of the service that owns the data, and still runs apart from the process that
   answers requests.
-- The current Jarvix serves people until Envoy's proofs pass. Then production changes all
+- The current Jarvix serves people until Runtime's proofs pass. Then production changes all
   at once.
 
 ## Decisions to make

@@ -33,7 +33,7 @@ come next.
   is, and the agent gains a subject. Nothing of the harness is rewritten.
 - **Who builds an application** uses a service as one of its modules, even with no agent at
   all.
-- **Jarvix Assistant and the products that use Envoy** use the same services, in the same
+- **Jarvix Assistant and the products that use Runtime** use the same services, in the same
   way as everyone else.
 - **Who knows a subject well** contributes a service, or improves one.
 
@@ -45,7 +45,7 @@ come next.
   configuration.
 
 Both are the same services, with nothing held back. Who uses them takes only the ones they
-need, and none of them requires Envoy.
+need, and none of them requires Runtime.
 
 ## Many customers from the first day
 
@@ -62,7 +62,7 @@ installed again for each one.
 ## What it is, and what it is not
 
 - **A service brings a subject.** How to deal with people, such as insisting or negotiating,
-  is a capability of Envoy. Those of the community live in the `jarvix-capabilities`
+  is a capability of Runtime. Those of the community live in the `jarvix-capabilities`
   repository.
 - **It is a small application, not a library.** Who uses it does not carry its code or its
   data.

@@ -15,7 +15,7 @@ The rules that all the services share, such as access and tenants, are in
 
 ## Decided
 
-- Reminders come here as they were built in the current Jarvix. Envoy reminds someone
+- Reminders come here as they were built in the current Jarvix. Runtime reminds someone
   only when this capability is turned on for it.
 - Routines, such as a summary every Monday, belong to the reminders service.
 
@@ -23,7 +23,7 @@ The rules that all the services share, such as access and tenants, are in
 
 Everything below describes the current Jarvix, and is copied with its tests. Where it
 differs from what is decided above, what is above wins. The
-[Parity list](../../jarvix-envoy/docs/parity.md) has each rule and the test that proves it
+[Parity list](../../jarvix-runtime/docs/parity.md) has each rule and the test that proves it
 here.
 
 Jarvix keeps the reminders and tasks of a Person and of their Groups: things to do,
