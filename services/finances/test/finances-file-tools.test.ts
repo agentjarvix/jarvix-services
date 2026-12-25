@@ -147,3 +147,64 @@ it("exports a period as one ZIP with the spreadsheet and the receipts, and asks 
     await client.close();
   }
 });
+
+it("asks for a shorter period when the files fit the limit but the archive made of them does not", async () =>
+{
+  const receipts = 40;
+  const bytes = new Uint8Array(1000).map((_, index) => index % 251);
+  async function exportWith(limitBytes: number)
+  {
+    const own = await startHarness(limitBytes);
+    try
+    {
+      const book = await openedCashbook(own, person, { owner: "ME", name: "Arquivo", currency: "BRL" });
+      const bank = await account(own, person, book.id, "Banco", "MONEY");
+      const taxi = await account(own, person, book.id, "Táxi", "EXPENSE");
+      const saved = await transaction(own, person, {
+        cashbookId: book.id,
+        date: "2026-11-10",
+        amount: 32.5,
+        fromAccountId: bank.id,
+        toAccountId: taxi.id,
+        description: "Táxi",
+        status: "RECORDED",
+      });
+      const client = await connect(own, person);
+      try
+      {
+        for (let index = 0; index < receipts; index += 1)
+        {
+          await client.callTool({
+            name: "attach_receipt",
+            arguments: {
+              transactionId: saved.id,
+              file: fileOf(bytes, `nota-${String(index)}.jpg`, "image/jpeg"),
+            },
+          });
+        }
+        return await client.callTool({
+          name: "export_cashbook",
+          arguments: { cashbookId: book.id, from: "2026-11-01", to: "2026-11-30", locale: "en" },
+        });
+      }
+      finally
+      {
+        await client.close();
+      }
+    }
+    finally
+    {
+      await own.close();
+    }
+  }
+  const whole = await exportWith(25 * 1024 * 1024);
+  const archiveBytes = fileFromResource(Content.parse(whole.content)[1]?.resource).bytes.length;
+  // A little under the archive: the files themselves are well below it (the headers of 40 files are thousands of bytes),
+  // and the spreadsheet's own size varies by a few bytes from one run to the next.
+  expect(archiveBytes).toBeGreaterThan(receipts * bytes.length);
+  const exported = await exportWith(archiveBytes - 200);
+  expect(refusal(exported.structuredContent)).toBe(
+    "The receipts of this period are too large to send together. Ask for a shorter period.",
+  );
+  expect(Content.parse(exported.content)).toHaveLength(1);
+});

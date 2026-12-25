@@ -3,7 +3,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { zipSync } from "fflate";
 import type { CashbookAudience } from "../../domain/services/finance/cashbook-audience.ts";
-import { FinanceOperations } from "../../domain/services/finance/finance-operations.ts";
+import {
+  FinanceOperations,
+  periodTooLargeRefusal,
+} from "../../domain/services/finance/finance-operations.ts";
 import { toCents } from "../../domain/services/finance/money.ts";
 import {
   AttachReceiptInputSchema,
@@ -129,6 +132,11 @@ export function registerFinanceFileTools(
       ]),
       { level: 0 },
     );
+    // The archive adds a header for each file, so the files under the limit can make an archive over it.
+    if (bytes.length > exportLimitBytes)
+    {
+      return withFile(log, "export_cashbook", { refused: periodTooLargeRefusal });
+    }
     const name = spreadsheet.fileName.replace(/\.xlsx$/u, ".zip");
     return withFile(
       log,

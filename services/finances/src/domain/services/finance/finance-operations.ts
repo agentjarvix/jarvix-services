@@ -116,6 +116,10 @@ export interface BalancesAnswer
 
 const maximumInstallments = 120;
 
+/** What a person is told when the files of an export pass the limit. */
+export const periodTooLargeRefusal =
+  "The receipts of this period are too large to send together. Ask for a shorter period.";
+
 /** What a person does in a cashbook their call opens, by what they say. Nothing here knows who the person is beyond that. */
 export class FinanceOperations
 {
@@ -486,7 +490,7 @@ export class FinanceOperations
     const receiptBytes = receipts.reduce((total, { sizeBytes }) => total + sizeBytes, 0);
     if (receiptBytes > limitBytes)
     {
-      return refuse("The receipts of this period are too large to send together. Ask for a shorter period.");
+      return refuse(periodTooLargeRefusal);
     }
     const bytes = await this.spreadsheets.write(
       transactionsSheet(cashbook.value, transactions, accounts, receipts, locale),
@@ -498,7 +502,7 @@ export class FinanceOperations
     };
     if (receiptBytes + spreadsheet.bytes.length > limitBytes)
     {
-      return refuse("The receipts of this period are too large to send together. Ask for a shorter period.");
+      return refuse(periodTooLargeRefusal);
     }
     const files: ExportFile[] = [];
     for (const receipt of receipts)

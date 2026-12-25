@@ -69,7 +69,7 @@ export interface McpHarness
   close(): Promise<void>;
 }
 
-export async function startHarness(): Promise<McpHarness>
+export async function startHarness(fileLimitBytes: number = 25 * 1024 * 1024): Promise<McpHarness>
 {
   const store = new InMemoryFinances();
   const storage = new InMemoryReceiptStorage();
@@ -83,7 +83,7 @@ export async function startHarness(): Promise<McpHarness>
     storage,
     spreadsheets: new XlsxWriter(),
     now: () => harness.now,
-    fileLimitBytes: 25 * 1024 * 1024,
+    fileLimitBytes,
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
