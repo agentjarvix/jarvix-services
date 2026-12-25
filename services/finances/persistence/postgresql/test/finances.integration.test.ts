@@ -306,14 +306,12 @@ it("confirms a card bill all or nothing", async () =>
   );
   expect(recorded).toHaveLength(2);
   expect((await finances.getTransaction(scope, scheduled.id))?.status).toBe("RECORDED");
-  expect(
-    await finances.findTransactions(scope, cashbook.id, {
-      billDueFrom: "2026-12-20",
-      billDueTo: "2026-12-20",
-      limit: 10,
-    }),
-  )
-    .toHaveLength(1);
+  // The installment moved to the bill of the PDF (172bf07), so it is found on that bill's date and no longer on its old one.
+  const onBill = async (date: string) =>
+    (await finances.findTransactions(scope, cashbook.id, { billDueFrom: date, billDueTo: date, limit: 10 }))
+      .length;
+  expect(await onBill("2027-01-20")).toBe(1);
+  expect(await onBill("2026-12-20")).toBe(0);
 });
 
 it("keeps a receipt as long as its transaction lives, and offers the summary once", async () =>
