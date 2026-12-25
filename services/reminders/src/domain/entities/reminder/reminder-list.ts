@@ -11,7 +11,6 @@ export class ReminderList implements ReminderListState
     name: z.string().trim().min(1),
     ownerId: ApplicationIdSchema,
     ownerKind: z.enum(["PERSON", "GROUP"]),
-    sections: z.array(z.string().trim().min(1)).readonly(),
     createdAt: z.iso.datetime({ offset: true }),
   });
 
@@ -19,7 +18,6 @@ export class ReminderList implements ReminderListState
   declare readonly name: ReminderListState["name"];
   declare readonly ownerId: ReminderListState["ownerId"];
   declare readonly ownerKind: ReminderListState["ownerKind"];
-  declare readonly sections: ReminderListState["sections"];
   declare readonly createdAt: ReminderListState["createdAt"];
 
   constructor(state: unknown)

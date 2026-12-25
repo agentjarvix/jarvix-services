@@ -49,7 +49,6 @@ interface ReminderEntryRow
   readonly listName: string;
   readonly listOwnerId: string;
   readonly listOwnerKind: string;
-  readonly listSections: readonly string[];
   readonly listCreatedAt: Date | string;
 }
 
@@ -59,7 +58,6 @@ interface ReminderListRow
   readonly name: string;
   readonly ownerId: string;
   readonly ownerKind: string;
-  readonly sections: readonly string[];
   readonly createdAt: Date | string;
 }
 
@@ -165,7 +163,6 @@ function listOf(row: ReminderListRow): ReminderList
     name: row.name,
     ownerId: row.ownerId,
     ownerKind: row.ownerKind,
-    sections: row.sections,
     createdAt: instant(row.createdAt),
   });
 }
@@ -201,7 +198,6 @@ function reminderEntry(row: ReminderEntryRow): ReminderEntry
       name: row.listName,
       ownerId: row.listOwnerId,
       ownerKind: row.listOwnerKind,
-      sections: row.listSections,
       createdAt: row.listCreatedAt,
     }),
   };
@@ -708,7 +704,7 @@ export class PostgreSqlReminders implements IReminderRepository
   private listRows(database: Kysely<DB>)
   {
     return database.selectFrom("reminderList as list")
-      .select(["list.id", "list.name", "list.ownerId", "list.ownerKind", "list.sections", "list.createdAt"]);
+      .select(["list.id", "list.name", "list.ownerId", "list.ownerKind", "list.createdAt"]);
   }
 
   private entryRows(database: Kysely<DB>)
@@ -740,7 +736,6 @@ export class PostgreSqlReminders implements IReminderRepository
         "list.name as listName",
         "list.ownerId as listOwnerId",
         "list.ownerKind as listOwnerKind",
-        "list.sections as listSections",
         "list.createdAt as listCreatedAt",
       ]);
   }

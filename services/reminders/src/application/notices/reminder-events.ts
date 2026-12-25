@@ -70,22 +70,9 @@ export const DailySummaryDueEventSchema = EventEnvelopeSchema.extend({
   }),
 });
 
-/** A routine, such as a summary every Monday, whose time has come for one recipient. */
-export const RoutineDueEventSchema = EventEnvelopeSchema.extend({
-  event: z.literal("reminder.routine_due"),
-  payload: z.strictObject({
-    routineId: z.uuid(),
-    recipientId: ApplicationIdSchema,
-    title: z.string().min(1),
-    dueAt: z.iso.datetime(),
-    idempotencyKey: z.string().min(1),
-  }),
-});
-
 export const ReminderEventSchema = z.discriminatedUnion("event", [
   ReminderDueEventSchema,
   DailySummaryDueEventSchema,
-  RoutineDueEventSchema,
   ReminderOfferedEventSchema,
   ReminderTalkAlertFiredEventSchema,
   ReminderAssignedEventSchema,

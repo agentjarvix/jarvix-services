@@ -85,7 +85,6 @@ export class InMemoryReminders implements IReminderRepository
       name: name.trim(),
       ownerId: owner.id,
       ownerKind: owner.kind,
-      sections: [],
       createdAt: new Date().toISOString(),
     });
     tenant.lists.push(list);

@@ -41,7 +41,7 @@ it("signs an event the application can verify and read back as the same event", 
 
 it("refuses an event with a payload of another event", () =>
 {
-  expect(ReminderEventSchema.safeParse({ ...event, event: "reminder.routine_due" }).success).toBe(false);
+  expect(ReminderEventSchema.safeParse({ ...event, event: "reminder.offered" }).success).toBe(false);
 });
 
 it("never delivers to an address that is not public, and says when to try again", async () =>
