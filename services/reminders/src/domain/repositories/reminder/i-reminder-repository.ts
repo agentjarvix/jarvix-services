@@ -220,13 +220,18 @@ export interface IReminderRepository
   sweep(scope: ReminderScope, now: string, limit: number): Promise<number>;
   /** The notices of the scope that are to be sent at `now`. */
   noticesDue(scope: ReminderScope, now: string, limit: number): Promise<readonly ReminderNotice[]>;
-  /** What an attempt to send a notice came to: delivered, or when to try again, none once the attempts are over. */
+  /**
+   * What an attempt to send a notice came to: delivered, or when to try again, none once the attempts are over. The
+   * notice of a daily summary that was delivered, or whose attempts are over, moves that summary to its next day, from
+   * today in its recipient's time zone (`defaultZone` where it is not known).
+   */
   noticeAttempted(
     scope: ReminderScope,
     noticeId: string,
     delivered: boolean,
     now: string,
     retryAt: string | null,
+    defaultZone: string,
   ): Promise<void>;
   /** The alerts waiting for their person to talk with the target, of the owners' Reminders. */
   talkAlertsWaiting(
@@ -246,15 +251,6 @@ export interface IReminderRepository
     target: ReminderTalkTarget,
     groupId: string | null,
   ): Promise<readonly FiredTalkAlert[]>;
-  /** Move a daily summary to its next day after an alert of its current day ended; whether it moved or ended. */
-  advanceDailySummary(
-    scope: ReminderScope,
-    owners: readonly ReminderOwner[],
-    reminderId: string,
-    endedIdempotencyKey: string,
-    recipients: readonly ReminderRecipient[],
-    recipientToday: string,
-  ): Promise<boolean>;
   /** Erase a person: their lists, their assignments and the WHEN_TALKING alerts they set. How many lists went. */
   erasePerson(scope: ReminderScope, personId: string): Promise<number>;
 }

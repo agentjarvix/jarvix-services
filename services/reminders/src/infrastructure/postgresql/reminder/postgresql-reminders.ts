@@ -141,9 +141,12 @@ interface NotifiedRow
   readonly notified: number;
 }
 
-interface AdvancedRow
+/** What a notice that ended says of the daily summary it told of; every field is null for another notice. */
+interface SummaryNoticeRow
 {
-  readonly advanced: boolean;
+  readonly reminderId: string | null;
+  readonly recipientId: string;
+  readonly idempotencyKey: string;
 }
 
 interface ErasedRow
@@ -641,16 +644,60 @@ export class PostgreSqlReminders implements IReminderRepository
     delivered: boolean,
     now: string,
     retryAt: string | null,
+    defaultZone: string,
   ): Promise<void>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      await sql`UPDATE public.reminder_notice
+      const { rows } = await sql<SummaryNoticeRow>`UPDATE public.reminder_notice
         SET delivered_at = CASE WHEN ${delivered} THEN ${now}::timestamptz END,
           attempts = attempts + CASE WHEN ${delivered} THEN 0 ELSE 1 END,
           next_attempt_at = CASE WHEN ${delivered} THEN NULL ELSE ${retryAt}::timestamptz END
-        WHERE id = ${noticeId} AND delivered_at IS NULL`.execute(transaction);
+        WHERE id = ${noticeId} AND delivered_at IS NULL
+        RETURNING CASE WHEN body::jsonb ->> 'event' = 'reminder.daily_summary_due'
+          THEN body::jsonb -> 'payload' ->> 'reminderId' END AS "reminderId",
+          body::jsonb -> 'payload' ->> 'recipientId' AS "recipientId",
+          body::jsonb -> 'payload' ->> 'idempotencyKey' AS "idempotencyKey"`.execute(transaction);
+      // A daily summary moves to its next day when its notice is delivered or dropped, as Jarvix moves it; any other
+      // notice leaves its Reminder as it is.
+      const ended = delivered || retryAt === null;
+      const summary = rows[0];
+      if (ended && summary?.reminderId != null)
+      {
+        await this.advanceSummaryOf(
+          transaction,
+          summary.reminderId,
+          summary.recipientId,
+          summary.idempotencyKey,
+          now,
+          defaultZone,
+        );
+      }
     });
+  }
+
+  /** Move the daily summary a notice told of to its next day, counted from today in its recipient's time zone. */
+  private async advanceSummaryOf(
+    transaction: Kysely<DB>,
+    reminderId: string,
+    recipientId: string,
+    idempotencyKey: string,
+    now: string,
+    defaultZone: string,
+  ): Promise<void>
+  {
+    const list = (await sql<ListOwnerRow>`SELECT list.owner_kind AS "ownerKind", list.owner_id AS "ownerId"
+      FROM public.reminder JOIN public.reminder_list list ON list.id = reminder.list_id
+      WHERE reminder.id = ${reminderId}`.execute(transaction)).rows[0];
+    if (list === undefined) return;
+    const owner: ReminderOwner = { id: list.ownerId, kind: list.ownerKind === "GROUP" ? "GROUP" : "PERSON" };
+    const recipients = await this.recipientsIn(transaction, [owner], recipientId, defaultZone);
+    const zone = recipients.find((recipient) => recipient.recipientId === recipientId)?.timeZone
+      ?? defaultZone;
+    await sql`SELECT public.reminder_advance_daily_summary(${reminderId}, ${idempotencyKey},
+      ${JSON.stringify(recipients)}::jsonb, (${now}::timestamptz AT TIME ZONE ${zone})::date)`.execute(
+      transaction,
+    );
   }
 
   talkAlertsWaiting(
@@ -669,25 +716,6 @@ export class PostgreSqlReminders implements IReminderRepository
         JOIN public.reminder_list list ON list.id = reminder.list_id
         WHERE list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::text[])`.execute(transaction);
       return rows;
-    });
-  }
-
-  advanceDailySummary(
-    scope: ReminderScope,
-    owners: readonly ReminderOwner[],
-    reminderId: string,
-    endedIdempotencyKey: string,
-    recipients: readonly ReminderRecipient[],
-    recipientToday: string,
-  ): Promise<boolean>
-  {
-    return inScope(this.database, scope, async (transaction) =>
-    {
-      if (await this.readRow(transaction, reminderId, owners) === undefined) return false;
-      const { rows } = await sql<AdvancedRow>`SELECT public.reminder_advance_daily_summary(${reminderId},
-        ${endedIdempotencyKey}, ${JSON.stringify(recipients)}::jsonb, ${recipientToday}::date) AS advanced`
-        .execute(transaction);
-      return rows[0]?.advanced === true;
     });
   }
 

@@ -98,6 +98,7 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
       (applicationId) => reminderNoticeSenderFor(targets, applicationId),
       new Date(),
       limit,
+      optionalVariable("REMINDERS_TIME_ZONE") ?? "America/Sao_Paulo",
       (scope, error) =>
         logger.error({ applicationId: scope.applicationId, tenantId: scope.tenantId, error }, "sweep failed"),
       (scope) =>

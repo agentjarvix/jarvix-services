@@ -22,6 +22,7 @@ it("notifies and sends for each tenant that is due, and one tenant's failure nev
     () => delivered,
     now,
     100,
+    "America/Sao_Paulo",
     (scope) => failures.push(scope.tenantId),
     () => undefined,
   );
@@ -44,6 +45,7 @@ it("keeps the notices of an application with no target undelivered, reports its 
     (applicationId) => applicationId === "app-a" ? delivered : null,
     now,
     100,
+    "America/Sao_Paulo",
     () => undefined,
     (scope) => reported.push(`${scope.applicationId}/${scope.tenantId}`),
   );

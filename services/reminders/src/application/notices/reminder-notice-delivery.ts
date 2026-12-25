@@ -63,6 +63,7 @@ export async function sendDueNotices(
   send: ReminderNoticeSender,
   now: Date,
   limit: number,
+  defaultZone: string,
 ): Promise<number>
 {
   const due = await reminders.noticesDue(scope, now.toISOString(), limit);
@@ -75,6 +76,7 @@ export async function sendDueNotices(
       attempt.delivery.failure === null,
       now.toISOString(),
       attempt.retryAt?.toISOString() ?? null,
+      defaultZone,
     );
   }
   return due.length;

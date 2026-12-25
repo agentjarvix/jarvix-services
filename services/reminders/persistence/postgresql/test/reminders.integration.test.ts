@@ -10,6 +10,7 @@ import {
 import type { Reminder as ReminderType } from "../../../src/domain/entities/reminder/reminder.ts";
 import { Reminder } from "../../../src/domain/entities/reminder/reminder.ts";
 import type {
+  ReminderNotice,
   ReminderOwner,
   ReminderRecipient,
   ReminderScope,
@@ -17,6 +18,8 @@ import type {
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlReminders } from "../../../src/infrastructure/postgresql/reminder/postgresql-reminders.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
+
+const defaultZone = "America/Sao_Paulo";
 
 type ReminderContent = Parameters<ReminderType["edit"]>[1];
 
@@ -436,44 +439,87 @@ it("keeps a WHEN_TALKING alert's definition and lists it for the one talked with
   );
 });
 
-it("moves a daily summary to its next day once its alert ended, and never for another alert's key", async () =>
+it("moves a daily summary to its next day when its notice is delivered or dropped, once, and no other notice moves a Reminder", async () =>
 {
+  const own = freshScope();
   const summary = await save(person, {
     dueDate: "2999-08-01",
     dueTime: null,
     alerts: [{ kind: "AT", at: "2999-08-01T07:00", insistUntilConfirmed: false }],
     recurrence: { frequency: "DAILY", interval: 1 },
     dailySummary: true,
-  });
-  const window = { start: "2999-08-01T00:00:00Z", end: "2999-08-02T00:00:00Z" };
-  const [alert] = (await reminders.alertsDue(scope, [person], window)).filter((item) =>
-    item.reminderId === summary.id
+  }, own);
+  const plain = await save(person, {
+    dueDate: "2999-08-01",
+    dueTime: null,
+    alerts: [{ kind: "AT", at: "2999-08-01T07:00", insistUntilConfirmed: false }],
+    recurrence: { frequency: "DAILY", interval: 1 },
+  }, own);
+  expect(await reminders.sweep(own, "2999-08-01T11:00:00Z", 100)).toBe(2);
+  const notices = await reminders.noticesDue(own, "2999-08-01T11:00:00Z", 10);
+  const noticeOf = (reminderId: string): ReminderNotice =>
+  {
+    const found = notices.find((notice) => notice.body.includes(reminderId));
+    if (found === undefined) throw new Error("The notice is missing");
+    return found;
+  };
+  // A failed attempt with another to come leaves the summary where it is.
+  await reminders.noticeAttempted(
+    own,
+    noticeOf(summary.id).id,
+    false,
+    "2999-08-01T11:00:01Z",
+    "2999-08-01T11:05:00Z",
+    defaultZone,
   );
-  if (alert === undefined) throw new Error("The summary's alert is missing");
-  expect(
-    await reminders.advanceDailySummary(scope, [person], summary.id, "other-key", recipients, "2999-08-01"),
-  ).toBe(false);
-  expect(
-    await reminders.advanceDailySummary(
-      scope,
-      [person],
-      summary.id,
-      alert.idempotencyKey,
-      recipients,
-      "2999-08-01",
-    ),
-  ).toBe(true);
-  expect((await reminders.read(scope, [person], summary.id))?.reminder.dueDate).toBe("2999-08-02");
-  expect(
-    await reminders.advanceDailySummary(
-      scope,
-      [person],
-      summary.id,
-      alert.idempotencyKey,
-      recipients,
-      "2999-08-01",
-    ),
-  ).toBe(false);
+  expect((await reminders.read(own, [person], summary.id))?.reminder.dueDate).toBe("2999-08-01");
+  // Delivered, it moves to the next day; the other Reminder is not touched by its own notice.
+  await reminders.noticeAttempted(
+    own,
+    noticeOf(summary.id).id,
+    true,
+    "2999-08-01T11:05:00Z",
+    null,
+    defaultZone,
+  );
+  await reminders.noticeAttempted(
+    own,
+    noticeOf(plain.id).id,
+    true,
+    "2999-08-01T11:05:00Z",
+    null,
+    defaultZone,
+  );
+  expect((await reminders.read(own, [person], summary.id))?.reminder.dueDate).toBe("2999-08-02");
+  expect((await reminders.read(own, [person], plain.id))?.reminder.dueDate).toBe("2999-08-01");
+  // Telling it again moves nothing: the notice was delivered already.
+  await reminders.noticeAttempted(
+    own,
+    noticeOf(summary.id).id,
+    true,
+    "2999-08-01T11:06:00Z",
+    null,
+    defaultZone,
+  );
+  expect((await reminders.read(own, [person], summary.id))?.reminder.dueDate).toBe("2999-08-02");
+});
+
+it("moves a daily summary whose notice was dropped after its attempts, from today in its recipient's time zone", async () =>
+{
+  const own = freshScope();
+  const summary = await save(person, {
+    dueDate: "2999-08-10",
+    dueTime: null,
+    alerts: [{ kind: "AT", at: "2999-08-10T07:00", insistUntilConfirmed: false }],
+    recurrence: { frequency: "DAILY", interval: 1 },
+    dailySummary: true,
+  }, own);
+  expect(await reminders.sweep(own, "2999-08-10T11:00:00Z", 100)).toBe(1);
+  const [notice] = await reminders.noticesDue(own, "2999-08-10T11:00:00Z", 10);
+  if (notice === undefined) throw new Error("The notice is missing");
+  // It is dropped three days late, so the next day counted from its own is the first one on or after today, never one already passed.
+  await reminders.noticeAttempted(own, notice.id, false, "2999-08-13T11:00:00Z", null, defaultZone);
+  expect((await reminders.read(own, [person], summary.id))?.reminder.dueDate).toBe("2999-08-13");
 });
 
 it("erases a person: their lists, their assignments and the talk alerts they set or wait for, and no one else's", async () =>
@@ -623,7 +669,7 @@ it("sweeps what is due with no recipients passed, notifying each alert once and 
     insistUntilConfirmed: true,
   });
   expect(await reminders.noticesDue(otherTenant, "2999-09-01T12:00:01Z", 10)).toEqual([]);
-  await reminders.noticeAttempted(own, notice.id, true, "2999-09-01T12:00:02Z", null);
+  await reminders.noticeAttempted(own, notice.id, true, "2999-09-01T12:00:02Z", null, defaultZone);
   expect((await reminders.scopesDue("2999-09-01T12:00:03Z")).filter((item) => item.tenantId === own.tenantId))
     .toEqual([]);
 });
@@ -663,7 +709,7 @@ it("retries a failed notice after a restart and never sends a delivered one agai
     return Promise.resolve({ delivery: { failure: null, status: 200 }, retryAt: null });
   };
   const start = new Date("2999-11-01T12:00:00Z");
-  expect(await sendDueNotices(reminders, own, failing, start, 10)).toBe(1);
+  expect(await sendDueNotices(reminders, own, failing, start, 10, defaultZone)).toBe(1);
   // A new process: its own pool and store, with nothing remembered.
   const restartedDatabase = new Kysely<DB>({
     dialect: new PostgresDialect({
@@ -674,9 +720,15 @@ it("retries a failed notice after a restart and never sends a delivered one agai
   try
   {
     const restarted = new PostgreSqlReminders(restartedDatabase);
-    expect(await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 30000), 10)).toBe(0);
-    expect(await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 61000), 10)).toBe(1);
-    expect(await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 3600000), 10)).toBe(0);
+    expect(
+      await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 30000), 10, defaultZone),
+    ).toBe(0);
+    expect(
+      await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 61000), 10, defaultZone),
+    ).toBe(1);
+    expect(
+      await sendDueNotices(restarted, own, delivering, new Date(start.getTime() + 3600000), 10, defaultZone),
+    ).toBe(0);
   }
   finally
   {
@@ -693,7 +745,7 @@ it("keeps a notice with no next attempt once the attempts are over", async () =>
   await reminders.sweep(own, "2999-12-01T12:00:00Z", 100);
   const [notice] = await reminders.noticesDue(own, "2999-12-01T12:00:00Z", 10);
   if (notice === undefined) throw new Error("The notice is missing");
-  await reminders.noticeAttempted(own, notice.id, false, "2999-12-01T12:00:00Z", null);
+  await reminders.noticeAttempted(own, notice.id, false, "2999-12-01T12:00:00Z", null, defaultZone);
   expect(await reminders.noticesDue(own, "3000-01-01T00:00:00Z", 10)).toEqual([]);
 });
 
@@ -855,7 +907,7 @@ it("offers a pending item once, rewrites it while it waits to be delivered and o
     title: "Voltar ao lead João",
     senderId: "sender-1",
   });
-  await reminders.noticeAttempted(own, waiting[0]?.id ?? "", true, "2999-01-01T00:00:00Z", null);
+  await reminders.noticeAttempted(own, waiting[0]?.id ?? "", true, "2999-01-01T00:00:00Z", null, defaultZone);
   expect(await reminders.offer(own, { ...offer, sourceMessageId: "message-3" })).toBe(true);
   expect(await reminders.noticesDue(own, "2999-01-01T00:00:00Z", 10)).toHaveLength(1);
 });
@@ -865,11 +917,11 @@ it("works alerts out for the members the application told, each in their own zon
   const told: ReminderScope = { applicationId: randomUUID(), tenantId: randomUUID() };
   const lisbon = "Europe/Lisbon";
   const sao = "America/Sao_Paulo";
-  await reminders.noteCaller(told, { personId: memberId, timeZone: lisbon }, sao);
-  await reminders.noteCaller(told, { personId, groupId, groupMemberIds: [personId, memberId] }, sao);
+  await reminders.noteCaller(told, { personId: memberId, timeZone: lisbon }, defaultZone);
+  await reminders.noteCaller(told, { personId, groupId, groupMemberIds: [personId, memberId] }, defaultZone);
   const owners: readonly ReminderOwner[] = [group];
   const list = await reminders.listNamed(told, group, "Casa");
-  const kept = await reminders.recipients(told, owners, personId, sao);
+  const kept = await reminders.recipients(told, owners, personId, defaultZone);
   expect(kept.map((item) => [item.recipientId, item.timeZone]).sort()).toEqual([
     [memberId, lisbon],
     [personId, sao],
@@ -894,17 +946,19 @@ it("works alerts out for the members the application told, each in their own zon
     timeZone: "America/Recife",
     groupId,
     groupMemberIds: [personId],
-  }, sao);
+  }, defaultZone);
   expect(await due()).toEqual([[personId, "2999-01-05T13:00:00.000Z"]]);
   // Not told: what is kept stays. Told none: the group has none, and the actor alone is the recipient.
-  await reminders.noteCaller(told, { personId }, sao);
-  expect((await reminders.recipients(told, owners, memberId, sao)).map((item) => item.recipientId)).toEqual([
-    personId,
-  ]);
-  await reminders.noteCaller(told, { personId, groupId, groupMemberIds: [] }, sao);
-  expect((await reminders.recipients(told, owners, memberId, sao)).map((item) => item.recipientId)).toEqual([
-    memberId,
-  ]);
+  await reminders.noteCaller(told, { personId }, defaultZone);
+  expect((await reminders.recipients(told, owners, memberId, defaultZone)).map((item) => item.recipientId))
+    .toEqual([
+      personId,
+    ]);
+  await reminders.noteCaller(told, { personId, groupId, groupMemberIds: [] }, defaultZone);
+  expect((await reminders.recipients(told, owners, memberId, defaultZone)).map((item) => item.recipientId))
+    .toEqual([
+      memberId,
+    ]);
 });
 
 it("keeps what it is told apart by application and tenant, and erases it with the person", async () =>

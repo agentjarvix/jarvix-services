@@ -228,11 +228,21 @@ export class InMemoryReminders implements IReminderRepository
     return Promise.resolve(this.dueNotices);
   }
 
-  noticeAttempted(scope: ReminderScope, noticeId: string): Promise<void>
+  noticeAttempted(
+    scope: ReminderScope,
+    noticeId: string,
+    delivered: boolean,
+    _now: string,
+    retryAt: string | null,
+  ): Promise<void>
   {
     this.attempted.push(`${scope.tenantId}:${noticeId}`);
+    if (delivered || retryAt === null) this.ended.push(noticeId);
     return Promise.resolve();
   }
+
+  /** The notices whose attempts ended, delivered or dropped. */
+  readonly ended: string[] = [];
 
   /** What the calls told, for a test to read: the latest zone of each person and members of each group. */
   readonly zones = new Map<string, string>();
@@ -314,11 +324,6 @@ export class InMemoryReminders implements IReminderRepository
   talkAlertsWaiting(): Promise<readonly ReminderTalkAlert[]>
   {
     return Promise.resolve([]);
-  }
-
-  advanceDailySummary(): Promise<boolean>
-  {
-    return Promise.resolve(false);
   }
 
   erasePerson(): Promise<number>

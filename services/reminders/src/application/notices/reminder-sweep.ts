@@ -26,6 +26,7 @@ export async function sweepDueReminders(
   senderFor: (applicationId: string) => ReminderNoticeSender | null,
   now: Date,
   limit: number,
+  defaultZone: string,
   failed: (scope: ReminderScope, error: unknown) => void,
   withoutTarget: (scope: ReminderScope) => void,
 ): Promise<ReminderSweepResult>
@@ -47,7 +48,7 @@ export async function sweepDueReminders(
         withoutTarget(scope);
         continue;
       }
-      sent += await sendDueNotices(reminders, scope, send, now, limit);
+      sent += await sendDueNotices(reminders, scope, send, now, limit, defaultZone);
     }
     catch (error)
     {
