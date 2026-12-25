@@ -28,13 +28,6 @@ export const RegionCityQuerySchema = z.strictObject({
 });
 export type RegionCityQuery = z.infer<typeof RegionCityQuerySchema>;
 
-export const RegionCityMatchSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("FOUND"), regionId: z.uuidv7(), name: z.string() }),
-  z.strictObject({ kind: z.literal("UNKNOWN") }),
-  z.strictObject({ kind: z.literal("AMBIGUOUS") }),
-]);
-export type RegionCityMatch = z.infer<typeof RegionCityMatchSchema>;
-
 /** A live city a typed name may mean, with the subdivision that tells same-named cities apart. */
 export const RegionCityCandidateSchema = z.strictObject({
   regionId: z.uuidv7(),
@@ -45,8 +38,6 @@ export type RegionCityCandidate = z.infer<typeof RegionCityCandidateSchema>;
 
 export interface IRegionRepository
 {
-  /** Find the one live city a stated city name (with optional subdivision and country) names. */
-  findCity(query: RegionCityQuery): Promise<RegionCityMatch>;
   /**
    * The live cities a typed name may mean, exact names first, then by name; at most eleven, so a full page means
    * the person should narrow it first.

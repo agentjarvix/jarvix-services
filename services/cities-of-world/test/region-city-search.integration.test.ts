@@ -5,6 +5,7 @@ import {
   type DatabaseEnvironment,
   startDatabaseEnvironment,
 } from "../persistence/postgresql/support/database-environment.ts";
+import { PostgreSqlCityBatches } from "../src/infrastructure/postgresql/catalog/postgresql-city-batches.ts";
 import { PostgreSqlRegions } from "../src/infrastructure/postgresql/catalog/postgresql-regions.ts";
 import type { DB } from "../src/infrastructure/postgresql/generated/database.ts";
 
@@ -27,6 +28,12 @@ function database(): Kysely<DB>
 {
   if (owner === undefined) throw new Error("PostgreSQL fixture is unavailable");
   return owner;
+}
+
+function runtimeDatabase(): Kysely<DB>
+{
+  if (runtime === undefined) throw new Error("PostgreSQL fixture is unavailable");
+  return runtime;
 }
 
 async function region(kind: "COUNTRY" | "STATE" | "CITY", name: string, parentId?: string): Promise<string>
@@ -159,4 +166,21 @@ it("reads many regions in one call and leaves unknown ids out", async () =>
   const found = await regions.readMany([state, brazil, unknown]);
   expect(found.map((entry) => entry.id).sort()).toEqual([brazil, state].sort());
   expect(await regions.readMany([])).toEqual([]);
+});
+
+it("leaves a city that left the release out of the search, and still reads it where it is referenced", async () =>
+{
+  const brazil = await region("COUNTRY", "Brasil");
+  const state = await region("STATE", "Goiás", brazil);
+  const retired = await region("CITY", "Cidade Retirada", state);
+  expect((await regions.searchCities({ city: "Cidade Retirada" })).map((city) => city.regionId)).toEqual([
+    retired,
+  ]);
+  await sql`UPDATE public.region SET deleted_at = now() WHERE id = ${retired}::uuid`.execute(database());
+  expect(await regions.searchCities({ city: "Cidade Retirada" })).toEqual([]);
+  expect(await regions.searchCities({ city: "Cidade" })).not.toContainEqual(
+    expect.objectContaining({ regionId: retired }),
+  );
+  const [referenced] = await new PostgreSqlCityBatches(runtimeDatabase()).readRegions([retired]);
+  expect(referenced).toMatchObject({ id: retired, name: "Cidade Retirada", deleted: true });
 });

@@ -15,11 +15,14 @@ import type {
   ProviderCaseOwner,
   ProviderHistoryScope,
 } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
+import type { ProviderSearchLocation } from "../src/domain/repositories/provider/provider-operations.ts";
 import { providersMcpHttpServer } from "../src/infrastructure/mcp/providers-mcp-server.ts";
 import type { ToolResultSize } from "../src/infrastructure/mcp/tool-result-size.ts";
+import { InMemoryNeighborsOffers } from "./support/in-memory-neighbors-offers.ts";
 import { providerSearchResultFixture } from "./support/provider-search-result-fixture.ts";
 
 const cityId = "0199d000-0000-7000-8000-000000000011";
+const neighborId = "0199d000-0000-7000-8000-000000000022";
 const personId = "0199d000-0000-7000-8000-0000000000a1";
 const closedForTenantA = "019b1000-0000-7000-8000-0000000000aa";
 const closedForTenantB = "019b1000-0000-7000-8000-0000000000bb";
@@ -79,6 +82,7 @@ interface ErasedRecord
 }
 
 const searches: SearchRecord[] = [];
+const neighborsSearched: ProviderSearchLocation["neighboringCities"][] = [];
 const preferences: PreferenceRecord[] = [];
 const erased: ErasedRecord[] = [];
 const sizes: ToolResultSize[] = [];
@@ -119,8 +123,9 @@ beforeAll(async () =>
   let scope: ProviderHistoryScope = { applicationId: "", tenantId: "" };
   const dependencies: ProviderSearchDependencies = {
     providers: {
-      search: (_criteria, _location, _limits, _timeout, signals) =>
+      search: (_criteria, location, _limits, _timeout, signals) =>
       {
+        neighborsSearched.push(location.neighboringCities);
         searches.push({ scope, avoided: signals?.avoidedProviderIds ?? [] });
         return Promise.resolve(catalog);
       },
@@ -130,6 +135,7 @@ beforeAll(async () =>
       readRegions: () => Promise.resolve([city]),
       readBoundaries: () => Promise.resolve([]),
       classifyPoints: () => Promise.resolve([]),
+      readNeighboringCities: () => Promise.resolve([{ id: neighborId, name: "Santa Terezinha" }]),
     },
     history: {
       ...history,
@@ -156,10 +162,13 @@ beforeAll(async () =>
     cityLoads: { request: () => Promise.resolve() },
     logger: { info: () => undefined, warn: () => undefined },
   };
+  const offers = new InMemoryNeighborsOffers();
+  await offers.offer({ applicationId: "app-1", tenantId: "tenant-a" }, neighborsWork, neighborsOfferMessage);
   const tools = new ProviderTools(
     new ProviderSearch(dependencies),
     history,
     new ChannelVerificationRecorder({ read: () => Promise.resolve(null) }, dependencies.live.writer),
+    offers,
     {
       searchLimits: { results: 10, bytes: 32768 },
       searchTimeoutMs: 5000,
@@ -234,6 +243,10 @@ async function status(headers: Record<string, string>): Promise<number>
   return response.status;
 }
 
+const neighborsWork = "0199d000-0000-7000-8000-0000000000aa";
+const neighborsOfferMessage = "0199d000-0000-7000-8000-0000000000b1";
+const neighborsAnswerMessage = "0199d000-0000-7000-8000-0000000000b2";
+
 const direct = {
   authorization: "Bearer token-app-1",
   "x-jarvix-tenant": "tenant-a",
@@ -306,6 +319,52 @@ it("does not gate a tool by the run of the call", async () =>
       "provider_search",
       "set_provider_preference",
     ]);
+    await client.close();
+  }
+});
+
+it("offers the model includeNeighboringCities and no region id of neighbors, and the code reads the neighbors", async () =>
+{
+  neighborsSearched.length = 0;
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
+  // The wider search comes from a run of the work woken by a message other than the one that offered the question.
+  const broadenedClient = new Client({ name: "test", version: "0.0.0" });
+  await broadenedClient.connect(
+    new StreamableHTTPClientTransport(url, {
+      requestInit: {
+        headers: {
+          ...viaRuntime,
+          "x-jarvix-work": neighborsWork,
+          "x-jarvix-message": neighborsAnswerMessage,
+        },
+      },
+    }),
+  );
+  try
+  {
+    const search = (await client.listTools()).tools.find(({ name }) => name === "provider_search");
+    const properties = Object.keys(search?.inputSchema.properties ?? {});
+    expect(properties).toContain("includeNeighboringCities");
+    expect(properties).not.toContain("neighboringCityRegionIds");
+    const broadened = await broadenedClient.callTool({
+      name: "provider_search",
+      arguments: { ...searchArguments, includeNeighboringCities: true },
+    });
+    expect(broadened.isError).toBeFalsy();
+    const local = await client.callTool({ name: "provider_search", arguments: searchArguments });
+    expect(local.isError).toBeFalsy();
+    // The search covered the neighbors the code read; the one made without the flag covered none.
+    expect(neighborsSearched).toEqual([[{ regionId: neighborId, city: "Santa Terezinha" }], undefined]);
+    const withIds = await client.callTool({
+      name: "provider_search",
+      arguments: { ...searchArguments, neighboringCityRegionIds: [neighborId] },
+    });
+    expect(withIds.isError).toBe(true);
+  }
+  finally
+  {
+    await broadenedClient.close();
     await client.close();
   }
 });

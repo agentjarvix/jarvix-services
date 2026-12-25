@@ -99,6 +99,7 @@ async function answer(
       ...(caller.groupId === undefined ? {} : { groupId: caller.groupId }),
       ...(caller.personGroupIds === undefined ? {} : { personGroupIds: caller.personGroupIds }),
       ...(caller.workId === undefined ? {} : { work: caller.workId }),
+      ...(caller.messageId === undefined ? {} : { messageId: caller.messageId }),
     },
     dependencies.tools,
     dependencies.log,

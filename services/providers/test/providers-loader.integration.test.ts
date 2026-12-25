@@ -31,7 +31,12 @@ it(
   async () =>
   {
     const readRegions = vi.fn<ICities["readRegions"]>();
-    const cities: ICities = { readRegions, readBoundaries: vi.fn(), classifyPoints: vi.fn() };
+    const cities: ICities = {
+      readRegions,
+      readBoundaries: vi.fn(),
+      classifyPoints: vi.fn(),
+      readNeighboringCities: vi.fn(),
+    };
     const loader = await createProvidersLoader({
       databaseUrl: database.connectionUrl("providers_loader_login"),
       elasticsearchUrl: elasticsearch.node,

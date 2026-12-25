@@ -78,6 +78,7 @@ it("writes a preference to the person's or the Group's history only, never to th
     { search },
     { setPreference, record: vi.fn(), erasePerson: vi.fn(), eraseGroup: vi.fn() },
     { record: vi.fn() },
+    { read: vi.fn(), offer: vi.fn(), clear: vi.fn() },
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },
   );
   await tools.setPreference(

@@ -5,6 +5,7 @@ import {
   type CityBoundary,
   CityBoundaryRevisionSchema,
   CityBoundsSchema,
+  type CityNeighbor,
   type CityPointsClassification,
   type CityPointsRequest,
   type CityRegion,
@@ -58,6 +59,10 @@ const BoundarySchema = z.strictObject({
   wkb: z.base64(),
 });
 const BoundariesResultSchema = z.strictObject({ boundaries: z.array(BoundarySchema) });
+
+const NeighborsResultSchema = z.strictObject({
+  cities: z.array(z.strictObject({ id: z.string().min(1), name: z.string() })),
+});
 
 const ClassificationSchema = z.strictObject({
   regionId: z.string().min(1),
@@ -195,5 +200,10 @@ export class CitiesMcpClient implements ICities
       else joined.push(...classification.inside);
     }
     return requests.map((request, index) => ({ regionId: request.regionId, inside: inside[index] ?? null }));
+  }
+
+  async readNeighboringCities(cityRegionId: string): Promise<readonly CityNeighbor[]>
+  {
+    return (await this.call("read_neighboring_cities", { cityRegionId }, NeighborsResultSchema)).cities;
   }
 }

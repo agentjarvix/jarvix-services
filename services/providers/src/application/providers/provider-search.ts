@@ -52,14 +52,15 @@ export interface ProviderSearchAudience
 }
 
 /**
- * The cities one search covers, by cities-of-world's ids. The application names them: the city, the neighborhood it
- * narrows to, and the neighboring cities the person agreed to. Neighboring cities are given only after that agreement.
+ * The cities one search covers. The application names the city and the neighborhood it narrows to, by
+ * cities-of-world's ids, and says whether the person agreed to the neighboring cities; the service reads those from
+ * the city, so no caller ever holds their ids.
  */
 export interface ProviderSearchPlace
 {
   readonly cityRegionId: string;
   readonly neighborhoodRegionId?: string;
-  readonly neighboringCityRegionIds?: readonly string[];
+  readonly includeNeighboringCities?: boolean;
 }
 
 export interface ProviderSearchRequest
@@ -138,7 +139,10 @@ export interface ProviderSearchDependencies
   readonly logger: ProviderSearchLogger;
 }
 
-/** The cities of one search, read in one call; a place cities does not know as a live city clarifies the location. */
+/**
+ * The cities of one search; a place cities does not know as a live city clarifies the location. The neighbors are read
+ * only once the city is known: without a city, asking for them changes nothing.
+ */
 async function searchLocation(
   cities: ICities,
   place: ProviderSearchPlace,
@@ -147,7 +151,6 @@ async function searchLocation(
   const ids = [
     place.cityRegionId,
     ...(place.neighborhoodRegionId === undefined ? [] : [place.neighborhoodRegionId]),
-    ...(place.neighboringCityRegionIds ?? []),
   ];
   const regions = await cities.readRegions(ids);
   const city = regions.find(({ id, kind, deleted }) =>
@@ -160,11 +163,11 @@ async function searchLocation(
       id === place.neighborhoodRegionId && kind === "NEIGHBORHOOD" && !deleted
     );
   // A neighborhood cities does not know as a live one does not stop the search: the city is searched.
-  const neighboringCities = place.neighboringCityRegionIds === undefined
-    ? undefined
-    : regions.filter(({ id, kind, deleted }) =>
-      place.neighboringCityRegionIds?.includes(id) === true && kind === "CITY" && !deleted && id !== city.id
-    ).map(({ id, name }) => ({ regionId: id, city: name }));
+  const neighboringCities = place.includeNeighboringCities === true
+    ? (await cities.readNeighboringCities(city.id)).filter(({ id }) => id !== city.id).map((
+      { id, name },
+    ) => ({ regionId: id, city: name }))
+    : undefined;
   const countryCode = city.countryCode !== null && /^[A-Z]{2}$/u.test(city.countryCode)
     ? city.countryCode
     : undefined;

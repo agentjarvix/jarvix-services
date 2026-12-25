@@ -8,7 +8,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p persistence/postgresql/tsconfig.json"
   },
   "dependencies": {
-    "@agentjarvix/sdk": "file:../../vendor/agentjarvix-sdk-0.1.0-e597a72.tgz",
+    "@agentjarvix/sdk": "file:../../vendor/agentjarvix-sdk-0.1.0-bcc769b.tgz",
     "@hono/node-server": "2.1.13",
     "@mastra/core": "1.91.0",
     "@mastra/pg": "1.41.1",

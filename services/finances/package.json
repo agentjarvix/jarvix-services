@@ -8,7 +8,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p persistence/postgresql/tsconfig.json"
   },
   "dependencies": {
-    "@agentjarvix/sdk": "file:../../vendor/agentjarvix-sdk-0.1.0-e597a72.tgz",
+    "@agentjarvix/sdk": "file:../../vendor/agentjarvix-sdk-0.1.0-bcc769b.tgz",
     "@aws-sdk/client-s3": "3.1175.0",
     "@modelcontextprotocol/sdk": "1.32.3",
     "fflate": "0.8.4",

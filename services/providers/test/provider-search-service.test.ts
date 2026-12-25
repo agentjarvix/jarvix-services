@@ -5,7 +5,7 @@ import {
   type ProviderSearchRequest,
 } from "../src/application/providers/provider-search.ts";
 import { webRecordId } from "../src/application/providers/web-provider-write.ts";
-import type { CityRegion, ICities } from "../src/domain/repositories/cities/i-cities.ts";
+import type { CityNeighbor, CityRegion, ICities } from "../src/domain/repositories/cities/i-cities.ts";
 import type { ICityLoadRequests } from "../src/domain/repositories/provider/i-city-load-requests.ts";
 import type { IProviderHistoryRepository } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
 import type {
@@ -37,7 +37,7 @@ function region(id: string, name: string, kind: CityRegion["kind"]): CityRegion
   return { id, name, kind, municipalityCode: null, countryCode: "BR", deleted: false, boundaryDigest: null };
 }
 
-function fixture(regions: readonly CityRegion[])
+function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbor[] = [])
 {
   const catalog = { ...providerSearchResultFixture(), status: "COMPLETE" as const, reason: null };
   const search = vi.fn<ProviderSearchDependencies["providers"]["search"]>().mockResolvedValue(catalog);
@@ -69,6 +69,7 @@ function fixture(regions: readonly CityRegion[])
     closedProviderIds: [closedProviderId],
     refusedProviderIds: [],
   });
+  const readNeighboringCities = vi.fn<ICities["readNeighboringCities"]>().mockResolvedValue(neighbors);
   const history: IProviderHistoryRepository = {
     record: vi.fn(),
     erasePerson: vi.fn(),
@@ -100,7 +101,7 @@ function fixture(regions: readonly CityRegion[])
   });
   const dependencies: ProviderSearchDependencies = {
     providers: { search, filterProviderDiscovery },
-    cities: { readRegions, readBoundaries: vi.fn(), classifyPoints: vi.fn() },
+    cities: { readRegions, readBoundaries: vi.fn(), classifyPoints: vi.fn(), readNeighboringCities },
     cityLoads: { request: requestCityLoad },
     history,
     live: { places: { search: placesSearch }, writer: { write } },
@@ -130,6 +131,7 @@ function fixture(regions: readonly CityRegion[])
     request,
     search,
     readRegions,
+    readNeighboringCities,
     webRead,
     info,
     warn,
@@ -159,22 +161,22 @@ it("gives the history read the Groups the requester belongs to, for a personal C
   );
 });
 
-it("reads the cities in one call, searches with the audience's signals and tells the web the cities it covers", async () =>
+it("reads the city and the neighbors the code finds, searches with the audience's signals and tells the web the cities it covers", async () =>
 {
-  const { service, request, search, readRegions, webRead } = fixture([
-    region(cityId, "Foz do Iguaçu", "CITY"),
-    region(neighborhoodId, "Centro", "NEIGHBORHOOD"),
-    region(neighborId, "Santa Terezinha", "CITY"),
-  ]);
+  const { service, request, search, readRegions, readNeighboringCities, webRead } = fixture(
+    [region(cityId, "Foz do Iguaçu", "CITY"), region(neighborhoodId, "Centro", "NEIGHBORHOOD")],
+    [{ id: neighborId, name: "Santa Terezinha" }],
+  );
   const outcome = await service.execute({
     ...request,
     place: {
       cityRegionId: cityId,
       neighborhoodRegionId: neighborhoodId,
-      neighboringCityRegionIds: [neighborId],
+      includeNeighboringCities: true,
     },
   });
-  expect(readRegions).toHaveBeenCalledExactlyOnceWith([cityId, neighborhoodId, neighborId]);
+  expect(readRegions).toHaveBeenCalledExactlyOnceWith([cityId, neighborhoodId]);
+  expect(readNeighboringCities).toHaveBeenCalledExactlyOnceWith(cityId);
   const [, location, , , signals] = search.mock.calls[0] ?? [];
   expect(location).toEqual({
     regionId: neighborhoodId,
@@ -349,18 +351,50 @@ it("searches no source when the place is not a live city: a state, a deleted cit
   }
 });
 
-it("leaves a neighbor that is not a live city, or is the city itself, out of the broadened search", async () =>
+it("leaves the city itself out of its neighbors", async () =>
 {
-  const { service, request, search } = fixture([
-    region(cityId, "Foz do Iguaçu", "CITY"),
-    region(neighborId, "Paraná", "STATE"),
-  ]);
-  await service.execute({
-    ...request,
-    place: { cityRegionId: cityId, neighboringCityRegionIds: [neighborId, cityId] },
-  });
+  const { service, request, search } = fixture(
+    [region(cityId, "Foz do Iguaçu", "CITY")],
+    [{ id: cityId, name: "Foz do Iguaçu" }, { id: neighborId, name: "Santa Terezinha" }],
+  );
+  await service.execute({ ...request, place: { cityRegionId: cityId, includeNeighboringCities: true } });
   const [, location] = search.mock.calls[0] ?? [];
-  expect(location?.neighboringCities).toEqual([]);
+  expect(location?.neighboringCities).toEqual([{ regionId: neighborId, city: "Santa Terezinha" }]);
+});
+
+it("says a city with no known boundary has no neighbors, and reads none when they were not asked for", async () =>
+{
+  const none = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  await none.service.execute({
+    ...none.request,
+    place: { cityRegionId: cityId, includeNeighboringCities: true },
+  });
+  expect(none.search.mock.calls[0]?.[1]?.neighboringCities).toEqual([]);
+  const notAsked = fixture(
+    [region(cityId, "Foz do Iguaçu", "CITY")],
+    [{ id: neighborId, name: "Santa Terezinha" }],
+  );
+  await notAsked.service.execute({ ...notAsked.request, place: { cityRegionId: cityId } });
+  await notAsked.service.execute({
+    ...notAsked.request,
+    place: { cityRegionId: cityId, includeNeighboringCities: false },
+  });
+  expect(notAsked.readNeighboringCities).not.toHaveBeenCalled();
+  expect(notAsked.search.mock.calls[0]?.[1]?.neighboringCities).toBeUndefined();
+});
+
+it("reads no neighbors for a city that is not known as a live city, and asks the person where", async () =>
+{
+  const { service, request, search, readNeighboringCities } = fixture([
+    region(cityId, "Foz do Iguaçu", "STATE"),
+  ]);
+  const outcome = await service.execute({
+    ...request,
+    place: { cityRegionId: cityId, includeNeighboringCities: true },
+  });
+  expect(readNeighboringCities).not.toHaveBeenCalled();
+  expect(search).not.toHaveBeenCalled();
+  expect(outcome.result.status).toBe("CLARIFICATION_REQUIRED");
 });
 
 it("passes the criteria and the avoided Providers to the eligibility of the live sources", async () =>

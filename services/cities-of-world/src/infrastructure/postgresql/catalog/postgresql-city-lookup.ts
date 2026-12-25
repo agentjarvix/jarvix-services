@@ -2,7 +2,6 @@ import { type Kysely, sql } from "kysely";
 import {
   type RegionCityCandidate,
   RegionCityCandidateSchema,
-  type RegionCityMatch,
   type RegionCityQuery,
 } from "../../../domain/repositories/catalog/i-region-repository.ts";
 import type { DB } from "../generated/database.ts";
@@ -66,19 +65,6 @@ function namedExactly(name: string)
 {
   return sql<boolean>`(${normalizedRegionColumn("city.name")} = ${name}
     OR public.normalized_region_aliases(city.overture) @> ARRAY[${name}]::text[])`;
-}
-
-/** Find the one live city a stated name, subdivision and country name, by normalized name or Overture alias. */
-export async function findCityRegion(database: Kysely<DB>, query: RegionCityQuery): Promise<RegionCityMatch>
-{
-  const cities = await liveCities(database, query)
-    .select(["city.id", "city.name"])
-    .where(namedExactly(normalizeRegionName(query.city)))
-    .limit(2)
-    .execute();
-  const city = cities[0];
-  if (cities.length > 1) return { kind: "AMBIGUOUS" };
-  return city === undefined ? { kind: "UNKNOWN" } : { kind: "FOUND", regionId: city.id, name: city.name };
 }
 
 /** One more than the most options a question offers: a full page means the person narrows the city first. */

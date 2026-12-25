@@ -8,6 +8,7 @@ import { createClientCredentialsToken } from "../src/infrastructure/mcp/client-c
 
 const regionId = "0199d000-0000-7000-8000-000000000011";
 const digest = "a".repeat(64);
+const neighborRegionId = "0199d000-0000-7000-8000-000000000022";
 const staleRegionId = "0199d000-0000-7000-8000-0000000000ee";
 const calls: string[] = [];
 const revision = { divisionId: "d1", release: "2026-11-19.0", boundaryDigest: digest };
@@ -32,6 +33,7 @@ const Revision = z.strictObject({
   release: z.string().regex(/^\d{4}-\d{2}-\d{2}\.\d+$/u),
   boundaryDigest: z.string().regex(/^[0-9a-f]{64}$/u),
 });
+const ReadNeighborsInput = z.strictObject({ cityRegionId: uuid });
 const ClassifyPointsInput = z.strictObject({
   requests: z.array(z.strictObject({
     regionId: uuid,
@@ -89,6 +91,12 @@ function tools(headers: SeenHeaders): McpServer
       return { content: [{ type: "text", text: "boundaries" }], structuredContent: { boundaries } };
     },
   );
+  mcp.registerTool("read_neighboring_cities", { inputSchema: ReadNeighborsInput }, ({ cityRegionId }) =>
+  {
+    record("read_neighboring_cities");
+    const cities = cityRegionId === regionId ? [{ id: neighborRegionId, name: "Santa Terezinha" }] : [];
+    return { content: [{ type: "text", text: "neighbors" }], structuredContent: { cities } };
+  });
   mcp.registerTool(
     "classify_points",
     { inputSchema: ClassifyPointsInput },
@@ -335,4 +343,20 @@ it("shares one request between callers that find the access expired together, an
   const hurried = createClientCredentialsToken({ tokenUrl, clientId: "id", clientSecret: "s", timeoutMs: 5 });
   await expect(hurried()).rejects.toThrow();
   await new Promise<void>((resolve) => slow.close(() => resolve()));
+});
+
+it("asks cities for the neighbors of one city, and gets none for a city without them", async () =>
+{
+  calls.length = 0;
+  const cities = new CitiesMcpClient(url, {
+    applicationId: "providers app",
+    tenantId: "tenant/1",
+    accessToken: () => Promise.resolve("the-access"),
+  });
+  expect(await cities.readNeighboringCities(regionId)).toEqual([{
+    id: neighborRegionId,
+    name: "Santa Terezinha",
+  }]);
+  expect(await cities.readNeighboringCities(staleRegionId)).toEqual([]);
+  expect(calls).toEqual(["read_neighboring_cities", "read_neighboring_cities"]);
 });

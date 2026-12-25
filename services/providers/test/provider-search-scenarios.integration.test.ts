@@ -139,6 +139,7 @@ beforeAll(async () =>
       readRegions: (ids) => Promise.resolve(regions.filter(({ id }) => ids.includes(id))),
       readBoundaries: () => Promise.resolve([]),
       classifyPoints: () => Promise.resolve([]),
+      readNeighboringCities: () => Promise.resolve([]),
     },
     cityLoads: { request: () => Promise.resolve() },
     history: {

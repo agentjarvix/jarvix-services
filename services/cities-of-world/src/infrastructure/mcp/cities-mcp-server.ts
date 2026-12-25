@@ -9,7 +9,7 @@ import type { ResultLog } from "./tool-result-size.ts";
 export interface CitiesMcpDependencies
 {
   readonly batches: ICityBatches;
-  readonly regions: Pick<IRegionRepository, "searchCities">;
+  readonly regions: Pick<IRegionRepository, "searchCities" | "readNeighboringCities">;
   readonly log: ResultLog;
 }
 
@@ -17,7 +17,7 @@ export interface CitiesMcpDependencies
 export function createCitiesMcpServer(dependencies: CitiesMcpDependencies): McpServer
 {
   const server = new McpServer({ name: "cities-of-world", version: "0.1.0" });
-  registerCityBatchTools(server, dependencies.batches, dependencies.log);
+  registerCityBatchTools(server, dependencies.batches, dependencies.regions, dependencies.log);
   registerCityLookupTools(server, dependencies.regions, dependencies.log);
   return server;
 }

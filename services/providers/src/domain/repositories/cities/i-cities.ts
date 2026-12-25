@@ -29,6 +29,13 @@ export interface CityRegion
   readonly boundaryDigest: string | null;
 }
 
+/** A city that shares a stretch of border with another, by cities-of-world's id. */
+export interface CityNeighbor
+{
+  readonly id: string;
+  readonly name: string;
+}
+
 /** The current boundary of a city: its revision, its box and the boundary itself as well-known binary. */
 export interface CityBoundary
 {
@@ -63,4 +70,6 @@ export interface ICities
   /** The current boundary of each CITY; one whose boundary is unavailable is absent. */
   readBoundaries(regionIds: readonly string[]): Promise<readonly CityBoundary[]>;
   classifyPoints(requests: readonly CityPointsRequest[]): Promise<readonly CityPointsClassification[]>;
+  /** The cities of the same country that share a stretch of border with a city; none when it has no known boundary. */
+  readNeighboringCities(cityRegionId: string): Promise<readonly CityNeighbor[]>;
 }

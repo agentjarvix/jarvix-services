@@ -31,6 +31,7 @@ function tools()
     { search: vi.fn() },
     { setPreference: vi.fn(), record, erasePerson: vi.fn(), eraseGroup: vi.fn() },
     { record: vi.fn() },
+    { read: vi.fn(), offer: vi.fn(), clear: vi.fn() },
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },
   );
   return { instance, record };

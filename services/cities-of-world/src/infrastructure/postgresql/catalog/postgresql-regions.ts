@@ -8,7 +8,6 @@ import {
   RegionBoundaryRevisionSchema,
   RegionBoundsSchema,
   type RegionCityCandidate,
-  type RegionCityMatch,
   type RegionCityQuery,
   RegionCityQuerySchema,
   type RegionPoint,
@@ -20,7 +19,7 @@ import {
   brazilianSubdivisionNames,
   normalizeRegionName,
 } from "./brazilian-region-names.ts";
-import { findCityRegion, searchCityRegions } from "./postgresql-city-lookup.ts";
+import { searchCityRegions } from "./postgresql-city-lookup.ts";
 import { normalizedRegionColumn } from "./postgresql-region-name.ts";
 
 export interface OvertureCityReference
@@ -144,11 +143,6 @@ export class PostgreSqlRegions implements IRegionRepository
 {
   constructor(private readonly database: Kysely<DB>)
   {}
-
-  findCity(query: RegionCityQuery): Promise<RegionCityMatch>
-  {
-    return findCityRegion(this.database, RegionCityQuerySchema.parse(query));
-  }
 
   searchCities(query: RegionCityQuery): Promise<readonly RegionCityCandidate[]>
   {

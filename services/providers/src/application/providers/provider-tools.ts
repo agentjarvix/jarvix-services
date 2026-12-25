@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { IProviderHistoryRepository } from "../../domain/repositories/provider/i-provider-history-repository.ts";
+import type { INeighborsOffers } from "../../domain/repositories/provider/i-neighbors-offers.ts";
+import type {
+  IProviderHistoryRepository,
+  ProviderHistoryScope,
+} from "../../domain/repositories/provider/i-provider-history-repository.ts";
 import type { ProviderSearchLimits } from "../../domain/repositories/provider/provider-operations.ts";
 import { type ChannelVerificationRecorder, ChannelVerificationRefused } from "./channel-verification.ts";
 import type { ProviderSearch, ProviderSearchModelOutput } from "./provider-search.ts";
@@ -37,6 +41,7 @@ export class ProviderTools implements IProviderTools
       "setPreference" | "record" | "erasePerson" | "eraseGroup"
     >,
     private readonly verification: Pick<ChannelVerificationRecorder, "record">,
+    private readonly neighborsOffers: INeighborsOffers,
     private readonly configuration: ProviderToolsConfiguration,
   )
   {}
@@ -47,7 +52,9 @@ export class ProviderTools implements IProviderTools
     {
       throw new ProviderToolRefusal("A Provider search is made on behalf of a person: this call names none.");
     }
-    return this.providerSearch.search({
+    const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
+    const includeNeighboringCities = await this.mayIncludeNeighbors(caller, scope, input);
+    const output = await this.providerSearch.search({
       operationId: randomUUID(),
       // A field the model does not give is null: it takes the search's default.
       criteria: {
@@ -60,13 +67,11 @@ export class ProviderTools implements IProviderTools
       place: {
         cityRegionId: input.cityRegionId,
         ...(input.neighborhoodRegionId == null ? {} : { neighborhoodRegionId: input.neighborhoodRegionId }),
-        ...(input.neighboringCityRegionIds == null
-          ? {}
-          : { neighboringCityRegionIds: input.neighboringCityRegionIds }),
+        ...(includeNeighboringCities ? { includeNeighboringCities: true } : {}),
       },
       limits: this.configuration.searchLimits,
       audience: {
-        scope: { applicationId: caller.applicationId, tenantId: caller.tenantId },
+        scope,
         requester: { kind: "PERSON", id: caller.personId },
         groupId: caller.groupId ?? null,
         ...(caller.personGroupIds === undefined ? {} : { requesterGroupIds: caller.personGroupIds }),
@@ -74,6 +79,37 @@ export class ProviderTools implements IProviderTools
       },
       deadline: Date.now() + this.configuration.searchTimeoutMs,
     });
+    await this.keepNeighborsOffer(caller, scope, output.neighboringCitiesQuestionApplies);
+    return output;
+  }
+
+  /**
+   * The wider search is honored only when the work's last search offered the question and this call carries another
+   * message than the one that offered it: the person wrote after the question. Any other call searches locally, without
+   * saying so, as Jarvix does. The model decides whether what the person wrote was a yes.
+   */
+  private async mayIncludeNeighbors(
+    caller: ProviderToolCaller,
+    scope: ProviderHistoryScope,
+    input: ProviderSearchToolInput,
+  ): Promise<boolean>
+  {
+    if (input.includeNeighboringCities !== true) return false;
+    if (caller.work === undefined || caller.messageId === undefined) return false;
+    const offer = await this.neighborsOffers.read(scope, caller.work);
+    return offer !== null && offer.messageId !== caller.messageId;
+  }
+
+  /** What the work's last search did: offered the question, with the message of this call, or did not. */
+  private async keepNeighborsOffer(
+    caller: ProviderToolCaller,
+    scope: ProviderHistoryScope,
+    offered: boolean,
+  ): Promise<void>
+  {
+    if (caller.work === undefined) return;
+    if (offered) await this.neighborsOffers.offer(scope, caller.work, caller.messageId ?? null);
+    else await this.neighborsOffers.clear(scope, caller.work);
   }
 
   async setPreference(

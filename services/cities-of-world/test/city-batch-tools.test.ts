@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, expect, it } from "vitest";
+import { Region } from "../src/domain/entities/catalog/region.ts";
 import type {
   CityBoundaryView,
   CityPointsQuery,
@@ -33,6 +34,26 @@ const boundary: CityBoundaryView = {
   wkb: Uint8Array.from([1, 2, 3, 255]),
 };
 
+const neighborId = "01900000-0000-7000-8000-000000000002";
+const otherNeighborId = "01900000-0000-7000-8000-000000000003";
+const parent = "01900000-0000-7000-8000-000000000010";
+const neighborOne = new Region({
+  id: neighborId,
+  name: "Neighbor",
+  kind: "CITY",
+  parentId: parent,
+  municipalityCode: null,
+  createdAt: "2026-01-01T00:00:00Z",
+});
+const neighborTwo = new Region({
+  id: otherNeighborId,
+  name: "Next door",
+  kind: "CITY",
+  parentId: parent,
+  municipalityCode: null,
+  createdAt: "2026-01-01T00:00:00Z",
+});
+
 const asked: CityPointsQuery[][] = [];
 const batches: ICityBatches = {
   readRegions: (ids) => Promise.resolve(ids.includes(city) ? [region] : []),
@@ -49,7 +70,13 @@ const batches: ICityBatches = {
   },
 };
 const searched: RegionCityQuery[] = [];
-const regions: Pick<IRegionRepository, "searchCities"> = {
+const neighborsAsked: string[] = [];
+const regions: Pick<IRegionRepository, "searchCities" | "readNeighboringCities"> = {
+  readNeighboringCities: (regionId) =>
+  {
+    neighborsAsked.push(regionId);
+    return Promise.resolve(regionId === city ? [neighborOne, neighborTwo] : []);
+  },
   searchCities: (query) =>
   {
     searched.push(query);
@@ -80,15 +107,17 @@ afterEach(async () =>
   sizes.length = 0;
   searched.length = 0;
   asked.length = 0;
+  neighborsAsked.length = 0;
 });
 
-it("offers the three batch reads and logs the size of each result", async () =>
+it("offers the batch reads and logs the size of each result", async () =>
 {
   const client = await connect();
   expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
     "classify_points",
     "find_city",
     "read_boundaries",
+    "read_neighboring_cities",
     "read_regions",
   ]);
   const regions = await client.callTool({ name: "read_regions", arguments: { ids: [city] } });
@@ -153,4 +182,27 @@ it("finds the cities a place name may mean, without the state or country the cal
   });
   expect(sizes.map((size) => size.tool)).toEqual(["find_city", "find_city"]);
   expect((await client.callTool({ name: "find_city", arguments: { city: "   " } })).isError).toBe(true);
+});
+
+it("reads the neighboring cities of a city for the services, none for a city with no neighbors, and refuses what is not a city id", async () =>
+{
+  const client = await connect();
+  const answer = await client.callTool({
+    name: "read_neighboring_cities",
+    arguments: { cityRegionId: city },
+  });
+  expect(answer.structuredContent).toEqual({
+    cities: [{ id: neighborId, name: "Neighbor" }, { id: otherNeighborId, name: "Next door" }],
+  });
+  const none = await client.callTool({
+    name: "read_neighboring_cities",
+    arguments: { cityRegionId: "01900000-0000-7000-8000-0000000000ff" },
+  });
+  expect(none.structuredContent).toEqual({ cities: [] });
+  expect(
+    (await client.callTool({ name: "read_neighboring_cities", arguments: { cityRegionId: "not-an-id" } }))
+      .isError,
+  ).toBe(true);
+  expect(neighborsAsked).toEqual([city, "01900000-0000-7000-8000-0000000000ff"]);
+  expect(sizes.map((size) => size.tool)).toEqual(["read_neighboring_cities", "read_neighboring_cities"]);
 });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { RegionKindSchema } from "../../domain/entities/catalog/region.ts";
 import type { ICityBatches } from "../../domain/repositories/catalog/i-city-batches.ts";
 import {
+  type IRegionRepository,
   RegionBoundaryRevisionSchema,
   RegionBoundsSchema,
   RegionPointSchema,
@@ -65,8 +66,23 @@ const ClassifyPointsOutputSchema = z.strictObject({
   })),
 });
 
-/** The three batch reads the providers service makes of the catalog, over the network. */
-export function registerCityBatchTools(server: McpServer, batches: ICityBatches, log: ResultLog): void
+const ReadNeighboringCitiesInputSchema = z.strictObject({
+  cityRegionId: regionId.describe("The city whose neighboring cities to read."),
+});
+const ReadNeighboringCitiesOutputSchema = z.strictObject({
+  cities: z.array(z.strictObject({ id: regionId, name: z.string() })),
+});
+
+/**
+ * The batch reads the providers service makes of the catalog, over the network. They are for services: the model is
+ * never offered them, so it never carries a region id or pays for these tools.
+ */
+export function registerCityBatchTools(
+  server: McpServer,
+  batches: ICityBatches,
+  regions: Pick<IRegionRepository, "readNeighboringCities">,
+  log: ResultLog,
+): void
 {
   server.registerTool(
     "read_regions",
@@ -105,5 +121,15 @@ export function registerCityBatchTools(server: McpServer, batches: ICityBatches,
         regionId: result.regionId,
         inside: result.inside === null ? null : [...result.inside],
       })),
+    })));
+  server.registerTool("read_neighboring_cities", {
+    description:
+      "Reads the cities of the same country that share a stretch of border with a city. A city that is not known, or has no known boundary, has none.",
+    inputSchema: ReadNeighboringCitiesInputSchema.shape,
+    outputSchema: ReadNeighboringCitiesOutputSchema.shape,
+    annotations: { readOnlyHint: true },
+  }, async (input) =>
+    sized(log, "read_neighboring_cities", async () => ({
+      cities: (await regions.readNeighboringCities(input.cityRegionId)).map(({ id, name }) => ({ id, name })),
     })));
 }

@@ -7,6 +7,7 @@ import { CitiesMcpClient } from "../../infrastructure/mcp/cities-mcp-client.ts";
 import { createClientCredentialsToken } from "../../infrastructure/mcp/client-credentials-token.ts";
 import { providersMcpHttpServer } from "../../infrastructure/mcp/providers-mcp-server.ts";
 import { PostgreSqlProviderHistory } from "../../infrastructure/postgresql/history/postgresql-provider-history.ts";
+import { PostgreSqlNeighborsOffers } from "../../infrastructure/postgresql/neighbors-offers/postgresql-neighbors-offers.ts";
 import { PostgreSqlCityLoadRequests } from "../../infrastructure/postgresql/postgresql-city-load-requests.ts";
 import {
   PostgreSqlGooglePlacesQuota,
@@ -128,6 +129,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     search,
     history,
     new ChannelVerificationRecorder(providers, writer),
+    new PostgreSqlNeighborsOffers(pool),
     {
       searchLimits: {
         results: positiveInteger("PROVIDERS_SEARCH_RESULTS"),

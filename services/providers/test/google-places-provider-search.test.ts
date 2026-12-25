@@ -34,7 +34,12 @@ function fixture()
     })))
   );
   const readBoundaries = vi.fn<ICities["readBoundaries"]>().mockResolvedValue([boundary]);
-  const cities: ICities = { readRegions: vi.fn(), readBoundaries, classifyPoints };
+  const cities: ICities = {
+    readRegions: vi.fn(),
+    readBoundaries,
+    classifyPoints,
+    readNeighboringCities: vi.fn(),
+  };
   const fetchRequest = vi.fn<typeof fetch>();
   const source = new GooglePlacesProviderSearch(
     new GooglePlacesClient("fixture", fetchRequest),
