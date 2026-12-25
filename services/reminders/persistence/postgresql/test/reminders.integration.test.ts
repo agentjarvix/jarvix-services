@@ -264,18 +264,19 @@ it("says no alert for a completed Reminder, and completing it again changes noth
 
 it("completes one occurrence of a recurring Reminder and creates the next once, with its alerts moved", async () =>
 {
-  const reminder = await save(person, {
+  // An assignee belongs to a group's list: a personal list has none, so its next occurrence has none either.
+  const reminder = await save(group, {
     dueDate: "2999-06-01",
     alerts: [{ kind: "AT", at: "2999-06-01T08:00", insistUntilConfirmed: false }],
     recurrence: { frequency: "WEEKLY", interval: 1 },
     assigneeId: personId,
   });
-  const done = await reminders.complete(scope, [person], reminder.id, "2026-12-19", recipients);
+  const done = await reminders.complete(scope, [group], reminder.id, "2026-12-19", recipients);
   expect(done.next?.dueDate).toBe("2999-06-08");
   expect(done.next?.alerts[0]?.at).toBe("2999-06-08T08:00");
   expect(done.next?.assigneeId).toBe(personId);
-  await reminders.complete(scope, [person], reminder.id, "2026-12-19", recipients);
-  const open = await reminders.find(scope, [person], { status: "OPEN", text: "oficina" }, 100);
+  await reminders.complete(scope, [group], reminder.id, "2026-12-19", recipients);
+  const open = await reminders.find(scope, [group], { status: "OPEN", text: "oficina" }, 100);
   expect(open.filter((entry) => entry.reminder.dueDate === "2999-06-08")).toHaveLength(1);
 });
 
@@ -940,10 +941,10 @@ it("works alerts out for the members the application told, each in their own zon
     [memberId, "2999-01-05T09:00:00.000Z"],
     [personId, "2999-01-05T12:00:00.000Z"],
   ].sort());
-  // A member who leaves has no alert; the zone of the one who stays changes the moment of theirs.
+  // A member who leaves has no alert; the zone of the one who stays changes the moment of theirs (Manaus is an hour behind São Paulo).
   await reminders.noteCaller(told, {
     personId,
-    timeZone: "America/Recife",
+    timeZone: "America/Manaus",
     groupId,
     groupMemberIds: [personId],
   }, defaultZone);

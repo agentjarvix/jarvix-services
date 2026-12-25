@@ -283,25 +283,12 @@ afterAll(async () =>
 /** The rows the target holds for the scope, read as its owner with the scope named. */
 async function targetCount(table: string, application = scope.applicationId): Promise<number>
 {
-  const client = await targetOwner.connect();
-  try
-  {
-    await client.query("BEGIN");
-    await client.query(
-      "SELECT set_config('app.application_id', $1, true), set_config('app.tenant_id', $2, true)",
-      [
-        application,
-        scope.tenantId,
-      ],
-    );
-    const rows = await client.query<CountRow>(`SELECT count(*) FROM public.${table}`);
-    await client.query("COMMIT");
-    return Number(rows.rows[0]?.count);
-  }
-  finally
-  {
-    client.release();
-  }
+  // The owner role passes the tenant policies, so the application and the tenant are named in the query itself.
+  const rows = await targetOwner.query<CountRow>(
+    `SELECT count(*) FROM public.${table} WHERE application_id = $1 AND tenant_id = $2`,
+    [application, scope.tenantId],
+  );
+  return Number(rows.rows[0]?.count);
 }
 
 async function targetRows<Row extends pg.QueryResultRow>(sql: string): Promise<readonly Row[]>

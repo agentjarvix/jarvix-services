@@ -107,6 +107,8 @@ export interface ReminderCopyResult
 interface CopyPlan
 {
   readonly lists: readonly ReminderList[];
+  /** The sections each source list holds: the service keeps the column but no longer reads it, so it goes beside. */
+  readonly sections: ReadonlyMap<string, readonly string[]>;
   /** Parents before their subtasks. */
   readonly reminders: readonly Reminder[];
   readonly recipients: ReadonlyMap<string, readonly CopiedRecipient[]>;
@@ -138,7 +140,6 @@ function listOf(row: SourceListRow): ReminderList
     name: row.name,
     ownerId: personal ? row.owner_person_id : row.owner_group_id,
     ownerKind: personal ? "PERSON" : "GROUP",
-    sections: row.sections,
     createdAt: instant(row.created_at),
   });
 }
@@ -232,6 +233,7 @@ async function plan(source: pg.Pool): Promise<CopyPlan>
     );
     await client.query("COMMIT");
     const copiedLists = lists.rows.map(listOf);
+    const sections = new Map(lists.rows.map((row) => [row.id, row.sections]));
     const ownerOf = new Map(copiedLists.map((list) => [list.id, list.ownerId]));
     const zoneOf = new Map(zones.rows.map((row) => [row.id, row.time_zone]));
     const recipients = new Map<string, CopiedRecipient[]>();
@@ -276,6 +278,7 @@ async function plan(source: pg.Pool): Promise<CopyPlan>
     }
     return {
       lists: copiedLists,
+      sections,
       reminders: parentsFirst(copied),
       recipients,
       fired: fired.rows,
@@ -306,7 +309,11 @@ async function existing(
   return new Set(found.rows.map((row) => row.id));
 }
 
-async function insertLists(transaction: pg.PoolClient, lists: readonly ReminderList[]): Promise<number>
+async function insertLists(
+  transaction: pg.PoolClient,
+  lists: readonly ReminderList[],
+  sections: ReadonlyMap<string, readonly string[]>,
+): Promise<number>
 {
   const written = await transaction.query<IdRow>(
     `INSERT INTO public.reminder_list (id, owner_id, owner_kind, name, sections, created_at)
@@ -317,6 +324,7 @@ async function insertLists(transaction: pg.PoolClient, lists: readonly ReminderL
     [JSON.stringify(
       lists.map((list) => list.toJSON()).map((list) => ({
         ...list,
+        sections: sections.get(list.id) ?? [],
         owner_id: list.ownerId,
         owner_kind: list.ownerKind,
         created_at: list.createdAt,
@@ -436,7 +444,9 @@ export async function copyReminders(
         }); nothing was written.`,
       );
     }
-    const listsWritten = missingLists.length === 0 ? 0 : await insertLists(transaction, missingLists);
+    const listsWritten = missingLists.length === 0
+      ? 0
+      : await insertLists(transaction, missingLists, copy.sections);
     const writtenIds = new Set<string>();
     for (let from = 0; from < missingReminders.length; from += insertBatch)
     {
