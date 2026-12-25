@@ -4,6 +4,7 @@ import {
   type ProviderSearchDependencies,
   type ProviderSearchRequest,
 } from "../src/application/providers/provider-search.ts";
+import { webRecordId } from "../src/application/providers/web-provider-write.ts";
 import type { CityRegion, ICities } from "../src/domain/repositories/cities/i-cities.ts";
 import type { ICityLoadRequests } from "../src/domain/repositories/provider/i-city-load-requests.ts";
 import type { IProviderHistoryRepository } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
@@ -53,7 +54,14 @@ function fixture(regions: readonly CityRegion[])
     if (filterOutcome.mode === "FAIL") return Promise.reject(new Error("Elasticsearch is down"));
     return Promise.resolve(filterOutcome.mode === "NONE" ? [] : [...candidates]);
   };
-  const write = vi.fn<ProviderSearchDependencies["live"]["writer"]["write"]>();
+  const write = vi.fn<ProviderSearchDependencies["live"]["writer"]["write"]>().mockImplementation(
+    (requests) =>
+    {
+      const provider = catalog.hits[0]?.provider;
+      if (provider === undefined) throw new Error("The fixture has no Provider");
+      return Promise.resolve(requests.map(() => ({ provider })));
+    },
+  );
   const readRegions = vi.fn<ICities["readRegions"]>().mockResolvedValue(regions);
   const historyRead = vi.fn<IProviderHistoryRepository["read"]>().mockResolvedValue({
     contributions: new Map(),
@@ -78,6 +86,7 @@ function fixture(regions: readonly CityRegion[])
       title: "Lima",
       url: "https://lima.example/",
       site: "lima.example",
+      city: "Foz do Iguaçu",
       phones: ["+5545999991234"],
       excerpt: "Encanador",
     }],
@@ -96,10 +105,6 @@ function fixture(regions: readonly CityRegion[])
     history,
     live: { places: { search: placesSearch }, writer: { write } },
     web: { read: webRead },
-    webCandidates: {
-      keep: (_scope, candidates) => Promise.resolve(candidates.map((_, index) => `id-${String(index)}`)),
-      take: () => Promise.resolve(null),
-    },
     logger: { info, warn },
   };
   const request: ProviderSearchRequest = {
@@ -154,7 +159,7 @@ it("gives the history read the Groups the requester belongs to, for a personal C
   );
 });
 
-it("reads the cities in one call, searches with the audience's signals and returns the web pages with the result", async () =>
+it("reads the cities in one call, searches with the audience's signals and tells the web the cities it covers", async () =>
 {
   const { service, request, search, readRegions, webRead } = fixture([
     region(cityId, "Foz do Iguaçu", "CITY"),
@@ -181,21 +186,80 @@ it("reads the cities in one call, searches with the audience's signals and retur
   });
   expect(signals?.avoidedProviderIds).toEqual([closedProviderId]);
   expect(webRead).toHaveBeenCalledWith(
-    expect.objectContaining({ query: "encanador Foz do Iguaçu", countryCode: "BR" }),
+    expect.objectContaining({
+      query: "encanador Foz do Iguaçu",
+      cities: ["Foz do Iguaçu", "Santa Terezinha"],
+      countryCode: "BR",
+    }),
   );
-  expect(outcome.webCandidates).toEqual([{
-    id: "id-0",
-    title: "Lima",
-    url: "https://lima.example/",
-    site: "lima.example",
-    phone: "+5545999991234",
-    excerpt: "Encanador",
-  }]);
   expect(outcome.result.sources).toEqual([
     { source: "CATALOG", status: "COMPLETE" },
     { source: "GOOGLE_PLACES", status: "COMPLETE" },
     { source: "WEB_SEARCH", status: "COMPLETE" },
   ]);
+});
+
+it("writes each web page that states the city as a Provider and tests it with the criteria Places candidates meet", async () =>
+{
+  const { service, request, write, filterCalls } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  const outcome = await service.execute({
+    ...request,
+    criteria: { ...request.criteria, excludedNames: ["Pedro"], coverage: "DECLARED" },
+  });
+  const [requests] = write.mock.calls[0] ?? [];
+  const contribution = requests?.[0]?.contribution;
+  expect(contribution?.names?.map(({ value }) => value)).toEqual(["Lima"]);
+  expect(contribution?.contactCandidates?.map(({ value }) => value)).toEqual(["+5545999991234"]);
+  expect(contribution?.links?.map(({ url }) => url)).toEqual(["https://lima.example/"]);
+  expect(contribution?.descriptions?.map(({ value }) => value)).toEqual(["Encanador"]);
+  expect(contribution?.locations?.map(({ city }) => city)).toEqual(["Foz do Iguaçu"]);
+  const web = filterCalls.find(({ candidates }) => candidates.some(({ source }) => source === "WEB_SEARCH"));
+  expect(web?.candidates).toMatchObject([{
+    source: "WEB_SEARCH",
+    sourceRecordId: webRecordId("https://lima.example/", "+5545999991234"),
+  }]);
+  expect(web?.criteria).toMatchObject({ excludedNames: ["Pedro"], coverage: "DECLARED" });
+  expect(outcome.result.hits.flatMap((hit) => hit.evidence ?? [])).toContainEqual({
+    source: "WEB_SEARCH",
+    sourceUrl: "https://lima.example/",
+    serviceDescription: "Encanador",
+  });
+});
+
+it("leaves out a web page the criteria refuse: an excluded name, an avoided Provider, a missing coverage or another city", async () =>
+{
+  const { service, request, filterOutcome } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  filterOutcome.mode = "NONE";
+  const { result } = await service.execute(request);
+  expect(result.hits.flatMap((hit) => hit.evidence ?? []).some(({ source }) => source === "WEB_SEARCH")).toBe(
+    false,
+  );
+  expect(result.sources).toContainEqual({ source: "WEB_SEARCH", status: "COMPLETE" });
+});
+
+it("gives the model the web Provider by reference and description, never by its telephone", async () =>
+{
+  const { service, request } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  const output = await service.search(request);
+  const text = JSON.stringify(output);
+  expect(text).toContain("Encanador");
+  expect(text).not.toMatch(/99999-?1234/u);
+  expect(text).not.toContain("lima.example");
+  expect(output.hits.every((hit) => hit.contactReference.startsWith("provider:"))).toBe(true);
+});
+
+it("makes no hit of a page the writer refuses, and goes on without the web when the writer fails", async () =>
+{
+  const { service, request, write } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  write.mockResolvedValueOnce([{
+    refusal: { reason: "NO_USABLE_PHONE", identifier: { system: "WEB_SEARCH", value: "x" } },
+  }]);
+  const refused = await service.execute(request);
+  expect(refused.result.hits.flatMap((hit) => hit.evidence ?? [])).toEqual([]);
+  write.mockRejectedValueOnce(new Error("writer down"));
+  const failed = await service.execute(request);
+  expect(failed.result.sources).toContainEqual({ source: "WEB_SEARCH", status: "UNAVAILABLE" });
+  expect(failed.result.hits.length).toBeGreaterThan(0);
 });
 
 it("asks for the location when cities does not know the city as a live city", async () =>
@@ -215,7 +279,6 @@ it("returns the compact model output and logs its size", async () =>
 {
   const { service, request, info } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
   const output = await service.search(request);
-  expect(output.webCandidates).toHaveLength(1);
   expect(info).toHaveBeenCalledExactlyOnceWith("Provider search result", {
     operationId: "op-1",
     hits: output.hits.length,

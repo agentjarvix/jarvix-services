@@ -19,7 +19,7 @@ const criteria = ProviderSearchCriteriaSchema.shape;
 
 /** How the model reads the Provider search tool; copied from today's Jarvix, with the cities named by id. */
 export const providerSearchToolDescription =
-  "Discover candidate Providers in the current catalog and on the web. Reason from the resident's symptoms into relevant service terms and alternative source wording (Portuguese and English where useful); preserve diagnostic uncertainty. Exact diagnosis and repair details are not prerequisites when the initial service family and city suffice for discovery. Stored descriptions may contain only broad Portuguese or English categories: include concise service-family aliases in both languages, as well as specific hypotheses. Use excludedTerms for incompatible activities/settings supported by the actual context; business names go in preferredNames when the requested activity is known. Names, descriptions and classification descriptions are searchable; services contain IDs/status, not labels. The city is given by its cities-of-world id; give neighboringCityRegionIds only after the person agrees to search neighboring cities. Phone country and area code are clues, never a city. Never broaden a required location silently. Use the person's own preferences and history only through this service; exclusions override preferences. A hit is not confirmed capability, its city is not service-area proof, PHONE is not WhatsApp, and hit order and rating are not qualification. Each hit lists, as system and code, the classifications the catalog search matched and its first (principal) classification, each described once in classificationDescriptions under system:code. It lists its contacts by index, kind and WhatsApp status, never their value. Each hit carries a contactReference: copy it, exactly as given, into the contact input; never build it. neighboringCitiesQuestionApplies is true when this search completed locally and the person may be asked whether to search neighboring cities. neighboringCities lists the neighboring cities this search covered; an empty list means the city has no known boundary, so the search could not be broadened: tell the person so. webCandidates are pages the web returned that write a telephone, each with the id that promotes it; they are not Providers yet. Sources are for your reasoning only: never name a source to the person. Empty/limited discovery does not prove real-world absence. This read does not contact anyone.";
+  "Discover candidate Providers in the current catalog and on the web. Reason from the resident's symptoms into relevant service terms and alternative source wording (Portuguese and English where useful); preserve diagnostic uncertainty. Exact diagnosis and repair details are not prerequisites when the initial service family and city suffice for discovery. Stored descriptions may contain only broad Portuguese or English categories: include concise service-family aliases in both languages, as well as specific hypotheses. Use excludedTerms for incompatible activities/settings supported by the actual context; business names go in preferredNames when the requested activity is known. Names, descriptions and classification descriptions are searchable; services contain IDs/status, not labels. The city is given by its cities-of-world id; give neighboringCityRegionIds only after the person agrees to search neighboring cities. Phone country and area code are clues, never a city. Never broaden a required location silently. Use the person's own preferences and history only through this service; exclusions override preferences. A hit is not confirmed capability, its city is not service-area proof, PHONE is not WhatsApp, and hit order and rating are not qualification. Each hit lists, as system and code, the classifications the catalog search matched and its first (principal) classification, each described once in classificationDescriptions under system:code. It lists its contacts by index, kind and WhatsApp status, never their value. Each hit carries a contactReference: copy it, exactly as given, into the contact input; never build it. neighboringCitiesQuestionApplies is true when this search completed locally and the person may be asked whether to search neighboring cities. neighboringCities lists the neighboring cities this search covered; an empty list means the city has no known boundary, so the search could not be broadened: tell the person so. A web page that states the city and writes a telephone comes back as an ordinary hit, with the page's own serviceDescription. Sources are for your reasoning only: never name a source to the person. Empty/limited discovery does not prove real-world absence. This read does not contact anyone.";
 
 export const ProviderSearchToolInputSchema = z.strictObject({
   cityRegionId: z.uuidv7().describe("The city to search, by its cities-of-world id."),
@@ -56,25 +56,6 @@ export type SetProviderPreferenceToolInput = z.infer<typeof SetProviderPreferenc
 
 export const setProviderPreferenceToolDescription =
   "Record that the person prefers or avoids one Provider, when they say so. An avoided Provider is never offered again; a preferred one ranks first among equals. It applies to the person or to one of their Groups, as they say, from any conversation.";
-
-export const PromoteWebCandidateToolInputSchema = z.strictObject({
-  id: z.uuid().describe("The id of a webCandidate a search of this call's tenant returned."),
-  category: z.string().trim().min(1).max(160).nullable().optional().describe(
-    "The kind of service the page states, as the page writes it; left out of the Provider when the page does not state it.",
-  ),
-  city: z.string().trim().min(1).max(120).nullable().optional().describe(
-    "The city the page states, as the page writes it; left out of the Provider when the page does not state it.",
-  ),
-});
-export type PromoteWebCandidateToolInput = z.infer<typeof PromoteWebCandidateToolInputSchema>;
-
-export const promoteWebCandidateToolDescription =
-  "Add a web page that a search returned to the catalog as a Provider, by its webCandidate id alone. The page, its telephone and its title come from what the search kept, never from this call; the category and the city are written only when the page states them. An unknown or expired id is refused. Promoting again changes nothing.";
-
-export interface WebCandidatePromoted
-{
-  readonly providerId: string;
-}
 
 export const RecordChannelVerificationToolInputSchema = z.strictObject({
   providerId: z.uuidv7().describe("The Provider's id, as a search hit shows it."),
@@ -165,10 +146,6 @@ export interface IProviderTools
     caller: ProviderToolCaller,
     input: SetProviderPreferenceToolInput,
   ): Promise<ProviderPreferenceRecorded>;
-  promoteWebCandidate(
-    caller: ProviderToolCaller,
-    input: PromoteWebCandidateToolInput,
-  ): Promise<WebCandidatePromoted>;
   recordChannelVerification(
     caller: ProviderToolCaller,
     input: RecordChannelVerificationToolInput,

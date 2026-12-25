@@ -9,7 +9,6 @@ import {
   type ProviderSearchDependencies,
 } from "../src/application/providers/provider-search.ts";
 import { ProviderTools } from "../src/application/providers/provider-tools.ts";
-import { WebProviderPromoter } from "../src/application/providers/web-provider-promotion.ts";
 import type { CityRegion } from "../src/domain/repositories/cities/i-cities.ts";
 import type {
   IProviderHistoryRepository,
@@ -138,14 +137,12 @@ beforeAll(async () =>
       writer: { write: () => Promise.resolve([]) },
     },
     web: { read: () => Promise.resolve({ status: "COMPLETE", candidates: [], phonesCut: 0 }) },
-    webCandidates: { keep: () => Promise.resolve([]), take: () => Promise.resolve(null) },
     cityLoads: { request: () => Promise.resolve() },
     logger: { info: () => undefined, warn: () => undefined },
   };
   const tools = new ProviderTools(
     new ProviderSearch(dependencies),
     history,
-    new WebProviderPromoter(dependencies.webCandidates, dependencies.live.writer),
     new ChannelVerificationRecorder({ read: () => Promise.resolve(null) }, dependencies.live.writer),
     {
       searchLimits: { results: 10, bytes: 32768 },
@@ -290,24 +287,11 @@ it("does not gate a tool by the run of the call", async () =>
     );
     const { tools } = await client.listTools();
     expect(tools.map(({ name }) => name).sort()).toEqual([
-      "promote_web_candidate",
       "provider_search",
       "set_provider_preference",
     ]);
     await client.close();
   }
-});
-
-it("refuses to promote an id this tenant was never given, as the tool's own answer", async () =>
-{
-  const client = new Client({ name: "test", version: "0.0.0" });
-  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
-  const result = await client.callTool({
-    name: "promote_web_candidate",
-    arguments: { id: "0199d000-0000-7000-8000-0000000000ff" },
-  });
-  expect(result.isError).toBe(true);
-  await client.close();
 });
 
 async function setPreference(
@@ -427,7 +411,6 @@ async function toolsOn(path: URL, headers: Record<string, string>): Promise<stri
 it("offers the model only the model-facing tools at /mcp and the application only its two write tools at /mcp/application", async () =>
 {
   expect(await toolsOn(url, direct)).toEqual([
-    "promote_web_candidate",
     "provider_search",
     "set_provider_preference",
   ]);

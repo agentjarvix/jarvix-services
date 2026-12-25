@@ -20,13 +20,23 @@ function web(results: readonly WebSearchResult[], pages: Readonly<Record<string,
   return { source: { search, open } satisfies IWebSearch, search, open };
 }
 
-const request = { query: "encanador Foz do Iguaçu", deadline: Date.now() + 5000, countryCode: "BR" };
+const request = {
+  query: "encanador Foz do Iguaçu",
+  cities: ["Foz do Iguaçu", "Santa Terezinha"],
+  deadline: Date.now() + 5000,
+  countryCode: "BR",
+};
 
 it("returns a page that writes a telephone, with the numbers normalized as the catalog normalizes them", async () =>
 {
   const { source, search, open } = web(
     [{ title: "Lima Encanador", url: "https://www.lima.example/contato", content: "Encanador 24 horas" }],
-    { "https://www.lima.example/contato": { text: "Ligue (45) 99999-1234 ou 45 3523-0000", failure: null } },
+    {
+      "https://www.lima.example/contato": {
+        text: "Ligue (45) 99999-1234 ou 45 3523-0000, em Foz do Iguaçu",
+        failure: null,
+      },
+    },
   );
   const result = await new WebProviderDiscovery(source).read(request);
   expect(result.status).toBe("COMPLETE");
@@ -34,7 +44,8 @@ it("returns a page that writes a telephone, with the numbers normalized as the c
     title: "Lima Encanador",
     url: "https://www.lima.example/contato",
     site: "lima.example",
-    phones: ["+5545999991234", "+554535230000"],
+    city: "Foz do Iguaçu",
+    phones: ["+5545999991234"],
     excerpt: "Encanador 24 horas",
   }]);
   expect(search.mock.calls.map(([query]) => query)).toEqual([request.query]);
@@ -48,7 +59,11 @@ it("drops a page that writes no telephone and reads a number from the excerpt wh
   const { source } = web(
     [
       { title: "No phone", url: "https://a.example/", content: "Encanador sem telefone" },
-      { title: "Excerpt only", url: "https://b.example/", content: "Chame +55 45 99999-0000" },
+      {
+        title: "Excerpt only",
+        url: "https://b.example/",
+        content: "Chame +55 45 99999-0000 (Foz do Iguaçu)",
+      },
     ],
     { "https://a.example/": { text: "Nada aqui", failure: null } },
   );
@@ -62,7 +77,7 @@ it("caps every excerpt", async () =>
 {
   const { source } = web(
     [{ title: "Long", url: "https://a.example/", content: "x".repeat(5000) }],
-    { "https://a.example/": { text: "tel 45 99999-0000", failure: null } },
+    { "https://a.example/": { text: "tel 45 99999-0000 Foz do Iguaçu", failure: null } },
   );
   const result = await new WebProviderDiscovery(source).read(request);
   expect(result.candidates[0]?.excerpt).toHaveLength(maximumWebExcerptCharacters);
@@ -90,13 +105,14 @@ it("keeps the numbers written in international form when the search names no cou
 {
   const { source } = web(
     [
-      { title: "International", url: "https://a.example/", content: "Ligue +55 45 99999-1234" },
-      { title: "National", url: "https://b.example/", content: "Ligue 45 99999-1234" },
+      { title: "International", url: "https://a.example/", content: "Ligue +55 45 99999-1234 Foz do Iguaçu" },
+      { title: "National", url: "https://b.example/", content: "Ligue 45 99999-1234 Foz do Iguaçu" },
     ],
     {},
   );
   const result = await new WebProviderDiscovery(source).read({
     query: request.query,
+    cities: request.cities,
     deadline: request.deadline,
   });
   expect(result.candidates.map((candidate) => [candidate.site, candidate.phones])).toEqual([
@@ -104,18 +120,41 @@ it("keeps the numbers written in international form when the search names no cou
   ]);
 });
 
-it("keeps the first telephones a page writes, in page order, and counts the ones it cut", async () =>
+it("keeps the first telephone a page writes, in page order, and counts the ones it cut", async () =>
 {
   const { source } = web(
     [{
       title: "Many",
       url: "https://a.example/",
-      content: "+55 45 99999-0001 +55 45 99999-0002 +55 45 99999-0003",
+      content: "Foz do Iguaçu +55 45 99999-0001 +55 45 99999-0002 +55 45 99999-0003",
     }],
     { "https://a.example/": { text: "+55 45 99999-0004 +55 45 99999-0005", failure: null } },
   );
   const result = await new WebProviderDiscovery(source).read(request);
-  expect(maximumWebPhonesPerCandidate).toBe(3);
-  expect(result.candidates[0]?.phones).toEqual(["+5545999990001", "+5545999990002", "+5545999990003"]);
-  expect(result.phonesCut).toBe(2);
+  expect(maximumWebPhonesPerCandidate).toBe(1);
+  expect(result.candidates[0]?.phones).toEqual(["+5545999990001"]);
+  expect(result.phonesCut).toBe(4);
+});
+
+it("keeps only a page whose own text states the city the search covers or an agreed neighbor", async () =>
+{
+  const { source } = web(
+    [
+      { title: "Here", url: "https://here.example/", content: "ENCANADOR em foz do iguacu, 45 99999-0001" },
+      {
+        title: "Neighbor",
+        url: "https://near.example/",
+        content: "Atendemos Santa Terezinha: 45 99999-0002",
+      },
+      { title: "Elsewhere", url: "https://far.example/", content: "Encanador em Curitiba: 45 99999-0003" },
+      { title: "No city", url: "https://none.example/", content: "Encanador 24 horas: 45 99999-0004" },
+      { title: "Part of a word", url: "https://part.example/", content: "Foz do Iguaçuense 45 99999-0005" },
+    ],
+    {},
+  );
+  const result = await new WebProviderDiscovery(source).read(request);
+  expect(result.candidates.map((candidate) => [candidate.site, candidate.city])).toEqual([
+    ["here.example", "Foz do Iguaçu"],
+    ["near.example", "Santa Terezinha"],
+  ]);
 });

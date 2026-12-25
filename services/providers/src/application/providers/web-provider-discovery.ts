@@ -5,8 +5,8 @@ import type { IWebSearch, WebSearchResult } from "../../domain/repositories/prov
 /** A page can be long: only this many characters of its search excerpt reach the caller. */
 export const maximumWebExcerptCharacters = 400;
 
-/** My own number, not Jarvix's: how many of the telephones a page writes one candidate keeps, in page order. */
-export const maximumWebPhonesPerCandidate = 3;
+/** My own number, not Jarvix's: a page makes one Provider, so it keeps the first telephone it writes. */
+export const maximumWebPhonesPerCandidate = 1;
 
 /** The limits Jarvix reads a page with today. */
 const pageLimits = { maxBytes: 1048576, maxRedirects: 3 } as const;
@@ -17,6 +17,8 @@ export interface WebProviderCandidate
   readonly title: string;
   readonly url: string;
   readonly site: string;
+  /** The first of the covered cities that the page's own text states. */
+  readonly city: string;
   /** The numbers the page writes, normalized as the catalog normalizes them. */
   readonly phones: readonly string[];
   readonly excerpt: string;
@@ -25,6 +27,8 @@ export interface WebProviderCandidate
 export interface WebProviderDiscoveryRequest
 {
   readonly query: string;
+  /** The cities the search covers, the Case's first; a page that states none of them is no candidate. */
+  readonly cities: readonly string[];
   readonly deadline: number;
   readonly countryCode?: string;
 }
@@ -39,20 +43,25 @@ export interface WebProviderDiscoveryResult
   readonly phonesCut: number;
 }
 
-/** What the caller reads of one page and one telephone, with the id that promotes it to a Provider. */
-export interface PromotableWebCandidate
-{
-  readonly id: string;
-  readonly title: string;
-  readonly url: string;
-  readonly site: string;
-  readonly phone: string;
-  readonly excerpt: string;
-}
-
 function siteOf(url: string): string
 {
   return new URL(url).hostname.replace(/^www\./u, "");
+}
+
+function plain(value: string): string
+{
+  return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+}
+
+/** The first of the cities that the text names as a whole word, ignoring case and accents. */
+function statedCity(text: string, cities: readonly string[]): string | undefined
+{
+  const haystack = plain(text);
+  return cities.find((city) =>
+  {
+    const needle = plain(city).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}])${needle}(?![\\p{L}\\p{N}])`, "u").test(haystack);
+  });
 }
 
 /** Reads the pages one web search returns and keeps those that write a telephone; the caller judges the rest. */
@@ -83,8 +92,11 @@ export class WebProviderDiscovery
         // A page that writes no telephone is no candidate: Jarvix drops a proposal whose phone does not normalize.
         const phones = Provider.telephonesIn(text, request.countryCode);
         if (phones.length === 0) return [];
+        // A web Provider counts only when its own page states the city the search covers.
+        const city = statedCity(text, request.cities);
+        if (city === undefined) return [];
         phonesCut += Math.max(0, phones.length - maximumWebPhonesPerCandidate);
-        return [candidateOf(result, phones.slice(0, maximumWebPhonesPerCandidate))];
+        return [candidateOf(result, city, phones.slice(0, maximumWebPhonesPerCandidate))];
       });
       return { status: "COMPLETE", candidates, phonesCut };
     }
@@ -99,12 +111,13 @@ export class WebProviderDiscovery
   }
 }
 
-function candidateOf(result: WebSearchResult, phones: readonly string[]): WebProviderCandidate
+function candidateOf(result: WebSearchResult, city: string, phones: readonly string[]): WebProviderCandidate
 {
   return {
     title: result.title,
     url: result.url,
     site: siteOf(result.url),
+    city,
     phones,
     excerpt: result.content.slice(0, maximumWebExcerptCharacters),
   };

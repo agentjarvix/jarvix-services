@@ -2,8 +2,6 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   type IProviderTools,
-  promoteWebCandidateToolDescription,
-  PromoteWebCandidateToolInputSchema,
   providerSearchToolDescription,
   ProviderSearchToolInputSchema,
   type ProviderToolCaller,
@@ -67,14 +65,6 @@ export function registerModelProviderTools(
     { description: setProviderPreferenceToolDescription, inputSchema: SetProviderPreferenceToolInputSchema },
     (input) =>
       answered(log, "set_provider_preference", async () => ({ ...await tools.setPreference(caller, input) })),
-  );
-  server.registerTool(
-    "promote_web_candidate",
-    { description: promoteWebCandidateToolDescription, inputSchema: PromoteWebCandidateToolInputSchema },
-    (input) =>
-      answered(log, "promote_web_candidate", async () => ({
-        ...await tools.promoteWebCandidate(caller, input),
-      })),
   );
 }
 

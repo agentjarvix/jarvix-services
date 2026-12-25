@@ -30,7 +30,6 @@ function tools()
   const instance = new ProviderTools(
     { search: vi.fn() },
     { setPreference: vi.fn(), record },
-    { promote: vi.fn() },
     { record: vi.fn() },
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },
   );

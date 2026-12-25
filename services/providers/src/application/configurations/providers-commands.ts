@@ -12,7 +12,6 @@ import {
   PostgreSqlGooglePlacesQuota,
   PostgreSqlTavilyQuota,
 } from "../../infrastructure/postgresql/quota/postgresql-search-quota.ts";
-import { PostgreSqlWebCandidates } from "../../infrastructure/postgresql/web-candidate/postgresql-web-candidates.ts";
 import { copyProviders, type ProviderCopyResult } from "../../infrastructure/provider-copy/copy-providers.ts";
 import { assertCopyTargetDiffersFromSource } from "../../infrastructure/provider-copy/copy-target-guard.ts";
 import { ElasticsearchProviderCatalogSource } from "../../infrastructure/provider-copy/provider-catalog-source.ts";
@@ -24,7 +23,6 @@ import { GooglePlacesProviderSearch } from "../providers/google-places-provider-
 import { ProviderSearch } from "../providers/provider-search.ts";
 import { ProviderTools } from "../providers/provider-tools.ts";
 import { WebProviderDiscovery } from "../providers/web-provider-discovery.ts";
-import { WebProviderPromoter } from "../providers/web-provider-promotion.ts";
 import { createProvidersLoader } from "./providers-loader.ts";
 
 function requiredVariable(name: string): string
@@ -100,10 +98,6 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
   const cities = citiesClient();
   const writer = new ProviderWriter(writerPool, providers);
   const history = new PostgreSqlProviderHistory(pool);
-  const webCandidates = new PostgreSqlWebCandidates(
-    pool,
-    positiveInteger("PROVIDERS_WEB_CANDIDATE_TTL_SECONDS"),
-  );
   const search = new ProviderSearch({
     providers,
     cities,
@@ -124,7 +118,6 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
         monthlyCap("PROVIDERS_TAVILY_MONTHLY_CAP"),
       ),
     ),
-    webCandidates,
     cityLoads: new PostgreSqlCityLoadRequests(pool),
     logger: {
       info: (message, fields) => logger.info(fields, message),
@@ -134,7 +127,6 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
   const tools = new ProviderTools(
     search,
     history,
-    new WebProviderPromoter(webCandidates, writer),
     new ChannelVerificationRecorder(providers, writer),
     {
       searchLimits: {

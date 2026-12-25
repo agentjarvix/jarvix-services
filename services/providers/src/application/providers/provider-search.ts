@@ -9,7 +9,6 @@ import type {
   IProviderDiscoveryFilter,
   IProviderRepository,
 } from "../../domain/repositories/provider/i-provider-repository.ts";
-import type { IWebCandidates } from "../../domain/repositories/provider/i-web-candidates.ts";
 import {
   type ProviderSearchCriteria,
   ProviderSearchCriteriaSchema,
@@ -28,9 +27,14 @@ import {
 import type { LiveProviderSearchDependencies } from "./live-provider-search.ts";
 import { liveProviderSearch } from "./live-provider-search.ts";
 import { ProviderDiscoveryEligibilityUnavailable } from "./provider-discovery-contract.ts";
-import { mergeProviderDiscovery } from "./provider-discovery-merge.ts";
+import { type DiscoveredProvider, mergeProviderDiscovery } from "./provider-discovery-merge.ts";
 import { providerSearchModelOutput } from "./provider-model-output.ts";
-import type { PromotableWebCandidate, WebProviderDiscovery } from "./web-provider-discovery.ts";
+import type {
+  WebProviderDiscovery,
+  WebProviderDiscoveryResult,
+  WebProviderDiscoveryStatus,
+} from "./web-provider-discovery.ts";
+import { webProviderWriteRequest, webRecordId } from "./web-provider-write.ts";
 
 /** Who asks and for which Case: the history of their own Cases and their Group's rank the Providers. */
 export interface ProviderSearchAudience
@@ -91,23 +95,21 @@ export interface CityLoadFailureFields
   readonly cityRegionId: string;
 }
 
-/** The merged result and the web pages that wrote a telephone, which the caller reads and decides on. */
+interface WebProvidersFound
+{
+  readonly status: WebProviderDiscoveryStatus;
+  readonly candidates: readonly DiscoveredProvider[];
+}
+
+/** The merged result of the catalog, Places and the web pages that passed the same criteria. */
 export interface ProviderSearchOutcome
 {
   readonly result: ProviderSearchResult;
-  readonly webCandidates: readonly PromotableWebCandidate[];
   /** Telephones the pages wrote beyond the bound of each candidate. */
   readonly phonesCut: number;
 }
 
-export interface ProviderSearchWebOutput
-{
-  readonly webCandidates: readonly PromotableWebCandidate[];
-}
-
-export type ProviderSearchModelOutput =
-  & ReturnType<typeof providerSearchModelOutput>
-  & ProviderSearchWebOutput;
+export type ProviderSearchModelOutput = ReturnType<typeof providerSearchModelOutput>;
 
 /** What a search answers for a catalog that failed: nothing found there, and the source named as unavailable. */
 function catalogUnavailable(location: ProviderSearchLocation): ProviderSearchResult
@@ -133,7 +135,6 @@ export interface ProviderSearchDependencies
   readonly history: IProviderHistoryRepository;
   readonly live: LiveProviderSearchDependencies;
   readonly web: Pick<WebProviderDiscovery, "read">;
-  readonly webCandidates: IWebCandidates;
   readonly logger: ProviderSearchLogger;
 }
 
@@ -188,8 +189,8 @@ export class ProviderSearch
   /** The result as the model reads it: compact, with no contact value; its size is logged per call. */
   async search(request: ProviderSearchRequest): Promise<ProviderSearchModelOutput>
   {
-    const { result, webCandidates, phonesCut } = await this.execute(request);
-    const output = { ...providerSearchModelOutput(result), webCandidates };
+    const { result, phonesCut } = await this.execute(request);
+    const output = providerSearchModelOutput(result);
     this.dependencies.logger.info("Provider search result", {
       operationId: request.operationId,
       hits: output.hits.length,
@@ -223,7 +224,6 @@ export class ProviderSearch
           }),
           hits: [],
         },
-        webCandidates: [],
         phonesCut: 0,
       };
     }
@@ -317,57 +317,33 @@ export class ProviderSearch
       }),
       this.dependencies.web.read({
         query: `${criteria.terms.join(" ")} ${location.city}`,
+        cities: [location.city, ...(location.neighboringCities ?? []).map(({ city }) => city)],
         deadline: request.deadline,
         ...(location.countryCode === undefined ? {} : { countryCode: location.countryCode }),
       }),
     ]);
+    const found = await this.webProviders(web, criteria, location, signals, remaining);
     const result = mergeProviderDiscovery(
       {
         ...catalog,
         sources: [
           ...(catalog.sources ?? [{ source: "CATALOG" as const, status: "COMPLETE" as const }]),
           ...live.sources,
-          { source: "WEB_SEARCH" as const, status: web.status },
+          { source: "WEB_SEARCH" as const, status: found.status },
         ],
       },
-      live.candidates,
+      [...live.candidates, ...found.candidates],
       limits,
     );
-    // How each Provider answered earlier contacts goes with its hit for the model; a reply already scored its order.
-    // Each page and telephone is kept under an id: the run promotes a page by that id alone.
-    const pages = web.candidates.flatMap((candidate) =>
-      candidate.phones.map((phone) => ({ candidate, phone }))
-    );
-    const ids = await this.dependencies.webCandidates.keep(
-      audience.scope,
-      pages.map(({ candidate, phone }) => ({
-        url: candidate.url,
-        phone,
-        title: candidate.title,
-        excerpt: candidate.excerpt,
-      })),
-    );
-    // A failed catalog with no hit and no web page is a failed read, never a COMPLETE empty result.
+    // A failed catalog with no hit is a failed read, never a COMPLETE empty result.
     if (
-      result.hits.length === 0 && pages.length === 0
+      result.hits.length === 0
       && catalog.sources?.some((source) => source.source === "CATALOG" && source.status === "UNAVAILABLE")
     )
     {
       throw new Error("All Provider search sources are unavailable");
     }
-    const webCandidates = pages.map(({ candidate, phone }, index): PromotableWebCandidate =>
-    {
-      const id = ids[index];
-      if (id === undefined) throw new Error("Web candidate was not kept");
-      return {
-        id,
-        title: candidate.title,
-        url: candidate.url,
-        site: candidate.site,
-        phone,
-        excerpt: candidate.excerpt,
-      };
-    });
+    // How each Provider answered earlier contacts goes with its hit for the model; a reply already scored its order.
     return {
       result: {
         ...result,
@@ -379,8 +355,74 @@ export class ProviderSearch
           return contactHistory === undefined ? hit : { ...hit, contactHistory };
         }),
       },
-      webCandidates,
       phonesCut: web.phonesCut,
     };
+  }
+
+  /**
+   * The pages that state the Case's city become Providers of the catalog, written as Places' are and tested by the same
+   * criteria, the same avoided Providers and the same coverage. A web source that cannot do so is unavailable, and the
+   * search goes on without it.
+   */
+  private async webProviders(
+    web: WebProviderDiscoveryResult,
+    criteria: ProviderSearchCriteria,
+    location: ProviderSearchLocation,
+    signals: ProviderSearchSignals,
+    remaining: () => number,
+  ): Promise<WebProvidersFound>
+  {
+    const pages = web.candidates.flatMap((candidate) =>
+      candidate.phones.map((phone) => ({
+        url: candidate.url,
+        phone,
+        title: candidate.title,
+        city: candidate.city,
+        description: candidate.excerpt.trim() === "" ? candidate.title : candidate.excerpt,
+        observedAt: new Date().toISOString(),
+      }))
+    );
+    if (pages.length === 0) return { status: web.status, candidates: [] };
+    try
+    {
+      const written = await this.dependencies.live.writer.write(
+        pages.map(webProviderWriteRequest),
+        { signal: AbortSignal.timeout(remaining()) },
+      );
+      const saved = pages.flatMap((page, index): DiscoveredProvider[] =>
+      {
+        const entry = written[index];
+        if (entry === undefined || !("provider" in entry)) return [];
+        return [{
+          provider: entry.provider,
+          evidence: { source: "WEB_SEARCH", sourceUrl: page.url, serviceDescription: page.description },
+          sourceRecordId: webRecordId(page.url, page.phone),
+        }];
+      });
+      const eligible = await this.dependencies.providers.filterProviderDiscovery(
+        saved.map(({ provider, sourceRecordId }, index) => ({
+          providerId: provider.providerId,
+          source: "WEB_SEARCH" as const,
+          sourceRecordId: sourceRecordId ?? "",
+          index,
+        })),
+        criteria,
+        location,
+        signals,
+        remaining(),
+      );
+      return {
+        status: web.status,
+        candidates: eligible.flatMap(({ index }) =>
+        {
+          const candidate = saved[index];
+          return candidate === undefined ? [] : [candidate];
+        }),
+      };
+    }
+    catch
+    {
+      return { status: "UNAVAILABLE", candidates: [] };
+    }
   }
 }

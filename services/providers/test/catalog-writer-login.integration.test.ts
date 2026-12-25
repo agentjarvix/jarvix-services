@@ -4,16 +4,12 @@ import {
   type DatabaseEnvironment,
   startDatabaseEnvironment,
 } from "../persistence/postgresql/support/database-environment.ts";
-import { WebProviderPromoter } from "../src/application/providers/web-provider-promotion.ts";
-import type { ProviderHistoryScope } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
-import { PostgreSqlWebCandidates } from "../src/infrastructure/postgresql/web-candidate/postgresql-web-candidates.ts";
+import { webProviderWriteRequest } from "../src/application/providers/web-provider-write.ts";
 import {
   type ElasticsearchEnvironment,
   startElasticsearchEnvironment,
 } from "./support/elasticsearch-environment.ts";
 import { createProviderSourceFixture } from "./support/provider-source-fixture.ts";
-
-const scope: ProviderHistoryScope = { applicationId: "app-1", tenantId: "tenant-a" };
 
 let database: DatabaseEnvironment;
 let elasticsearch: ElasticsearchEnvironment;
@@ -38,7 +34,7 @@ afterAll(async () =>
   await elasticsearch.stop();
 }, 300000);
 
-it("writes a promoted Provider's keys with the catalog writer login, which holds nothing else", async () =>
+it("writes a web Provider's keys with the catalog writer login, which holds nothing else", async () =>
 {
   const { repository, writer } = createProviderSourceFixture(
     catalogWriter,
@@ -47,15 +43,16 @@ it("writes a promoted Provider's keys with the catalog writer login, which holds
     elasticsearch.indexPrefix,
   );
   await repository.initialize();
-  const candidates = new PostgreSqlWebCandidates(runtime, 3600);
-  const [id] = await candidates.keep(scope, [{
+  const [written] = await writer.write([webProviderWriteRequest({
     url: "https://writer.example/contato",
     phone: "+5545999997777",
     title: "Writer Login",
-    excerpt: "Encanador",
-  }]);
-  if (id === undefined) throw new Error("Expected an id");
-  const provider = await new WebProviderPromoter(candidates, writer).promote(scope, { id });
+    city: "Foz do Iguaçu",
+    description: "Encanador",
+    observedAt: "2026-12-24T10:00:00.000Z",
+  })]);
+  if (written === undefined || !("provider" in written)) throw new Error("Expected a Provider");
+  const provider = written.provider;
   const keys = await catalogWriter.query("SELECT key FROM public.provider_key WHERE provider_id = $1", [
     provider.providerId,
   ]);
@@ -69,7 +66,6 @@ it("cannot read or write the pipeline, Mastra's or any other table, and cannot c
     "INSERT INTO ingestion.pipeline_state DEFAULT VALUES",
     "DELETE FROM ingestion.pipeline_configuration",
     "SELECT * FROM mastra.mastra_workflow_snapshot",
-    "SELECT * FROM public.web_candidate",
     "SELECT * FROM public.provider_history",
     "SELECT * FROM public.google_places_quota_reservation",
     "CREATE TABLE public.not_allowed (id int)",
