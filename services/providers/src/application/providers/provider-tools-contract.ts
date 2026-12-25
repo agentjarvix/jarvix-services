@@ -9,6 +9,8 @@ export interface ProviderToolCaller
   readonly tenantId: string;
   readonly personId?: string;
   readonly groupId?: string;
+  /** The Groups the person belongs to, as the application last told; a personal search weighs their history too. */
+  readonly personGroupIds?: readonly string[];
   /** The work (Case) of the call, when the Runtime says it is a work run; information that scopes a search, never authority. */
   readonly work?: string;
 }

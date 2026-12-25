@@ -68,6 +68,7 @@ export class ProviderTools implements IProviderTools
         scope: { applicationId: caller.applicationId, tenantId: caller.tenantId },
         requester: { kind: "PERSON", id: caller.personId },
         groupId: caller.groupId ?? null,
+        ...(caller.personGroupIds === undefined ? {} : { requesterGroupIds: caller.personGroupIds }),
         ...(caller.work === undefined ? {} : { workReference: caller.work }),
       },
       deadline: Date.now() + this.configuration.searchTimeoutMs,

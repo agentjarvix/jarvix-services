@@ -55,18 +55,19 @@ function fixture(regions: readonly CityRegion[])
   };
   const write = vi.fn<ProviderSearchDependencies["live"]["writer"]["write"]>();
   const readRegions = vi.fn<ICities["readRegions"]>().mockResolvedValue(regions);
+  const historyRead = vi.fn<IProviderHistoryRepository["read"]>().mockResolvedValue({
+    contributions: new Map(),
+    anonymous: new Map(),
+    closedProviderIds: [closedProviderId],
+    refusedProviderIds: [],
+  });
   const history: IProviderHistoryRepository = {
     record: vi.fn(),
     erasePerson: vi.fn(),
     eraseGroup: vi.fn(),
     setPreference: vi.fn(),
     preferences: vi.fn().mockResolvedValue({ preferredProviderIds: [], avoidedProviderIds: [] }),
-    read: vi.fn().mockResolvedValue({
-      contributions: new Map(),
-      anonymous: new Map(),
-      closedProviderIds: [closedProviderId],
-      refusedProviderIds: [],
-    }),
+    read: historyRead,
   };
   const info = vi.fn();
   const warn = vi.fn();
@@ -133,8 +134,25 @@ function fixture(regions: readonly CityRegion[])
     filterOutcome,
     write,
     catalog,
+    historyRead,
   };
 }
+
+it("gives the history read the Groups the requester belongs to, for a personal Case", async () =>
+{
+  const { service, request, historyRead } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  await service.execute({
+    ...request,
+    audience: { ...request.audience, requesterGroupIds: ["group-a", "group-b"] },
+  });
+  expect(historyRead).toHaveBeenCalledWith(
+    request.audience.scope,
+    request.audience.requester,
+    null,
+    null,
+    ["group-a", "group-b"],
+  );
+});
 
 it("reads the cities in one call, searches with the audience's signals and returns the web pages with the result", async () =>
 {

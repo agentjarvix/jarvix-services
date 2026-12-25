@@ -205,6 +205,37 @@ describe("Provider history", () =>
     ).rejects.toThrow();
   });
 
+  it("weighs the history of every Group the requester belongs to in a personal Case, and only that Group's in a Group's Case", async () =>
+  {
+    const own: ProviderHistoryScope = { applicationId: "app-groups", tenantId: "tenant-groups" };
+    const teamA: ProviderCaseOwner = { kind: "GROUP", id: "group-a" };
+    const teamB: ProviderCaseOwner = { kind: "GROUP", id: "group-b" };
+    await history.record(own, {
+      caseReference: "case-a",
+      providerId: provider,
+      owner: teamA,
+      result: "RESOLVED",
+    });
+    await history.record(own, {
+      caseReference: "case-b",
+      providerId: other,
+      owner: teamB,
+      result: "RESOLVED",
+    });
+    const personal = await history.read(own, ana, null, "case-p", ["group-a"]);
+    expect(personal.contributions.has(provider)).toBe(true);
+    expect(personal.contributions.has(other)).toBe(false);
+    // What the audience's own Cases did is not counted again as the anonymous balance of others.
+    expect(personal.anonymous.get(provider)).toBeUndefined();
+    expect(personal.anonymous.get(other)?.resolved).toBe(1);
+    // Told of no Group, a personal Case weighs only the person's own.
+    expect((await history.read(own, ana, null, "case-p")).contributions.has(provider)).toBe(false);
+    // A Group's Case weighs that Group alone, however many the requester belongs to.
+    const inA = await history.read(own, ana, "group-a", "case-a", ["group-a", "group-b"]);
+    expect(inA.contributions.has(provider)).toBe(true);
+    expect(inA.contributions.has(other)).toBe(false);
+  });
+
   it("erases a person's rows and preferences and leaves everyone else's", async () =>
   {
     await history.erasePerson(mine, ana.id);

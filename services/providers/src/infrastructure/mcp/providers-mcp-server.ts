@@ -97,6 +97,7 @@ async function answer(
       tenantId: caller.tenantId,
       ...(caller.personId === undefined ? {} : { personId: caller.personId }),
       ...(caller.groupId === undefined ? {} : { groupId: caller.groupId }),
+      ...(caller.personGroupIds === undefined ? {} : { personGroupIds: caller.personGroupIds }),
       ...(caller.workId === undefined ? {} : { work: caller.workId }),
     },
     dependencies.tools,

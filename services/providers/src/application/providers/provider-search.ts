@@ -38,6 +38,11 @@ export interface ProviderSearchAudience
   readonly scope: ProviderHistoryScope;
   readonly requester: ProviderCaseOwner;
   readonly groupId: string | null;
+  /**
+   * The Groups the requester belongs to, as the application last told. In a personal Case (no `groupId`) the history of
+   * those Groups weighs too, as in Jarvix; in a Group's Case only that Group's does.
+   */
+  readonly requesterGroupIds?: readonly string[];
   /** The work this search is for: a Provider that refused that work is left out of it, and of no other. */
   readonly workReference?: string;
 }
@@ -243,6 +248,7 @@ export class ProviderSearch
         audience.requester,
         audience.groupId,
         audience.workReference ?? null,
+        audience.requesterGroupIds ?? [],
       ),
     ]);
     const providerIds = [...new Set([...read.contributions.keys(), ...read.anonymous.keys()])];

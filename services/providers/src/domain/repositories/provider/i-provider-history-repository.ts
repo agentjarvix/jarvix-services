@@ -50,12 +50,17 @@ export interface ProviderHistoryRead
 export interface IProviderHistoryRepository
 {
   record(scope: ProviderHistoryScope, entry: ProviderHistoryEntry): Promise<void>;
-  /** The history of the requester's own Cases and the Group's, with the anonymous balance of every other Case. */
+  /**
+   * The history of the requester's own Cases and the Group's, with the anonymous balance of every other Case. In a
+   * personal Case (no `groupId`) it is the requester's own and that of every Group they belong to (`memberGroupIds`),
+   * as in Jarvix.
+   */
   read(
     scope: ProviderHistoryScope,
     requester: ProviderCaseOwner,
     groupId: string | null,
     workReference: string | null,
+    memberGroupIds?: readonly string[],
   ): Promise<ProviderHistoryRead>;
   setPreference(
     scope: ProviderHistoryScope,

@@ -66,6 +66,12 @@ interface PreferenceRecord
   readonly preference: "PREFER" | "AVOID" | null;
 }
 
+interface HistoryRead
+{
+  readonly groupId: string | null;
+  readonly memberGroupIds: readonly string[];
+}
+const historyReads: HistoryRead[] = [];
 const searches: SearchRecord[] = [];
 const preferences: PreferenceRecord[] = [];
 const sizes: ToolResultSize[] = [];
@@ -112,10 +118,11 @@ beforeAll(async () =>
     },
     history: {
       ...history,
-      read: (readScope, requester, groupId, workReference) =>
+      read: (readScope, requester, groupId, workReference, memberGroupIds) =>
       {
         scope = readScope;
-        return history.read(readScope, requester, groupId, workReference);
+        historyReads.push({ groupId, memberGroupIds: memberGroupIds ?? [] });
+        return history.read(readScope, requester, groupId, workReference, memberGroupIds);
       },
     },
     live: {
@@ -384,6 +391,23 @@ it("leaves a Provider that refused a work out of that work's searches only, the 
   await callSearch({ ...viaRuntime, "x-jarvix-work": otherWork });
   await callSearch(viaRuntime);
   expect(searches.map(({ avoided }) => avoided.includes(refusedProvider))).toEqual([true, false, false]);
+});
+
+it("reads the history of the groups the call's x-jarvix-person-groups header names, beside the one x-jarvix-group names", async () =>
+{
+  historyReads.length = 0;
+  await callSearch({ ...viaRuntime, "x-jarvix-person-groups": "group-a,group-b" });
+  await callSearch({
+    ...viaRuntime,
+    "x-jarvix-group": "group-a",
+    "x-jarvix-person-groups": "group-a,group-b",
+  });
+  await callSearch(viaRuntime);
+  expect(historyReads).toEqual([
+    { groupId: null, memberGroupIds: ["group-a", "group-b"] },
+    { groupId: "group-a", memberGroupIds: ["group-a", "group-b"] },
+    { groupId: null, memberGroupIds: [] },
+  ]);
 });
 
 async function toolsOn(path: URL, headers: Record<string, string>): Promise<string[]>

@@ -112,16 +112,19 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     requester: ProviderCaseOwner,
     groupId: string | null,
     workReference: string | null,
+    memberGroupIds: readonly string[] = [],
   ): Promise<ProviderHistoryRead>
   {
+    // A Group's Case weighs that Group; a personal one, every Group the requester belongs to.
+    const audienceGroupIds = groupId === null ? [...memberGroupIds] : [groupId];
     return this.inScope(scope, async (client) =>
     {
       const own = await client.query<HistoryRow>(
         `SELECT provider_id, result, selected, contact_replied, contact_first_reply_minutes, contact_outcome,
              case_reference
            FROM public.provider_history
-           WHERE (person_id = $1 AND $2 = 'PERSON') OR ($2 = 'GROUP' AND group_id = $1) OR group_id = $3`,
-        [requester.id, requester.kind, groupId],
+           WHERE (person_id = $1 AND $2 = 'PERSON') OR ($2 = 'GROUP' AND group_id = $1) OR group_id = ANY($3::text[])`,
+        [requester.id, requester.kind, audienceGroupIds],
       );
       const contributions = new Map<string, ProviderCaseHistoryContribution[]>();
       const refused = new Set<string>();
@@ -147,10 +150,10 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
         }
       }
       const anonymous = await client.query<AnonymousRow>(
-        "SELECT provider_id, resolved, failed, closed FROM public.provider_anonymous_history($1, $2)",
+        "SELECT provider_id, resolved, failed, closed FROM public.provider_anonymous_history($1, $2::text[])",
         [
           requester.kind === "PERSON" ? requester.id : null,
-          groupId ?? (requester.kind === "GROUP" ? requester.id : null),
+          requester.kind === "GROUP" ? [requester.id, ...audienceGroupIds] : audienceGroupIds,
         ],
       );
       const balances = new Map<string, ProviderAnonymousCaseHistory>();
