@@ -142,8 +142,8 @@ runtime of the current Jarvix. The contract is implemented there in `sdks/typesc
 - When the Region yields no suitable Provider, the Agent asks the person whether
   to search the neighboring cities and broadens only after they agree. An
   explicit request for the neighboring cities right after a search reply also
-  counts as agreement. Geography is never broadened without that agreement. Broadening searches the catalog in the
-  neighboring cities; Places and the web stay on the Case's city.
+  counts as agreement. Geography is never broadened without that agreement. The search still
+  names the Case's city, and accepts candidates of the neighboring cities from every source.
 - Neighboring cities are those sharing a stretch of border with the Region; a
   single touching point does not count. A city without a known boundary has no
   inferred neighbors: the Agent says it could not broaden, and the person may name
@@ -186,8 +186,9 @@ Hits are ordered by:
    address only;
 3. Jarvix's history with the Provider, among Providers equal on the preceding
    criteria: the outcomes recorded in Cases (resolved or failed with it, chosen by
-   users) and whether the Provider replied when Jarvix contacted it, plus the
-   imported community recommendations for or against it;
+   users) and whether the Provider replied when Jarvix contacted it. The community
+   recommendations for or against it enter here once they are imported, which nothing does
+   today;
 4. explicit preference: when the preceding criteria are equal, a Provider the
    requester or the Case's Group prefers ranks first.
 
@@ -207,7 +208,8 @@ Hits are ordered by:
 - A short history weighs little. A bad history lowers a Provider but never
   excludes it; only avoidance and a business recorded as closed or a number
   recorded as not the Provider's ([Provider Contact](../../jarvix-assistant/docs/product/provider-contact.spec.md))
-  do.
+  do. A company whose registration in the Receita is not active stays in the catalog and out of
+  the search, as in the current Jarvix.
 - This order ranks the catalog. Candidates from live sources, Google Places and
   the web, have no catalog score and keep their own evidence, such as Places
   stars; there is no single numeric scale across sources. A candidate found in
@@ -270,10 +272,12 @@ Group, the private Conversation otherwise.
 
 ## Canonical Providers
 
-There is no PostgreSQL Provider identity registry.
+The Providers are in Elasticsearch. PostgreSQL keeps only which Provider has each phone and
+each source's identifier, so that two writers never create the same Provider twice, as in the
+current Jarvix.
 
-- Alias `jarvix-providers`, physical index `jarvix-providers-v1`, with no
-  environment segment in the name.
+- Alias `providers`, physical index `providers-v1`, with an optional prefix that the
+  installation sets.
 - Each Provider uses a Jarvix UUIDv7 `providerId` as the Elasticsearch `_id`.
   CNPJ is optional; Providers from other sources may have none.
 - Source identifiers are kept in `identifiers` as system/value pairs, and
@@ -312,8 +316,8 @@ There is no PostgreSQL Provider identity registry.
 Every search also searches Google Places, and gets candidates with a phone that can be
 contacted. Places is not ingested. It is searched on demand.
 
-- **When:** every Provider search consults Places, as a Case read tool beside
-  `provider_search`, within the monthly quota, as
+- **When:** every Provider search consults Places, inside `provider_search`, within the
+  monthly quota, as
   [Sources and order](#sources-and-order) defines.
 - **Where:** the search is restricted to the Case's city, under the Provider Search
   geography rules; it is never silently broadened. Google accepts only a rectangle,
@@ -329,7 +333,8 @@ contacted. Places is not ingested. It is searched on demand.
   next month and the Agent continues by other means; it never pays for usage.
 - **What it returns:** for each place, its place ID, name, phone, rating, number of
   ratings, address and operating status. No reviews, photos or other content. A
-  permanently closed place or one without a phone is not returned.
+  permanently closed place or one without a phone is not returned. The Agent sees the name, the
+  rating and the number of ratings; the rest is used by the code.
 - **Order:** Places candidates keep the order Google returns. Their rating and
   number of ratings stay in the result for the Agent to weigh, and are not saved to
   the Provider.

@@ -17,7 +17,8 @@ The rules that all the services share, such as access and tenants, are in
 
 - Reminders come here as they were built in the current Jarvix. Runtime reminds someone
   only when this capability is turned on for it.
-- Routines, such as a summary every Monday, belong to the reminders service.
+- Routines, such as a summary every Monday, belong to the reminders service, and come after
+  day 0. The daily summary is not one of them, and is ready from day 0.
 
 ## What the current Jarvix does
 
