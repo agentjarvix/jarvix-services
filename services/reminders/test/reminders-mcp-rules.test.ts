@@ -20,7 +20,7 @@ function person(headers: Record<string, string> = {}): Caller
 {
   return {
     access: "access-of-app-a",
-    headers: { "x-envoy-tenant": `t-${randomUUID()}`, "x-envoy-person": "person-1", ...headers },
+    headers: { "x-jarvix-tenant": `t-${randomUUID()}`, "x-jarvix-person": "person-1", ...headers },
   };
 }
 
@@ -119,7 +119,7 @@ it("refuses a list by its id and a new list in the same call, a list that is not
 
 it("keeps a subtask only under a Reminder of the caller, and a case and an assignee as given (REM-004, REM-043)", async () =>
 {
-  const caller = person({ "x-envoy-group": "group-1" });
+  const caller = person({ "x-jarvix-group": "group-1" });
   const parent = await save(caller, { title: "Mudança" });
   const caseId = randomUUID();
   const sub = await call(
@@ -313,7 +313,7 @@ it("updates the Reminder it is given by id, so the same task said again leaves o
 
 it("gives each found Reminder its list, its owner and its assignee, filtered by list and status (REM-032, REM-035)", async () =>
 {
-  const caller = person({ "x-envoy-group": "group-1" });
+  const caller = person({ "x-jarvix-group": "group-1" });
   const mine = await save(caller, { newListName: "Compras", title: "Leite", assigneeId: "person-2" });
   await save(caller, { newListName: "Casa", title: "Lâmpada" });
   const bought = await save(caller, { newListName: "Compras", title: "Pão" });
@@ -335,7 +335,7 @@ it("gives each found Reminder its list, its owner and its assignee, filtered by 
 
 it("creates the group's list for an offer only when the offer is made, and in a person's own conversation offers nothing and creates nothing (REM-039)", async () =>
 {
-  const group = person({ "x-envoy-group": "group-1" });
+  const group = person({ "x-jarvix-group": "group-1" });
   const own = person();
   const offer = { sourceMessageId: "m-1", title: "Voltar ao lead", status: null, listName: "Pendências" };
   expect((await call(own, "offer_reminder", offer, OfferedSchema)).offered).toBe(false);
@@ -399,11 +399,11 @@ it("fires the alerts that wait for whom the caller talked with, once each, only 
   harness.store.waitingTalk.push({ recipientId: "person-1", personId: "person-9", alert });
   const caller = person();
   const talked = { talkedPersonId: "person-9", talkedProviderId: null };
-  const other = { ...caller, headers: { ...caller.headers, "x-envoy-person": "person-2" } };
+  const other = { ...caller, headers: { ...caller.headers, "x-jarvix-person": "person-2" } };
   expect((await call(other, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([]);
   expect(await call(caller, "fire_talk_alerts", talked, FiredSchema)).toEqual({ fired: [alert] });
   expect((await call(caller, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([]);
-  const nobody: Caller = { access: caller.access, headers: { "x-envoy-tenant": "t-nobody" } };
+  const nobody: Caller = { access: caller.access, headers: { "x-jarvix-tenant": "t-nobody" } };
   expect((await call(nobody, "fire_talk_alerts", talked, FiredSchema)).refused).toEqual(expect.any(String));
   const client = await (await import("./support/mcp-harness.ts")).connect(harness, caller, "APPLICATION");
   try
@@ -444,15 +444,15 @@ it("assigns a group's Reminder only to a member of that group, and a personal on
   const group = (members: string): Caller => ({
     access: "access-of-app-a",
     headers: {
-      "x-envoy-tenant": tenant,
-      "x-envoy-person": "person-1",
-      "x-envoy-group": "group-1",
-      "x-envoy-group-members": members,
+      "x-jarvix-tenant": tenant,
+      "x-jarvix-person": "person-1",
+      "x-jarvix-group": "group-1",
+      "x-jarvix-group-members": members,
     },
   });
   const personal: Caller = {
     access: "access-of-app-a",
-    headers: { "x-envoy-tenant": tenant, "x-envoy-person": "person-1" },
+    headers: { "x-jarvix-tenant": tenant, "x-jarvix-person": "person-1" },
   };
   const refusedPersonal = await save(personal, { title: "Pessoal", assigneeId: "person-2" });
   expect(refusedPersonal.saved).toBe(false);
@@ -491,10 +491,10 @@ it("notifies a new assignee other than the speaker once, and nobody when the ass
   const group: Caller = {
     access: "access-of-app-a",
     headers: {
-      "x-envoy-tenant": tenant,
-      "x-envoy-person": "person-1",
-      "x-envoy-group": "group-1",
-      "x-envoy-group-members": "person-1,person-2",
+      "x-jarvix-tenant": tenant,
+      "x-jarvix-person": "person-1",
+      "x-jarvix-group": "group-1",
+      "x-jarvix-group-members": "person-1,person-2",
     },
   };
   const own = await save(group, { title: "Minha", assigneeId: "person-1" });
@@ -518,10 +518,10 @@ it("in a group, fires every waiting member except the talker, and without the gr
   const group: Caller = {
     access: "access-of-app-a",
     headers: {
-      "x-envoy-tenant": tenant,
-      "x-envoy-person": "person-1",
-      "x-envoy-group": "group-1",
-      "x-envoy-group-members": "person-1,person-2,person-3",
+      "x-jarvix-tenant": tenant,
+      "x-jarvix-person": "person-1",
+      "x-jarvix-group": "group-1",
+      "x-jarvix-group-members": "person-1,person-2,person-3",
     },
   };
   const alertOf = (title: string) => ({
@@ -541,7 +541,7 @@ it("in a group, fires every waiting member except the talker, and without the gr
   const talked = { talkedPersonId: "person-1", talkedProviderId: null };
   const direct: Caller = {
     access: group.access,
-    headers: { "x-envoy-tenant": tenant, "x-envoy-person": "person-2" },
+    headers: { "x-jarvix-tenant": tenant, "x-jarvix-person": "person-2" },
   };
   expect((await call(direct, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([second]);
   harness.store.waitingTalk.push({ recipientId: "person-2", personId: "person-1", alert: second });
@@ -554,10 +554,10 @@ it("in a group's work, a provider talking fires every waiting member, and withou
   const group: Caller = {
     access: "access-of-app-a",
     headers: {
-      "x-envoy-tenant": tenant,
-      "x-envoy-person": "person-1",
-      "x-envoy-group": "group-1",
-      "x-envoy-group-members": "person-1,person-2,person-3",
+      "x-jarvix-tenant": tenant,
+      "x-jarvix-person": "person-1",
+      "x-jarvix-group": "group-1",
+      "x-jarvix-group-members": "person-1,person-2,person-3",
     },
   };
   const alertOf = (title: string) => ({
@@ -576,7 +576,7 @@ it("in a group's work, a provider talking fires every waiting member, and withou
   const talked = { talkedPersonId: null, talkedProviderId: "provider-7" };
   const direct: Caller = {
     access: group.access,
-    headers: { "x-envoy-tenant": tenant, "x-envoy-person": "person-2" },
+    headers: { "x-jarvix-tenant": tenant, "x-jarvix-person": "person-2" },
   };
   expect((await call(direct, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([second]);
   harness.store.waitingTalk.push({

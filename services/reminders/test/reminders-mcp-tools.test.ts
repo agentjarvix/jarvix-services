@@ -7,7 +7,7 @@ import {
   type Caller,
   type McpHarness,
   startHarness,
-  throughEnvoy,
+  throughRuntime,
   tool as callTool,
 } from "./support/mcp-harness.ts";
 
@@ -49,12 +49,12 @@ const save = (caller: Caller, input: Record<string, unknown>) =>
   tool(caller, "save_reminder", { newListName: "Casa", ...input }, SavedSchema);
 const find = (caller: Caller) => tool(caller, "find_reminders", { status: "OPEN" }, ReminderListSchema);
 
-it("reads the same rows in a direct call and through Envoy", async () =>
+it("reads the same rows in a direct call and through the Runtime", async () =>
 {
   const saved = await save(appAPerson, { title: "Pagar o condomínio" });
   expect(saved.saved).toBe(true);
   const direct = await find(appAPerson);
-  const through = await find(throughEnvoy);
+  const through = await find(throughRuntime);
   expect(direct.reminders.map((item) => item.title)).toEqual(["Pagar o condomínio"]);
   expect(through).toEqual(direct);
 });
@@ -104,18 +104,18 @@ it("keeps a group's lists apart from the person's own, and runs shape nothing", 
   await save(appAGroup, { title: "Do grupo" });
   expect((await find(appAGroup)).reminders.map((item) => item.title)).toEqual(["Do grupo"]);
   expect((await find(appAPerson)).reminders.map((item) => item.title)).not.toContain("Do grupo");
-  // The run is information: a call through Envoy for a capture run deletes as well as any other.
-  const mine = (await find(throughEnvoy)).reminders[0];
+  // The run is information: a call through the Runtime for a capture run deletes as well as any other.
+  const mine = (await find(throughRuntime)).reminders[0];
   if (mine === undefined) throw new Error("The reminder is missing");
   expect(
-    await tool(throughEnvoy, "delete_reminder", { reminderId: mine.id }, DeletedSchema),
+    await tool(throughRuntime, "delete_reminder", { reminderId: mine.id }, DeletedSchema),
   )
     .toMatchObject({ deleted: true });
 });
 
 it("refuses a call on nobody's behalf, and an alert that is already past", async () =>
 {
-  const nobody: Caller = { access: "access-of-app-a", headers: { "x-envoy-tenant": "t-1" } };
+  const nobody: Caller = { access: "access-of-app-a", headers: { "x-jarvix-tenant": "t-1" } };
   expect(await save(nobody, { title: "Sem pessoa" })).toMatchObject({ saved: false });
   const past = await save(appAPerson, {
     title: "Passado",
@@ -130,7 +130,7 @@ it("returns at most 50 open reminders and logs the cut and each size, never the 
 {
   const crowded: Caller = {
     access: "access-of-app-a",
-    headers: { "x-envoy-tenant": "t-crowded", "x-envoy-person": "person-9" },
+    headers: { "x-jarvix-tenant": "t-crowded", "x-jarvix-person": "person-9" },
   };
   for (let index = 0; index < 52; index += 1) await save(crowded, { title: `Item ${String(index)}` });
   harness.logged.length = 0;

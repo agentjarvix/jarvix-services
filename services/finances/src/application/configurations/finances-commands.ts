@@ -1,4 +1,4 @@
-import { createAccessVerifier } from "@jarvix/sdk/access";
+import { createAccessVerifier } from "@agentjarvix/sdk/access";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
 import pino from "pino";
@@ -29,7 +29,7 @@ function positiveInteger(name: string, fallback: number): number
 }
 
 /**
- * Answers the MCP door at /mcp for Envoy and at /mcp/application for the applications, as a process of its own. It checks
+ * Answers the MCP door at /mcp for the Runtime and at /mcp/application for the applications, as a process of its own. It checks
  * each access against the provider's keys. It runs until it is stopped.
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>

@@ -1,4 +1,4 @@
-import type { OvertureAsset } from "@jarvix/sdk/overture";
+import type { OvertureAsset } from "@agentjarvix/sdk/overture";
 import { parquetMetadataAsync, type SchemaElement } from "hyparquet";
 import { type ColumnSource, parquetWriteBuffer } from "hyparquet-writer";
 import { createHash } from "node:crypto";

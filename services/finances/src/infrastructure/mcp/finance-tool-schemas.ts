@@ -1,4 +1,4 @@
-import { McpFileSchema } from "@jarvix/sdk/mcp";
+import { McpFileSchema } from "@agentjarvix/sdk/mcp";
 import { z } from "zod";
 import {
   AccountViewSchema,
@@ -71,7 +71,7 @@ export const SaveTransactionInputSchema = z.strictObject({
     "DRAFT while the accounts are unsure: it counts in no balance. RECORDED once it happened: it counts. SCHEDULED for a bill with a due date: it counts when paid.",
   ),
   reminderId: z.string().min(1).max(200).nullable().optional().describe(
-    "The id of the Reminder made for a scheduled bill, once Envoy made it.",
+    "The id of the Reminder made for a scheduled bill, once the Runtime made it.",
   ),
 });
 

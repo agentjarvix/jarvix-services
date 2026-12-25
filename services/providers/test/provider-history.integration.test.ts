@@ -80,26 +80,26 @@ describe("Provider history", () =>
     expect(raw.rows).toEqual([{ rows: 0 }]);
   });
 
-  it("gives a direct application and the same one through Envoy the same rows", async () =>
+  it("gives a direct application and the same one through the Runtime the same rows", async () =>
   {
     // Both reach the service with the application's own ids, so both name the same application, tenant and person.
     const direct: ProviderHistoryScope = { applicationId: "app-3", tenantId: "tenant-z" };
-    const throughEnvoy: ProviderHistoryScope = { applicationId: "app-3", tenantId: "tenant-z" };
+    const throughRuntime: ProviderHistoryScope = { applicationId: "app-3", tenantId: "tenant-z" };
     await history.record(direct, {
       caseReference: "case-9",
       providerId: provider,
       owner: bia,
       result: "RESOLVED",
     });
-    await history.record(throughEnvoy, {
+    await history.record(throughRuntime, {
       caseReference: "case-9",
       providerId: provider,
       owner: bia,
       contact: { replied: true },
     });
     const viaDirect = await history.read(direct, bia, null, "case-9");
-    const viaEnvoy = await history.read(throughEnvoy, bia, null, "case-9");
-    expect(viaEnvoy.contributions).toEqual(viaDirect.contributions);
+    const viaRuntime = await history.read(throughRuntime, bia, null, "case-9");
+    expect(viaRuntime.contributions).toEqual(viaDirect.contributions);
     expect(viaDirect.contributions.get(provider)).toEqual([{
       outcome: { result: "RESOLVED" },
       selected: false,

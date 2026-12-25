@@ -1,4 +1,4 @@
-import { compareOvertureReleases } from "@jarvix/sdk/overture";
+import { compareOvertureReleases } from "@agentjarvix/sdk/overture";
 import { z } from "zod";
 import { CityBoundaryRevisionSchema } from "../../domain/repositories/cities/i-cities.ts";
 import { OvertureLoadProfileSchema } from "../../domain/repositories/provider/overture-load-profile.ts";

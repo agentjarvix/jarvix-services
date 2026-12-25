@@ -2,11 +2,11 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ReminderToolDependencies } from "./reminder-tools.ts";
 import type { ReminderAudience } from "./reminders-audience.ts";
 
-/** A resource is at most this many characters, so that what Envoy puts in a run never grows without bound. */
+/** A resource is at most this many characters, so that what the Runtime puts in a run never grows without bound. */
 const maximumResourceCharacters = 32_000;
 /** As many open reminders as a query returns. */
 const maximumOpenItems = 50;
-const runs = { "envoy/runs": ["CAPTURE"] };
+const runs = { "jarvix/runs": ["CAPTURE"] };
 
 /** What a resource says, cut from the end until its text fits, and marked when it was cut. */
 function fitted(key: string, items: readonly unknown[]): string

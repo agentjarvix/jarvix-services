@@ -7,7 +7,7 @@ import {
   connect,
   type McpHarness,
   startHarness,
-  throughEnvoy,
+  throughRuntime,
   tool,
 } from "./support/mcp-harness.ts";
 
@@ -66,7 +66,7 @@ const save = (caller: typeof appAPerson, title: string) =>
 
 it("lists both resources for the capture run, as JSON, with the same access as a tool call", async () =>
 {
-  const client = await connect(harness, throughEnvoy);
+  const client = await connect(harness, throughRuntime);
   try
   {
     const { resources } = await client.listResources();
@@ -77,7 +77,7 @@ it("lists both resources for the capture run, as JSON, with the same access as a
     for (const resource of resources)
     {
       expect(resource.mimeType).toBe("application/json");
-      expect(resource._meta).toEqual({ "envoy/runs": ["CAPTURE"] });
+      expect(resource._meta).toEqual({ "jarvix/runs": ["CAPTURE"] });
     }
   }
   finally
@@ -96,7 +96,7 @@ it("reads the caller's open reminders and lists, and only theirs", async () =>
     (await readResource(appAGroup, "reminders://open_items", ItemsSchema)).items.map((item) => item.title),
   )
     .toEqual(["Do grupo"]);
-  expect((await readResource(throughEnvoy, "reminders://open_items", ItemsSchema)).items).toEqual(
+  expect((await readResource(throughRuntime, "reminders://open_items", ItemsSchema)).items).toEqual(
     personal.items,
   );
   expect((await readResource(appBSameIds, "reminders://open_items", ItemsSchema)).items).toEqual([]);
@@ -126,7 +126,7 @@ it("keeps what it reads within 32,000 characters and marks it when it cut", asyn
 {
   const crowded = {
     access: "access-of-app-a",
-    headers: { "x-envoy-tenant": "t-big", "x-envoy-person": "person-9" },
+    headers: { "x-jarvix-tenant": "t-big", "x-jarvix-person": "person-9" },
   };
   const long = "x".repeat(2000);
   for (let index = 0; index < 30; index += 1) await save(crowded, `${String(index)} ${long}`);

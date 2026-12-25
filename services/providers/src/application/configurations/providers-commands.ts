@@ -1,4 +1,4 @@
-import { createAccessVerifier } from "@jarvix/sdk/access";
+import { createAccessVerifier } from "@agentjarvix/sdk/access";
 import pg from "pg";
 import pino from "pino";
 import { ElasticsearchProviderRepository } from "../../infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";

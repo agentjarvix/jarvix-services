@@ -9,7 +9,7 @@ import { type CitiesDoorEntry, createCitiesDoor } from "../src/infrastructure/mc
 
 const issuer = "https://access.example/realms/jarvix";
 const audience = "cities";
-const envoyClient = "envoy";
+const runtimeClient = "jarvix-runtime";
 const keyId = "test-key";
 
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;
@@ -91,7 +91,7 @@ beforeAll(async () =>
   door = createCitiesDoor(
     {
       access: { issuer, audience, jwksUri: `${jwksUrl}/jwks` },
-      trustedApplications: new Set([envoyClient]),
+      trustedApplications: new Set([runtimeClient]),
     },
     {
       server: (caller) =>
@@ -116,24 +116,24 @@ afterAll(async () =>
 
 describe("the door of the cities service", () =>
 {
-  it("gives the same caller to a direct call and to a call through Envoy", async () =>
+  it("gives the same caller to a direct call and to a call through the Runtime", async () =>
   {
     const direct = await whoami({
       authorization: `Bearer ${await access("app-one")}`,
-      "x-envoy-tenant": "tenant-1",
-      "x-envoy-person": encodeURIComponent("pessoa João"),
+      "x-jarvix-tenant": "tenant-1",
+      "x-jarvix-person": encodeURIComponent("pessoa João"),
     });
-    const throughEnvoy = await whoami({
-      authorization: `Bearer ${await access(envoyClient)}`,
-      "x-envoy-application": "app-one",
-      "x-envoy-tenant": "tenant-1",
-      "x-envoy-person": encodeURIComponent("pessoa João"),
-      "x-envoy-run": "CAPTURE",
+    const throughRuntime = await whoami({
+      authorization: `Bearer ${await access(runtimeClient)}`,
+      "x-jarvix-application": "app-one",
+      "x-jarvix-tenant": "tenant-1",
+      "x-jarvix-person": encodeURIComponent("pessoa João"),
+      "x-jarvix-run": "CAPTURE",
     });
     expect(direct).toEqual({
       caller: { applicationId: "app-one", tenantId: "tenant-1", personId: "pessoa João" },
     });
-    expect(throughEnvoy).toEqual({
+    expect(throughRuntime).toEqual({
       caller: { applicationId: "app-one", tenantId: "tenant-1", personId: "pessoa João", run: "CAPTURE" },
     });
     expect(entries.at(-1)).toEqual({ status: 200, run: "CAPTURE" });
@@ -144,8 +144,8 @@ describe("the door of the cities service", () =>
     expect(
       await status({
         authorization: `Bearer ${await access("app-one")}`,
-        "x-envoy-application": "app-two",
-        "x-envoy-tenant": "tenant-1",
+        "x-jarvix-application": "app-two",
+        "x-jarvix-tenant": "tenant-1",
       }),
     ).toBe(403);
   });
@@ -154,16 +154,16 @@ describe("the door of the cities service", () =>
   {
     const authorization = `Bearer ${await access("app-one")}`;
     expect(await status({ authorization })).toBe(400);
-    expect(await status({ authorization, "x-envoy-tenant": "" })).toBe(400);
-    expect(await status({ authorization, "x-envoy-tenant": "t".repeat(201) })).toBe(400);
-    expect(await status({ authorization, "x-envoy-tenant": "%E0%A4%A" })).toBe(400);
-    expect(await status({ authorization, "x-envoy-tenant": "%20%20" })).toBe(400);
+    expect(await status({ authorization, "x-jarvix-tenant": "" })).toBe(400);
+    expect(await status({ authorization, "x-jarvix-tenant": "t".repeat(201) })).toBe(400);
+    expect(await status({ authorization, "x-jarvix-tenant": "%E0%A4%A" })).toBe(400);
+    expect(await status({ authorization, "x-jarvix-tenant": "%20%20" })).toBe(400);
   });
 
   it("refuses a call whose access is missing or not valid, before reading any header", async () =>
   {
-    expect(await status({ "x-envoy-tenant": "tenant-1" })).toBe(401);
-    expect(await status({ authorization: "Bearer not-an-access", "x-envoy-tenant": "tenant-1" })).toBe(401);
+    expect(await status({ "x-jarvix-tenant": "tenant-1" })).toBe(401);
+    expect(await status({ authorization: "Bearer not-an-access", "x-jarvix-tenant": "tenant-1" })).toBe(401);
   });
 
   it("answers only at /mcp", async () =>

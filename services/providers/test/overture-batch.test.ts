@@ -1,4 +1,4 @@
-import { OvertureImportError } from "@jarvix/sdk/overture";
+import { OvertureImportError } from "@agentjarvix/sdk/overture";
 import { Mastra } from "@mastra/core/mastra";
 import { InMemoryStore } from "@mastra/core/storage";
 import pino from "pino";

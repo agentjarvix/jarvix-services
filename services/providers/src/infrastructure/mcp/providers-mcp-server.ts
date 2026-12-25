@@ -6,7 +6,7 @@ import {
   CallerRefused,
   readServiceCaller,
   type ServiceCaller,
-} from "@jarvix/sdk/access";
+} from "@agentjarvix/sdk/access";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -28,7 +28,7 @@ export interface ProvidersMcpDependencies
   readonly log: ResultLog;
   /** Checks the access of a call and returns the application it was issued to. */
   readonly verifyAccess: AccessVerifier;
-  /** The applications trusted to name another one, as Envoy is: it calls for many applications. */
+  /** The applications trusted to name another one, as the Runtime is: it calls for many applications. */
   readonly trustedApplications: ReadonlySet<string>;
 }
 
@@ -47,7 +47,7 @@ function bearer(request: IncomingMessage): string
   return token;
 }
 
-/** For whom the call is made, from its verified access and Envoy-style headers; refusals carry their status. */
+/** For whom the call is made, from its verified access and Runtime-style headers; refusals carry their status. */
 async function callerOf(
   request: IncomingMessage,
   dependencies: ProvidersMcpDependencies,

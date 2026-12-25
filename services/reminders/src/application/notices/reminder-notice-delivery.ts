@@ -3,7 +3,7 @@ import {
   readWebhookSecrets,
   sendWebhook,
   type WebhookDelivery,
-} from "@jarvix/sdk/webhook";
+} from "@agentjarvix/sdk/webhook";
 import type {
   IReminderRepository,
   ReminderNotice,

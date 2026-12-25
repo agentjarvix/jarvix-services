@@ -6,7 +6,7 @@ import {
   OvertureImportError,
   positionValue,
   textValue,
-} from "@jarvix/sdk/overture";
+} from "@agentjarvix/sdk/overture";
 import { createHash } from "node:crypto";
 import {
   type OvertureAddress,

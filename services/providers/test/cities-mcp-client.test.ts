@@ -113,11 +113,11 @@ beforeAll(async () =>
       ...(request.headers.authorization === undefined
         ? {}
         : { authorization: request.headers.authorization }),
-      ...(typeof request.headers["x-envoy-application"] === "string"
-        ? { application: request.headers["x-envoy-application"] }
+      ...(typeof request.headers["x-jarvix-application"] === "string"
+        ? { application: request.headers["x-jarvix-application"] }
         : {}),
-      ...(typeof request.headers["x-envoy-tenant"] === "string"
-        ? { tenant: request.headers["x-envoy-tenant"] }
+      ...(typeof request.headers["x-jarvix-tenant"] === "string"
+        ? { tenant: request.headers["x-jarvix-tenant"] }
         : {}),
     });
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });

@@ -1,11 +1,11 @@
-import { type PostgreSqlOwnershipResult, withPostgreSqlOwnership } from "@jarvix/sdk/ownership";
+import { type PostgreSqlOwnershipResult, withPostgreSqlOwnership } from "@agentjarvix/sdk/ownership";
 import type pg from "pg";
 import { PipelineConfigurationSchema } from "../../application/configurations/pipeline-configuration.ts";
 export type {
   PostgreSqlOwnershipBusy as PipelineBusy,
   PostgreSqlOwnershipExecuted as PipelineExecuted,
   PostgreSqlOwnershipResult as PipelineOwnershipResult,
-} from "@jarvix/sdk/ownership";
+} from "@agentjarvix/sdk/ownership";
 
 /** Guard every native entry/recovery on a dedicated regional ownership pool. */
 export async function withPipelineOwnership<Result>(

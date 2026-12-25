@@ -85,8 +85,8 @@ export class CitiesMcpClient implements ICities
       const transport = new StreamableHTTPClientTransport(this.endpoint, {
         requestInit: {
           headers: {
-            "x-envoy-application": encodeURIComponent(this.identity.applicationId),
-            "x-envoy-tenant": encodeURIComponent(this.identity.tenantId),
+            "x-jarvix-application": encodeURIComponent(this.identity.applicationId),
+            "x-jarvix-tenant": encodeURIComponent(this.identity.tenantId),
           },
         },
         fetch: async (input, init) =>

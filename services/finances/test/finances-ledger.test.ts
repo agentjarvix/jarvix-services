@@ -36,7 +36,7 @@ afterAll(async () =>
   await harness.close();
 });
 
-const person = privateCall("person-1", { "x-envoy-person-groups": "company" });
+const person = privateCall("person-1", { "x-jarvix-person-groups": "company" });
 
 describe("criteria 1 and 2: where an expense goes, and when it counts", () =>
 {

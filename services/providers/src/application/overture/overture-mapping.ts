@@ -1,5 +1,5 @@
-import { OvertureImportError } from "@jarvix/sdk/overture";
-import { decodeRegionBoundary, regionBoundaryContains } from "@jarvix/sdk/region-boundary";
+import { OvertureImportError } from "@agentjarvix/sdk/overture";
+import { decodeRegionBoundary, regionBoundaryContains } from "@agentjarvix/sdk/region-boundary";
 import {
   type ProviderOrigin,
   type ProviderSource,

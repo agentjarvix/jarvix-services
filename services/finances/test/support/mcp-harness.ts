@@ -1,4 +1,4 @@
-import { AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
+import { AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { financesMcpHttpServer } from "../../src/infrastructure/mcp/finances-mcp-server.ts";
@@ -11,7 +11,7 @@ import { InMemoryReceiptStorage } from "./in-memory-receipt-storage.ts";
 const applicationOf = new Map<string, string>([
   ["access-of-app-a", "app-a"],
   ["access-of-app-b", "app-b"],
-  ["access-of-envoy", "envoy"],
+  ["access-of-jarvix-runtime", "jarvix-runtime"],
 ]);
 const verify: AccessVerifier = (access) =>
 {
@@ -28,25 +28,25 @@ export interface Caller
   readonly headers: Readonly<Record<string, string>>;
 }
 
-const tenant = { "x-envoy-tenant": "t-1" };
+const tenant = { "x-jarvix-tenant": "t-1" };
 
-/** A private conversation of a person, through Envoy, with the tenant's cashbook allowed or not. */
+/** A private conversation of a person, through the Runtime, with the tenant's cashbook allowed or not. */
 export function privateCall(personId: string, extra: Readonly<Record<string, string>> = {}): Caller
 {
   return {
-    access: "access-of-envoy",
-    headers: { "x-envoy-application": "app-a", ...tenant, "x-envoy-person": personId, ...extra },
+    access: "access-of-jarvix-runtime",
+    headers: { "x-jarvix-application": "app-a", ...tenant, "x-jarvix-person": personId, ...extra },
   };
 }
 
-/** A conversation of a group, through Envoy: the person speaks in it. */
+/** A conversation of a group, through the Runtime: the person speaks in it. */
 export function groupCall(
   personId: string,
   groupId: string,
   extra: Readonly<Record<string, string>> = {},
 ): Caller
 {
-  return privateCall(personId, { "x-envoy-group": groupId, ...extra });
+  return privateCall(personId, { "x-jarvix-group": groupId, ...extra });
 }
 
 /** The application itself, on nobody's behalf. */
@@ -77,7 +77,7 @@ export async function startHarness(fileLimitBytes: number = 25 * 1024 * 1024): P
   const harness: Clock = { now: new Date("2026-12-24T12:00:00Z") };
   const server = financesMcpHttpServer({
     verify,
-    trustedClients: new Set(["envoy"]),
+    trustedClients: new Set(["jarvix-runtime"]),
     log: (size) => logged.push(size),
     repository: store,
     storage,

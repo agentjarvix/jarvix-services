@@ -1,4 +1,4 @@
-import type { ServiceCaller } from "@jarvix/sdk/access";
+import type { ServiceCaller } from "@agentjarvix/sdk/access";
 import type {
   ReminderOwner,
   ReminderScope,

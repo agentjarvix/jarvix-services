@@ -1,4 +1,4 @@
-import { OvertureImportError } from "@jarvix/sdk/overture";
+import { OvertureImportError } from "@agentjarvix/sdk/overture";
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";

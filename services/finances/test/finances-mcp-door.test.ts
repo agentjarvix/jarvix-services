@@ -1,4 +1,4 @@
-import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
+import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { financesMcpHttpServer } from "../src/infrastructure/mcp/finances-mcp-server.ts";
 import { XlsxWriter } from "../src/infrastructure/spreadsheet/xlsx-writer.ts";
@@ -125,27 +125,27 @@ async function status(path: string, headers: Record<string, string>, url = harne
 
 it("refuses any other path, a missing or refused access, a foreign application and a header that cannot be read", async () =>
 {
-  expect(await status("/other", { authorization: "Bearer access-of-app-a", "x-envoy-tenant": "t-1" })).toBe(
+  expect(await status("/other", { authorization: "Bearer access-of-app-a", "x-jarvix-tenant": "t-1" })).toBe(
     404,
   );
   expect(
     await status("/mcp/application/more", {
       authorization: "Bearer access-of-app-a",
-      "x-envoy-tenant": "t-1",
+      "x-jarvix-tenant": "t-1",
     }),
   )
     .toBe(404);
-  expect(await status("/mcp", { "x-envoy-tenant": "t-1" })).toBe(401);
-  expect(await status("/mcp", { authorization: "Bearer unknown", "x-envoy-tenant": "t-1" })).toBe(401);
+  expect(await status("/mcp", { "x-jarvix-tenant": "t-1" })).toBe(401);
+  expect(await status("/mcp", { authorization: "Bearer unknown", "x-jarvix-tenant": "t-1" })).toBe(401);
   expect(
     await status("/mcp", {
       authorization: "Bearer access-of-app-a",
-      "x-envoy-application": "app-b",
-      "x-envoy-tenant": "t-1",
+      "x-jarvix-application": "app-b",
+      "x-jarvix-tenant": "t-1",
     }),
   ).toBe(403);
   expect(await status("/mcp", { authorization: "Bearer access-of-app-a" })).toBe(400);
-  expect(await status("/mcp", { authorization: "Bearer access-of-app-a", "x-envoy-tenant": "%E0%A4%A" }))
+  expect(await status("/mcp", { authorization: "Bearer access-of-app-a", "x-jarvix-tenant": "%E0%A4%A" }))
     .toBe(400);
 });
 
@@ -173,7 +173,7 @@ it("answers 503 when the provider's keys are unreadable", async () =>
     expect(
       await status(
         "/mcp",
-        { authorization: "Bearer keys-down", "x-envoy-tenant": "t-1" },
+        { authorization: "Bearer keys-down", "x-jarvix-tenant": "t-1" },
         new URL(`http://127.0.0.1:${String(address.port)}`),
       ),
     ).toBe(503);

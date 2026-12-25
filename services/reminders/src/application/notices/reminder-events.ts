@@ -1,5 +1,5 @@
-import { CapabilitySettingsSchema } from "@jarvix/sdk/contract";
-import { EventEnvelopeSchema } from "@jarvix/sdk/webhook";
+import { CapabilitySettingsSchema } from "@agentjarvix/sdk/contract";
+import { EventEnvelopeSchema } from "@agentjarvix/sdk/webhook";
 import { z } from "zod";
 import { ApplicationIdSchema } from "../../domain/services/reminder/application-id.ts";
 

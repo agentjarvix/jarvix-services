@@ -34,7 +34,7 @@ interface StoredBoundary
 
 const issuer = "https://access.example/realms/jarvix";
 const audience = "cities";
-const envoyClient = "envoy";
+const runtimeClient = "jarvix-runtime";
 const providersClient = "providers";
 const keyId = "test-key";
 const release = "2026-11-18.0";
@@ -160,7 +160,7 @@ beforeAll(async () =>
   door = createCitiesDoor(
     {
       access: { issuer, audience, jwksUri: `${jwksUrl}/jwks` },
-      trustedApplications: new Set([envoyClient]),
+      trustedApplications: new Set([runtimeClient]),
     },
     {
       server: () =>
@@ -182,7 +182,7 @@ afterAll(async () =>
   await Promise.all([close(door), close(jwksServer), owner?.destroy(), runtime?.destroy()]);
 });
 
-it("answers the providers client's calls, directly and through Envoy, from the real catalog", async () =>
+it("answers the providers client's calls, directly and through the Runtime, from the real catalog", async () =>
 {
   const database = ownerDatabase();
   const brazil = await database.insertInto("region").values({
@@ -205,17 +205,17 @@ it("answers the providers client's calls, directly and through Envoy, from the r
   if (stored === undefined) throw new Error("Expected the stored boundary");
   const direct = {
     authorization: `Bearer ${await access(providersClient)}`,
-    "x-envoy-application": encodeURIComponent(providersClient),
-    "x-envoy-tenant": encodeURIComponent("loader"),
+    "x-jarvix-application": encodeURIComponent(providersClient),
+    "x-jarvix-tenant": encodeURIComponent("loader"),
   };
-  const throughEnvoy = {
-    authorization: `Bearer ${await access(envoyClient)}`,
-    "x-envoy-application": encodeURIComponent(providersClient),
-    "x-envoy-tenant": encodeURIComponent("loader"),
-    "x-envoy-run": "CONVERSATION",
+  const throughRuntime = {
+    authorization: `Bearer ${await access(runtimeClient)}`,
+    "x-jarvix-application": encodeURIComponent(providersClient),
+    "x-jarvix-tenant": encodeURIComponent("loader"),
+    "x-jarvix-run": "CONVERSATION",
   };
 
-  for (const headers of [direct, throughEnvoy])
+  for (const headers of [direct, throughRuntime])
   {
     const regions = await call(headers, "read_regions", { ids: [city, unknown] });
     expect(regions).toEqual({
@@ -270,11 +270,11 @@ it("refuses a direct call that names another application, and a call without a t
   expect(
     await refused({
       authorization,
-      "x-envoy-application": "another-application",
-      "x-envoy-tenant": "loader",
+      "x-jarvix-application": "another-application",
+      "x-jarvix-tenant": "loader",
     }),
   )
     .toBe(403);
-  expect(await refused({ authorization, "x-envoy-application": providersClient })).toBe(400);
-  expect(await refused({ "x-envoy-application": providersClient, "x-envoy-tenant": "loader" })).toBe(401);
+  expect(await refused({ authorization, "x-jarvix-application": providersClient })).toBe(400);
+  expect(await refused({ "x-jarvix-application": providersClient, "x-jarvix-tenant": "loader" })).toBe(401);
 });

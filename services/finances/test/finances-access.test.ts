@@ -24,7 +24,7 @@ afterAll(async () =>
 });
 
 /** What a person's private call lists, with the groups they are in. */
-const inGroups = { "x-envoy-person-groups": "group-1" };
+const inGroups = { "x-jarvix-person-groups": "group-1" };
 
 describe("criterion 10: a group's cashbooks are visible to its members only, a person's to that person only", () =>
 {
@@ -50,7 +50,7 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
     expect((await cashbooksOf(harness, member)).map(({ id }) => id)).toContain(family.id);
     // Someone the call does not say is in the group, or says is in no group, does not see it.
     expect(
-      (await cashbooksOf(harness, privateCall("person-3", { "x-envoy-person-groups": "group-2" }))).map((
+      (await cashbooksOf(harness, privateCall("person-3", { "x-jarvix-person-groups": "group-2" }))).map((
         { id },
       ) => id),
     )
@@ -60,7 +60,7 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
       refusal(
         await call(
           harness,
-          privateCall("person-3", { "x-envoy-person-groups": "group-2" }),
+          privateCall("person-3", { "x-jarvix-person-groups": "group-2" }),
           "save_cashbook",
           {
             owner: "GROUP",
@@ -82,7 +82,7 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
     });
     const shared = await openedCashbook(
       harness,
-      privateCall("person-5", { "x-envoy-person-groups": "group-5" }),
+      privateCall("person-5", { "x-jarvix-person-groups": "group-5" }),
       {
         owner: "GROUP",
         groupId: "group-5",
@@ -90,7 +90,7 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
         currency: "BRL",
       },
     );
-    const inTheGroup = groupCall("person-5", "group-5", { "x-envoy-group-members": "person-5,person-6" });
+    const inTheGroup = groupCall("person-5", "group-5", { "x-jarvix-group-members": "person-5,person-6" });
     const opened = (await cashbooksOf(harness, inTheGroup)).map(({ id }) => id);
     expect(opened).toEqual([shared.id]);
     expect(opened).not.toContain(own.id);
@@ -112,14 +112,14 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
     expect(
       await cashbooksOf(harness, {
         ...privateCall("person-7"),
-        headers: { ...privateCall("person-7").headers, "x-envoy-tenant": "t-2" },
+        headers: { ...privateCall("person-7").headers, "x-jarvix-tenant": "t-2" },
       }),
     )
       .toEqual([]);
     expect(
       await cashbooksOf(harness, {
         ...privateCall("person-7"),
-        headers: { ...privateCall("person-7").headers, "x-envoy-application": "app-b" },
+        headers: { ...privateCall("person-7").headers, "x-jarvix-application": "app-b" },
       }),
     )
       .toEqual([]);
@@ -144,7 +144,7 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
     expect(await cashbooksOf(harness, privateCall("manager"))).toEqual([]);
     for (const junk of ["false", "TRUE", "1", "yes", ""])
     {
-      const caller = privateCall("manager", { "x-envoy-tenant-access": junk });
+      const caller = privateCall("manager", { "x-jarvix-tenant-access": junk });
       expect((await cashbooksOf(harness, caller)).map(({ id }) => id)).not.toContain(tenantId);
       expect(refusal(await call(harness, caller, "get_balances", { cashbookId: tenantId }))).toBeDefined();
     }
@@ -152,7 +152,7 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
 
   it("opens, to see and to change, when the call says it is so", async () =>
   {
-    const caller = privateCall("manager", { "x-envoy-tenant-access": "true" });
+    const caller = privateCall("manager", { "x-jarvix-tenant-access": "true" });
     const opened = await cashbooksOf(harness, caller);
     expect(opened.map(({ id }) => id)).toContain(tenantId);
     expect(refusal(await call(harness, caller, "get_balances", { cashbookId: tenantId }))).toBeUndefined();
@@ -169,7 +169,7 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
 
   it("is lost as soon as the application stops naming the person", async () =>
   {
-    const named = privateCall("manager", { "x-envoy-tenant-access": "true" });
+    const named = privateCall("manager", { "x-jarvix-tenant-access": "true" });
     expect((await cashbooksOf(harness, named)).map(({ id }) => id)).toContain(tenantId);
     // The next call of the same person carries no tenant access: nothing was kept from the one before.
     expect((await cashbooksOf(harness, privateCall("manager"))).map(({ id }) => id)).not.toContain(tenantId);
@@ -179,7 +179,7 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
   {
     const nobody = {
       access: "access-of-app-a",
-      headers: { "x-envoy-tenant": "t-1", "x-envoy-tenant-access": "true" },
+      headers: { "x-jarvix-tenant": "t-1", "x-jarvix-tenant-access": "true" },
     };
     expect(refusal(await call(harness, nobody, "list_cashbooks", {}))).toBeDefined();
     expect(refusal(await call(harness, nobody, "get_balances", { cashbookId: tenantId }))).toBeDefined();
@@ -189,7 +189,7 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
   {
     const family = await openedCashbook(
       harness,
-      privateCall("manager", { "x-envoy-person-groups": "group-9" }),
+      privateCall("manager", { "x-jarvix-person-groups": "group-9" }),
       {
         owner: "GROUP",
         groupId: "group-9",
@@ -197,7 +197,7 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
         currency: "BRL",
       },
     );
-    const inTheGroup = groupCall("manager", "group-9", { "x-envoy-tenant-access": "true" });
+    const inTheGroup = groupCall("manager", "group-9", { "x-jarvix-tenant-access": "true" });
     expect((await cashbooksOf(harness, inTheGroup)).map(({ id }) => id)).toEqual([family.id]);
     expect(refusal(await call(harness, inTheGroup, "get_balances", { cashbookId: tenantId }))).toBeDefined();
     expect(

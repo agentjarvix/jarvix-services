@@ -1,4 +1,4 @@
-import { AccessRefused } from "@jarvix/sdk/access";
+import { AccessRefused } from "@agentjarvix/sdk/access";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Server } from "node:http";
@@ -41,7 +41,7 @@ const city: CityRegion = {
 const tokens: Readonly<Record<string, string>> = {
   "token-app-1": "app-1",
   "token-app-2": "app-2",
-  "token-envoy": "envoy",
+  "token-jarvix-runtime": "jarvix-runtime",
 };
 
 /** What each tenant's history says: tenant A closed one Provider, tenant B another. */
@@ -154,7 +154,7 @@ beforeAll(async () =>
       if (application === undefined) return Promise.reject(new AccessRefused("signature"));
       return Promise.resolve(application);
     },
-    trustedApplications: new Set(["envoy"]),
+    trustedApplications: new Set(["jarvix-runtime"]),
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -216,21 +216,21 @@ async function status(headers: Record<string, string>): Promise<number>
 
 const direct = {
   authorization: "Bearer token-app-1",
-  "x-envoy-tenant": "tenant-a",
-  "x-envoy-person": personId,
+  "x-jarvix-tenant": "tenant-a",
+  "x-jarvix-person": personId,
 };
-const viaEnvoy = {
-  authorization: "Bearer token-envoy",
-  "x-envoy-application": "app-1",
-  "x-envoy-tenant": "tenant-a",
-  "x-envoy-person": personId,
-  "x-envoy-run": "CASE",
+const viaRuntime = {
+  authorization: "Bearer token-jarvix-runtime",
+  "x-jarvix-application": "app-1",
+  "x-jarvix-tenant": "tenant-a",
+  "x-jarvix-person": personId,
+  "x-jarvix-run": "CASE",
 };
 
-it("reads the same data for an application calling directly and for Envoy calling for it, and logs each result's size", async () =>
+it("reads the same data for an application calling directly and for the Runtime calling for it, and logs each result's size", async () =>
 {
   const first = await callSearch(direct);
-  const second = await callSearch(viaEnvoy);
+  const second = await callSearch(viaRuntime);
   expect(second).toEqual(first);
   expect(searches.map(({ scope }) => scope)).toEqual([
     { applicationId: "app-1", tenantId: "tenant-a" },
@@ -245,7 +245,7 @@ it("never returns another tenant's history, and keys the history by application 
 {
   searches.length = 0;
   await callSearch(direct);
-  await callSearch({ ...direct, "x-envoy-tenant": "tenant-b" });
+  await callSearch({ ...direct, "x-jarvix-tenant": "tenant-b" });
   await callSearch({ ...direct, authorization: "Bearer token-app-2" });
   expect(searches.map(({ scope, avoided }) => [scope.applicationId, scope.tenantId, avoided])).toEqual([
     ["app-1", "tenant-a", [closedForTenantA]],
@@ -256,17 +256,17 @@ it("never returns another tenant's history, and keys the history by application 
 
 it("refuses a direct caller that names another application with 403, a bad access with 401", async () =>
 {
-  expect(await status({ ...direct, "x-envoy-application": "app-2" })).toBe(403);
+  expect(await status({ ...direct, "x-jarvix-application": "app-2" })).toBe(403);
   expect(await status({ ...direct, authorization: "Bearer nobody" })).toBe(401);
-  expect(await status({ "x-envoy-tenant": "tenant-a" })).toBe(401);
+  expect(await status({ "x-jarvix-tenant": "tenant-a" })).toBe(401);
   // A trusted caller that names no application is a bad call, not a call for itself.
-  expect(await status({ ...viaEnvoy, "x-envoy-application": "" })).toBe(400);
+  expect(await status({ ...viaRuntime, "x-jarvix-application": "" })).toBe(400);
 });
 
 it("refuses a header that is blank, missing or cannot be decoded with 400", async () =>
 {
-  expect(await status({ ...direct, "x-envoy-tenant": "" })).toBe(400);
-  expect(await status({ ...direct, "x-envoy-tenant": "%E0%A4%A" })).toBe(400);
+  expect(await status({ ...direct, "x-jarvix-tenant": "" })).toBe(400);
+  expect(await status({ ...direct, "x-jarvix-tenant": "%E0%A4%A" })).toBe(400);
   expect(await status({ authorization: "Bearer token-app-1" })).toBe(400);
   expect(await status(direct)).toBe(200);
 });
@@ -278,7 +278,7 @@ it("does not gate a tool by the run of the call", async () =>
     const client = new Client({ name: "test", version: "0.0.0" });
     await client.connect(
       new StreamableHTTPClientTransport(url, {
-        requestInit: { headers: { ...viaEnvoy, "x-envoy-run": run } },
+        requestInit: { headers: { ...viaRuntime, "x-jarvix-run": run } },
       }),
     );
     const { tools } = await client.listTools();
@@ -338,7 +338,7 @@ it("lands a Group preference on the Group of the call only, and a person's on th
 {
   preferences.length = 0;
   const providerId = "019b1000-0000-7000-8000-0000000000cc";
-  const inGroup = { ...direct, "x-envoy-group": "group-1" };
+  const inGroup = { ...direct, "x-jarvix-group": "group-1" };
   expect(await setPreference(inGroup, { providerId, preference: "AVOID", target: "GROUP" })).toBe(true);
   expect(await setPreference(inGroup, { providerId, preference: "PREFER", target: "PERSON" })).toBe(true);
   expect(preferences).toEqual([
@@ -362,7 +362,7 @@ it("refuses to record a Channel answer for a Provider the catalog does not hold,
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
     new StreamableHTTPClientTransport(applicationUrl, {
-      requestInit: { headers: { ...direct, "x-envoy-run": "SOMETHING-NEW" } },
+      requestInit: { headers: { ...direct, "x-jarvix-run": "SOMETHING-NEW" } },
     }),
   );
   const result = await client.callTool({
@@ -380,9 +380,9 @@ it("refuses to record a Channel answer for a Provider the catalog does not hold,
 it("leaves a Provider that refused a work out of that work's searches only, the work coming from the call's header", async () =>
 {
   searches.length = 0;
-  await callSearch({ ...viaEnvoy, "x-envoy-work": refusedWork });
-  await callSearch({ ...viaEnvoy, "x-envoy-work": otherWork });
-  await callSearch(viaEnvoy);
+  await callSearch({ ...viaRuntime, "x-jarvix-work": refusedWork });
+  await callSearch({ ...viaRuntime, "x-jarvix-work": otherWork });
+  await callSearch(viaRuntime);
   expect(searches.map(({ avoided }) => avoided.includes(refusedProvider))).toEqual([true, false, false]);
 });
 
@@ -415,7 +415,7 @@ it("offers the model only the model-facing tools at /mcp and the application onl
 
 it("serves the application path with the same access check, calls its tools there, and refuses a model tool on it", async () =>
 {
-  expect(await status({ "x-envoy-tenant": "tenant-a" })).toBe(401);
+  expect(await status({ "x-jarvix-tenant": "tenant-a" })).toBe(401);
   const unauthenticated = await fetch(applicationUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },

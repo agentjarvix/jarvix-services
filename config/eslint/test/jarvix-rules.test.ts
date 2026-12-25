@@ -27,7 +27,7 @@ ruleTester.run("runtime-architecture", rule("runtime-architecture"), {
     },
     {
       filename: `${runtime}/main.ts`,
-      code: "import { start } from \"./application/configurations/envoy-bootstrap.ts\";",
+      code: "import { start } from \"./application/configurations/runtime-bootstrap.ts\";",
     },
     {
       filename: `${runtime}/domain/services/conversation/admission.ts`,
@@ -38,7 +38,7 @@ ruleTester.run("runtime-architecture", rule("runtime-architecture"), {
       code: "import { decide } from \"../../domain/services/conversation/decide.ts\";",
     },
     {
-      filename: `${runtime}/application/configurations/envoy-application.ts`,
+      filename: `${runtime}/application/configurations/runtime-application.ts`,
       code:
         "import { z } from \"zod\"; import { PostgresStore } from \"@mastra/pg\"; import { PostgreSqlConversations } from \"../../infrastructure/postgresql/postgresql-conversations.ts\";",
     },

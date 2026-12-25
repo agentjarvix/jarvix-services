@@ -1,4 +1,4 @@
-import { createAccessVerifier } from "@jarvix/sdk/access";
+import { createAccessVerifier } from "@agentjarvix/sdk/access";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
@@ -49,7 +49,7 @@ function reminderStore(): ReminderStore
 }
 
 /**
- * Answers the MCP door at /mcp for Envoy and for the applications, as a process of its own. It checks each access
+ * Answers the MCP door at /mcp for the Runtime and for the applications, as a process of its own. It checks each access
  * against the provider's keys and never sweeps: the sweep is another process. It runs until it is stopped.
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>

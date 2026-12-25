@@ -447,7 +447,7 @@ export class FinanceOperations
 
   /**
    * The monthly summary is offered once, at the end of the first month with transactions. Accepting it becomes a monthly
-   * recurring Reminder, which is Envoy's to create; the offer is kept as made, so it is never made again.
+   * recurring Reminder, which is the Runtime's to create; the offer is kept as made, so it is never made again.
    */
   async offerMonthlySummary(audience: CashbookAudience, cashbookId: string): Promise<Outcome<SummaryOffer>>
   {

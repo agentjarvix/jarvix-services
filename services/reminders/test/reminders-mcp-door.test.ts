@@ -1,10 +1,13 @@
-import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
+import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { remindersMcpHttpServer } from "../src/infrastructure/mcp/reminders-mcp-server.ts";
 import { InMemoryReminders } from "./support/in-memory-reminders.ts";
 
 /** Accesses made for this run, each naming the application it was issued to, so none is written in the code. */
-const applicationOf = new Map<string, string>([["access-of-app-a", "app-a"], ["access-of-envoy", "envoy"]]);
+const applicationOf = new Map<string, string>([
+  ["access-of-app-a", "app-a"],
+  ["access-of-jarvix-runtime", "jarvix-runtime"],
+]);
 
 const verify: AccessVerifier = (access) =>
 {
@@ -22,7 +25,7 @@ beforeAll(async () =>
 {
   const server = remindersMcpHttpServer({
     verify,
-    trustedClients: new Set(["envoy"]),
+    trustedClients: new Set(["jarvix-runtime"]),
     log: () => undefined,
     reminders: new InMemoryReminders(),
     now: () => new Date(),
@@ -62,22 +65,22 @@ async function call(headers: Record<string, string>): Promise<number>
   return response.status;
 }
 
-it("answers a direct call that names its own tenant and, through Envoy, one that names another application", async () =>
+it("answers a direct call that names its own tenant and, through the Runtime, one that names another application", async () =>
 {
-  expect(await call({ authorization: "Bearer access-of-app-a", "x-envoy-tenant": "t-1" })).toBe(200);
+  expect(await call({ authorization: "Bearer access-of-app-a", "x-jarvix-tenant": "t-1" })).toBe(200);
   expect(
     await call({
       authorization: "Bearer access-of-app-a",
-      "x-envoy-application": "app-a",
-      "x-envoy-tenant": "t-1",
+      "x-jarvix-application": "app-a",
+      "x-jarvix-tenant": "t-1",
     }),
   )
     .toBe(200);
   expect(
     await call({
-      authorization: "Bearer access-of-envoy",
-      "x-envoy-application": "app-a",
-      "x-envoy-tenant": "t-1",
+      authorization: "Bearer access-of-jarvix-runtime",
+      "x-jarvix-application": "app-a",
+      "x-jarvix-tenant": "t-1",
     }),
   ).toBe(200);
 });
@@ -87,25 +90,27 @@ it("refuses a direct call that names another application with 403", async () =>
   expect(
     await call({
       authorization: "Bearer access-of-app-a",
-      "x-envoy-application": "app-b",
-      "x-envoy-tenant": "t-1",
+      "x-jarvix-application": "app-b",
+      "x-jarvix-tenant": "t-1",
     }),
   ).toBe(403);
 });
 
 it("refuses a call with a header that cannot be read, or a missing tenant, with 400", async () =>
 {
-  expect(await call({ authorization: "Bearer access-of-app-a", "x-envoy-tenant": "%E0%A4%A" })).toBe(400);
-  expect(await call({ authorization: "Bearer access-of-app-a", "x-envoy-tenant": "" })).toBe(400);
+  expect(await call({ authorization: "Bearer access-of-app-a", "x-jarvix-tenant": "%E0%A4%A" })).toBe(400);
+  expect(await call({ authorization: "Bearer access-of-app-a", "x-jarvix-tenant": "" })).toBe(400);
   expect(await call({ authorization: "Bearer access-of-app-a" })).toBe(400);
-  expect(await call({ authorization: "Bearer access-of-envoy", "x-envoy-tenant": "t-1" })).toBe(400);
+  expect(await call({ authorization: "Bearer access-of-jarvix-runtime", "x-jarvix-tenant": "t-1" })).toBe(
+    400,
+  );
 });
 
 it("refuses a missing or refused access with 401 and an unreadable provider with 503", async () =>
 {
-  expect(await call({ "x-envoy-tenant": "t-1" })).toBe(401);
-  expect(await call({ authorization: "Bearer unknown", "x-envoy-tenant": "t-1" })).toBe(401);
-  expect(await call({ authorization: "Bearer keys-down", "x-envoy-tenant": "t-1" })).toBe(503);
+  expect(await call({ "x-jarvix-tenant": "t-1" })).toBe(401);
+  expect(await call({ authorization: "Bearer unknown", "x-jarvix-tenant": "t-1" })).toBe(401);
+  expect(await call({ authorization: "Bearer keys-down", "x-jarvix-tenant": "t-1" })).toBe(503);
 });
 
 it("answers 404 anywhere but /mcp", async () =>
@@ -114,7 +119,7 @@ it("answers 404 anywhere but /mcp", async () =>
   expect(response.status).toBe(404);
 });
 
-it("answers a call whose headers are about 20 KB, as Envoy's person, groups and members are", async () =>
+it("answers a call whose headers are about 20 KB, as the Runtime's person, groups and members are", async () =>
 {
   const groups = Array.from({ length: 200 }, (_, index) => `group-${String(index).padStart(60, "0")}`).join(
     ",",
@@ -127,11 +132,11 @@ it("answers a call whose headers are about 20 KB, as Envoy's person, groups and 
   expect(
     await call({
       authorization: "Bearer access-of-app-a",
-      "x-envoy-tenant": "t-1",
-      "x-envoy-person": "person-1",
-      "x-envoy-group": "group-1",
-      "x-envoy-person-groups": groups,
-      "x-envoy-group-members": members,
+      "x-jarvix-tenant": "t-1",
+      "x-jarvix-person": "person-1",
+      "x-jarvix-group": "group-1",
+      "x-jarvix-person-groups": groups,
+      "x-jarvix-group-members": members,
     }),
   ).toBe(200);
 });

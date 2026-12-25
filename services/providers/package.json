@@ -1,5 +1,5 @@
 {
-  "name": "@jarvix/providers",
+  "name": "@agentjarvix/providers",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,7 +7,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p persistence/postgresql/tsconfig.json"
   },
   "dependencies": {
-    "@jarvix/sdk": "file:../../vendor/jarvix-sdk-0.1.0-cb0e20a.tgz",
+    "@agentjarvix/sdk": "file:../../vendor/agentjarvix-sdk-0.1.0-e597a72.tgz",
     "@mastra/core": "1.91.0",
     "@mastra/pg": "1.41.1",
     "@modelcontextprotocol/sdk": "1.32.3",

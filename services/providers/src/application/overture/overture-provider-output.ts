@@ -1,4 +1,4 @@
-import { OvertureImportError } from "@jarvix/sdk/overture";
+import { OvertureImportError } from "@agentjarvix/sdk/overture";
 import { createHash } from "node:crypto";
 import type { Logger } from "pino";
 import { z } from "zod";

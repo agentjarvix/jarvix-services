@@ -1,4 +1,4 @@
-import { AccessRefused, type AccessVerifier } from "@jarvix/sdk/access";
+import { AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { z } from "zod";
@@ -10,7 +10,7 @@ import { InMemoryReminders } from "./in-memory-reminders.ts";
 const applicationOf = new Map<string, string>([
   ["access-of-app-a", "app-a"],
   ["access-of-app-b", "app-b"],
-  ["access-of-envoy", "envoy"],
+  ["access-of-jarvix-runtime", "jarvix-runtime"],
 ]);
 const verify: AccessVerifier = (access) =>
 {
@@ -29,24 +29,24 @@ export interface Caller
 
 export const appAPerson: Caller = {
   access: "access-of-app-a",
-  headers: { "x-envoy-tenant": "t-1", "x-envoy-person": "person-1" },
+  headers: { "x-jarvix-tenant": "t-1", "x-jarvix-person": "person-1" },
 };
 export const appAGroup: Caller = {
   access: "access-of-app-a",
-  headers: { "x-envoy-tenant": "t-1", "x-envoy-person": "person-1", "x-envoy-group": "group-1" },
+  headers: { "x-jarvix-tenant": "t-1", "x-jarvix-person": "person-1", "x-jarvix-group": "group-1" },
 };
-export const throughEnvoy: Caller = {
-  access: "access-of-envoy",
+export const throughRuntime: Caller = {
+  access: "access-of-jarvix-runtime",
   headers: {
-    "x-envoy-application": "app-a",
-    "x-envoy-tenant": "t-1",
-    "x-envoy-person": "person-1",
-    "x-envoy-run": "CAPTURE",
+    "x-jarvix-application": "app-a",
+    "x-jarvix-tenant": "t-1",
+    "x-jarvix-person": "person-1",
+    "x-jarvix-run": "CAPTURE",
   },
 };
 export const appBSameIds: Caller = {
   access: "access-of-app-b",
-  headers: { "x-envoy-tenant": "t-1", "x-envoy-person": "person-1" },
+  headers: { "x-jarvix-tenant": "t-1", "x-jarvix-person": "person-1" },
 };
 
 /** The server of a test, in memory, with what it logged. */
@@ -68,7 +68,7 @@ export async function startHarness(): Promise<McpHarness>
   const logged: ToolResultSize[] = [];
   const server = remindersMcpHttpServer({
     verify,
-    trustedClients: new Set(["envoy"]),
+    trustedClients: new Set(["jarvix-runtime"]),
     log: (size) => logged.push(size),
     reminders: store,
     now: () => fixedNow,

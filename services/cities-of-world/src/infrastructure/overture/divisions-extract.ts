@@ -1,4 +1,4 @@
-import { positionValue } from "@jarvix/sdk/overture";
+import { positionValue } from "@agentjarvix/sdk/overture";
 import { wkbToGeojson } from "hyparquet/src/wkb.js";
 import { z } from "zod";
 import type {

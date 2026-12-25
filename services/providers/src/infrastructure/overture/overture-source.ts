@@ -8,7 +8,7 @@ import {
   type OvertureParquetFile,
   OvertureReader,
   textValue,
-} from "@jarvix/sdk/overture";
+} from "@agentjarvix/sdk/overture";
 import { parse } from "csv-parse/sync";
 import { XMLParser } from "fast-xml-parser";
 import {

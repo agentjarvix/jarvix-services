@@ -1,4 +1,4 @@
-import { OvertureImportError } from "@jarvix/sdk/overture";
+import { OvertureImportError } from "@agentjarvix/sdk/overture";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { ProviderStorageError } from "../../domain/exceptions/provider/provider-storage-error.ts";

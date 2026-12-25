@@ -1,4 +1,4 @@
-import { fileFromResource } from "@jarvix/sdk/mcp";
+import { fileFromResource } from "@agentjarvix/sdk/mcp";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { connect, type McpHarness, privateCall, startHarness } from "./support/mcp-harness.ts";

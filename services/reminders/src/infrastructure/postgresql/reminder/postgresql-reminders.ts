@@ -1,4 +1,4 @@
-import { CapabilitySettingsSchema } from "@jarvix/sdk/contract";
+import { CapabilitySettingsSchema } from "@agentjarvix/sdk/contract";
 import { type Kysely, sql } from "kysely";
 import { ReminderList } from "../../../domain/entities/reminder/reminder-list.ts";
 import { Reminder } from "../../../domain/entities/reminder/reminder.ts";

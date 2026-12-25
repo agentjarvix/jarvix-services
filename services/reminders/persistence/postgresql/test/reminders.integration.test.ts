@@ -760,7 +760,7 @@ it("carries the recipient and the case on to the next occurrence of a recurring 
   expect(done.next?.caseId).toBe(caseId);
 });
 
-it("takes the application's ids as text, so a call made directly and one made through Envoy see the same rows", async () =>
+it("takes the application's ids as text, so a call made directly and one made through the Runtime see the same rows", async () =>
 {
   const text: ReminderScope = { applicationId: "acme-app", tenantId: `tenant ${randomUUID()}` };
   const owner: ReminderOwner = { id: "person-ünï-42", kind: "PERSON" };

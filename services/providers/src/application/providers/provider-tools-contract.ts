@@ -9,7 +9,7 @@ export interface ProviderToolCaller
   readonly tenantId: string;
   readonly personId?: string;
   readonly groupId?: string;
-  /** The work (Case) of the call, when Envoy says it is a work run; information that scopes a search, never authority. */
+  /** The work (Case) of the call, when the Runtime says it is a work run; information that scopes a search, never authority. */
   readonly work?: string;
 }
 

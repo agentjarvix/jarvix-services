@@ -6,7 +6,7 @@ import {
   CallerRefused,
   readServiceCaller,
   type ServiceCaller,
-} from "@jarvix/sdk/access";
+} from "@agentjarvix/sdk/access";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -23,7 +23,7 @@ const maxHeaderSize = 64 * 1024;
 export interface RemindersMcpDependencies
 {
   readonly verify: AccessVerifier;
-  /** The client ids of the callers trusted to name any application, as Envoy is; from configuration. */
+  /** The client ids of the callers trusted to name any application, as the Runtime is; from configuration. */
   readonly trustedClients: ReadonlySet<string>;
   readonly log: ResultLog;
   readonly reminders: IReminderRepository;
@@ -140,7 +140,7 @@ async function answer(
   await transport.handleRequest(request, response);
 }
 
-/** The HTTP server the clients call: Envoy's run at /mcp, the application itself at /mcp/application. */
+/** The HTTP server the clients call: the Runtime's run at /mcp, the application itself at /mcp/application. */
 export function remindersMcpHttpServer(dependencies: RemindersMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>

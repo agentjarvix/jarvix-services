@@ -1,4 +1,4 @@
-import { OvertureImportError } from "@jarvix/sdk/overture";
+import { OvertureImportError } from "@agentjarvix/sdk/overture";
 import type { ICities } from "../../domain/repositories/cities/i-cities.ts";
 import type { OvertureLoadProfile } from "../../domain/repositories/provider/overture-load-profile.ts";
 import { overtureProducerVersion } from "../configurations/overture-configuration.ts";

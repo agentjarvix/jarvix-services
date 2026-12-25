@@ -1,5 +1,5 @@
-import { type OvertureAsset } from "@jarvix/sdk/overture";
-import type { RegionBoundaryGeometry } from "@jarvix/sdk/region-boundary";
+import { type OvertureAsset } from "@agentjarvix/sdk/overture";
+import type { RegionBoundaryGeometry } from "@agentjarvix/sdk/region-boundary";
 import { z } from "zod";
 
 export interface OvertureBoundary extends RegionBoundaryGeometry

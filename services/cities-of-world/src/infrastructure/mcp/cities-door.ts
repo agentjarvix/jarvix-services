@@ -7,7 +7,7 @@ import {
   createAccessVerifier,
   readServiceCaller,
   type ServiceCaller,
-} from "@jarvix/sdk/access";
+} from "@agentjarvix/sdk/access";
 import { type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -19,7 +19,7 @@ const maxHeaderSize = 64 * 1024;
 export interface CitiesDoorConfiguration
 {
   readonly access: AccessConfiguration;
-  /** The applications, as the access names them, that may ask for another application, as Envoy's client does. */
+  /** The applications, as the access names them, that may ask for another application, as the Runtime's client does. */
   readonly trustedApplications: ReadonlySet<string>;
 }
 
@@ -91,7 +91,7 @@ async function answer(
   await transport.handleRequest(request, response);
 }
 
-/** The HTTP server that Envoy's client and the applications call, at /mcp. */
+/** The HTTP server that the Runtime's client and the applications call, at /mcp. */
 export function createCitiesDoor(
   configuration: CitiesDoorConfiguration,
   dependencies: CitiesDoorDependencies,

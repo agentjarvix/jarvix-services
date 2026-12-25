@@ -1,4 +1,4 @@
-import { fileResource } from "@jarvix/sdk/mcp";
+import { fileResource } from "@agentjarvix/sdk/mcp";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { zipSync } from "fflate";
@@ -47,7 +47,7 @@ function withFile(
 }
 
 /**
- * The tools that take or give a file, which Envoy's client swaps for the file itself: the model never writes or reads its
+ * The tools that take or give a file, which the Runtime's client swaps for the file itself: the model never writes or reads its
  * content. They are offered at /mcp, to the person's call and to no other.
  */
 export function registerFinanceFileTools(

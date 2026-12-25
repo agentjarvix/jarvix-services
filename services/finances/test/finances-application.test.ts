@@ -9,7 +9,7 @@ import { application, call, type McpHarness, privateCall, startHarness } from ".
 import { account, balances, cashbooksOf, refusal, sentTransaction, transactionsOf } from "./support/world.ts";
 
 let harness: McpHarness;
-const manager = privateCall("manager", { "x-envoy-tenant-access": "true" });
+const manager = privateCall("manager", { "x-jarvix-tenant-access": "true" });
 
 beforeAll(async () =>
 {
@@ -87,7 +87,7 @@ describe("criterion 14: the same payment sent twice is one transaction", () =>
     const other = RefusalAnswerSchema.parse(
       await call(
         harness,
-        { access: "access-of-app-b", headers: { "x-envoy-tenant": "t-1" } },
+        { access: "access-of-app-b", headers: { "x-jarvix-tenant": "t-1" } },
         "send_transaction",
         {
           externalId: "pay-3",

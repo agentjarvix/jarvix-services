@@ -1,4 +1,4 @@
-import { signWebhook, verifyWebhook } from "@jarvix/sdk/webhook";
+import { signWebhook, verifyWebhook } from "@agentjarvix/sdk/webhook";
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { type ReminderEvent, ReminderEventSchema } from "../src/application/notices/reminder-events.ts";

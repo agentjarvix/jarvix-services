@@ -1,4 +1,4 @@
-import { OvertureImportError } from "@jarvix/sdk/overture";
+import { OvertureImportError } from "@agentjarvix/sdk/overture";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import type { Logger } from "pino";
 import { z } from "zod";
