@@ -339,11 +339,61 @@ it("marks Places unavailable when the eligibility check fails, never as no resul
   expect(result.sources?.find(({ source }) => source === "GOOGLE_PLACES")?.status).toBe("UNAVAILABLE");
 });
 
-it("fails the search, never an empty list, when the catalog fails or the deadline is already spent", async () =>
+it("goes on with Places and the web when the catalog fails, and says the catalog was unavailable (C-088)", async () =>
+{
+  const { service, request, search, placesSearch, write, filterOutcome, catalog, warn } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+  ]);
+  const provider = catalog.hits[0]?.provider;
+  if (provider === undefined) throw new Error("Provider unavailable");
+  search.mockRejectedValue(new Error("shard failed"));
+  placesSearch.mockResolvedValue({
+    status: "COMPLETE",
+    observedAt: Date.now(),
+    discardedOutsideCity: 0,
+    candidates: [{
+      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5545999991234" },
+      phone: "+5545999991234",
+      location: "WITHIN_CITY",
+    }],
+  });
+  write.mockResolvedValue([{ provider }]);
+  filterOutcome.mode = "ALL";
+  const { result } = await service.execute(request);
+  expect(result.status).toBe("COMPLETE");
+  expect(result.hits.map((hit) => hit.provider.providerId)).toEqual([provider.providerId]);
+  expect(result.sources).toContainEqual({ source: "CATALOG", status: "UNAVAILABLE" });
+  expect(warn).toHaveBeenCalledWith("Provider catalog was unavailable during Provider search", {
+    operationId: request.operationId,
+    cityRegionId: cityId,
+  });
+});
+
+it("does not answer a half result as complete when the time is spent while the catalog fails", async () =>
+{
+  const { service, request, search } = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
+  search.mockImplementation(() =>
+    new Promise((_resolve, reject) => setTimeout(() => reject(new Error("catalog timed out")), 80))
+  );
+  await expect(service.execute({ ...request, deadline: Date.now() + 40 })).rejects.toThrow(
+    "catalog timed out",
+  );
+});
+
+it("fails the search, never an empty list, when the catalog fails and Places and the web found nobody, or the deadline is already spent", async () =>
 {
   const failing = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
   failing.search.mockRejectedValue(new Error("shard failed"));
-  await expect(failing.service.execute(failing.request)).rejects.toThrow("shard failed");
+  failing.placesSearch.mockResolvedValue({
+    status: "COMPLETE",
+    observedAt: Date.now(),
+    discardedOutsideCity: 0,
+    candidates: [],
+  });
+  failing.webRead.mockResolvedValue({ status: "COMPLETE", candidates: [], phonesCut: 0 });
+  await expect(failing.service.execute(failing.request)).rejects.toThrow(
+    "All Provider search sources are unavailable",
+  );
   const spent = fixture([region(cityId, "Foz do Iguaçu", "CITY")]);
   await expect(spent.service.execute({ ...spent.request, deadline: Date.now() - 1 })).rejects.toThrow(
     /deadline/u,

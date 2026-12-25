@@ -76,7 +76,7 @@ export interface ProviderSearchLogFields
 export interface ProviderSearchLogger
 {
   info(message: string, fields: ProviderSearchLogFields): void;
-  /** A city load that could not be asked for; the ids only, never the error's text. */
+  /** A city load or the catalog that could not be reached; the ids only, never the error's text. */
   warn(message: string, fields: CityLoadFailureFields): void;
 }
 
@@ -103,6 +103,21 @@ export interface ProviderSearchWebOutput
 export type ProviderSearchModelOutput =
   & ReturnType<typeof providerSearchModelOutput>
   & ProviderSearchWebOutput;
+
+/** What a search answers for a catalog that failed: nothing found there, and the source named as unavailable. */
+function catalogUnavailable(location: ProviderSearchLocation): ProviderSearchResult
+{
+  return {
+    ...ProviderSearchResultSchema.parse({
+      status: "COMPLETE",
+      location,
+      hits: [],
+      reason: null,
+      sources: [{ source: "CATALOG", status: "UNAVAILABLE" }],
+    }),
+    hits: [],
+  };
+}
 
 export interface ProviderSearchDependencies
 {
@@ -247,7 +262,21 @@ export class ProviderSearch
       ],
     };
     const [catalog, live, web] = await Promise.all([
-      this.dependencies.providers.search(criteria, location, limits, remaining(), signals),
+      // As Jarvix does: a catalog that fails does not stop the search; Places and the web go on, and the result says
+      // the catalog was unavailable.
+      this.dependencies.providers.search(criteria, location, limits, remaining(), signals).catch(
+        (error: unknown): ProviderSearchResult =>
+        {
+          // A search whose time is spent has no answer to give, not a half one: only a catalog that failed in time is
+          // told as unavailable.
+          if (Date.now() >= request.deadline) throw error;
+          this.dependencies.logger.warn("Provider catalog was unavailable during Provider search", {
+            operationId: request.operationId,
+            cityRegionId: loadedCityId,
+          });
+          return catalogUnavailable(location);
+        },
+      ),
       liveProviderSearch(this.dependencies.live, {
         operationId: request.operationId,
         query: criteria.terms.join(" "),
@@ -312,6 +341,14 @@ export class ProviderSearch
         excerpt: candidate.excerpt,
       })),
     );
+    // A failed catalog with no hit and no web page is a failed read, never a COMPLETE empty result.
+    if (
+      result.hits.length === 0 && pages.length === 0
+      && catalog.sources?.some((source) => source.source === "CATALOG" && source.status === "UNAVAILABLE")
+    )
+    {
+      throw new Error("All Provider search sources are unavailable");
+    }
     const webCandidates = pages.map(({ candidate, phone }, index): PromotableWebCandidate =>
     {
       const id = ids[index];
