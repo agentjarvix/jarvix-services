@@ -4,6 +4,7 @@ import { Reminder } from "../../domain/entities/reminder/reminder.ts";
 import type {
   IReminderRepository,
   ReminderEntry,
+  ReminderRecipient,
 } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import type { ReminderAudience } from "./reminders-audience.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
@@ -437,6 +438,12 @@ function reminderContent(
   };
 }
 
+/** The time zone of the person speaking, as the application last told it; the service's own only where it never did. */
+function zoneOf(recipients: readonly ReminderRecipient[], actorId: string, fallback: string): string
+{
+  return recipients.find((recipient) => recipient.recipientId === actorId)?.timeZone ?? fallback;
+}
+
 /** The tools of the reminders service, for one call's person or group. */
 export function registerReminderTools(
   server: McpServer,
@@ -546,7 +553,16 @@ export function registerReminderTools(
       // An alert is only ever scheduled for a moment still to come.
       const timingChanged = given(input.alerts) !== undefined || given(input.dueDate) !== undefined
         || given(input.dueTime) !== undefined;
-      if (timingChanged && onlyPastAlerts(candidate, localMoment(now(), timeZone)))
+      const recipients = await reminders.recipients(
+        audience.scope,
+        audience.owners,
+        audience.actorId,
+        timeZone,
+      );
+      if (
+        timingChanged
+        && onlyPastAlerts(candidate, localMoment(now(), zoneOf(recipients, audience.actorId, timeZone)))
+      )
       {
         return {
           saved: false,
@@ -558,7 +574,7 @@ export function registerReminderTools(
         audience.scope,
         audience.owners,
         candidate,
-        await reminders.recipients(audience.scope, audience.owners, audience.actorId, timeZone),
+        recipients,
       );
       const entry = await reminders.read(audience.scope, audience.owners, saved.id);
       if (entry === null) throw new Error("The saved Reminder is not available to this caller");
@@ -585,12 +601,18 @@ export function registerReminderTools(
       if (audience === null) return { completed: false, refused: noPersonRefusal };
       const entry = await reminders.read(audience.scope, audience.owners, input.reminderId);
       if (entry === null) return { completed: false, refused: unknownReminderRefusal };
+      const recipients = await reminders.recipients(
+        audience.scope,
+        audience.owners,
+        audience.actorId,
+        timeZone,
+      );
       const { next } = await reminders.complete(
         audience.scope,
         audience.owners,
         entry.reminder.id,
-        localMoment(now(), timeZone).slice(0, 10),
-        await reminders.recipients(audience.scope, audience.owners, audience.actorId, timeZone),
+        localMoment(now(), zoneOf(recipients, audience.actorId, timeZone)).slice(0, 10),
+        recipients,
       );
       const completed = await reminders.read(audience.scope, audience.owners, entry.reminder.id);
       if (completed === null) throw new Error("The completed Reminder is not available to this caller");

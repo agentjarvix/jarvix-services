@@ -588,3 +588,18 @@ it("in a group's work, a provider talking fires every waiting member, and withou
   expect((await call(group, "fire_talk_alerts", talked, FiredSchema)).fired.map((item) => item.title).sort())
     .toEqual(["do 1", "do 2"]);
 });
+
+it("counts today and a past alert in the zone of the person who speaks, not the service's own", async () =>
+{
+  // At the service's fixed moment it is 09:00 on 24 December in São Paulo and 01:00 on 25 December in Auckland.
+  const alert = {
+    title: "À noite",
+    dueDate: "2026-12-24",
+    dueTime: "20:00",
+    alerts: [{ kind: "AT", at: "2026-12-24T20:00", insistUntilConfirmed: false }],
+  };
+  const inSaoPaulo = person({ "x-jarvix-time-zone": "America/Sao_Paulo" });
+  expect(await save(inSaoPaulo, alert)).toMatchObject({ saved: true });
+  const inAuckland = person({ "x-jarvix-time-zone": "Pacific/Auckland" });
+  expect(await save(inAuckland, alert)).toMatchObject({ saved: false, reason: "NOT_IN_THE_FUTURE" });
+});
