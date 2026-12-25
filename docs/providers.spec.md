@@ -26,6 +26,9 @@ The rules that all the services share, such as access and tenants, are in
   kept in the service, separated by tenant. The application tells the service how each case
   went with a provider, and whether the provider's number is on the channel. The model never
   writes either one.
+- A search is always made on behalf of a person, as in the current Jarvix, because the history
+  and the preferences are that person's. Work that an application asks for on nobody's behalf
+  cannot search.
 - What one application learns about a provider helps the others, as it does between
   people in the current Jarvix. A provider that closed, or whose number is wrong, leaves
   everyone's search. The count of cases that went well or badly breaks ties for everyone,
