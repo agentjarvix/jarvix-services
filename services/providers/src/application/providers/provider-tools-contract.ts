@@ -126,6 +126,27 @@ export type RecordWorkContactsToolInput = z.infer<typeof RecordWorkContactsToolI
 export const recordWorkContactsToolDescription =
   "Record how a work's contacts with Providers went, for the history that ranks later searches. Call it again as the work moves: each call only adds what is now known, so a Provider that answered stays answered, a chosen one stays chosen, and a result or contact outcome already recorded is kept. A Provider whose answer says it closed or is not the person's number is left out of every later search; one that refused is left out of the searches of this work only. Calling again with the same facts changes nothing.";
 
+export const ErasePersonToolInputSchema = z.strictObject({
+  personId: z.string().min(1).max(200).describe("The person who was erased."),
+});
+export type ErasePersonToolInput = z.infer<typeof ErasePersonToolInputSchema>;
+
+export const erasePersonToolDescription =
+  "A person was erased: their Cases' history with Providers and their Provider preferences leave. Other people's and Groups' rows, and the Providers themselves, stay. Calling again changes nothing.";
+
+export const EraseGroupToolInputSchema = z.strictObject({
+  groupId: z.string().min(1).max(200).describe("The group that was erased."),
+});
+export type EraseGroupToolInput = z.infer<typeof EraseGroupToolInputSchema>;
+
+export const eraseGroupToolDescription =
+  "A group was erased: its Cases' history with Providers and its Provider preferences leave. The Providers themselves, and everyone else's rows, stay. Calling again changes nothing.";
+
+export interface ProviderHistoryErased
+{
+  readonly erased: true;
+}
+
 export interface WorkContactsRecorded
 {
   readonly workReference: string;
@@ -154,6 +175,8 @@ export interface IProviderTools
     caller: ProviderToolCaller,
     input: RecordWorkContactsToolInput,
   ): Promise<WorkContactsRecorded>;
+  erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>;
+  eraseGroup(caller: ProviderToolCaller, input: EraseGroupToolInput): Promise<ProviderHistoryErased>;
 }
 
 /** A call that cannot be answered as asked; the message says what to give, for the model to read. */

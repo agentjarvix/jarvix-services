@@ -5,7 +5,10 @@ import { type ChannelVerificationRecorder, ChannelVerificationRefused } from "./
 import type { ProviderSearch, ProviderSearchModelOutput } from "./provider-search.ts";
 import {
   type ChannelVerificationRecorded,
+  type EraseGroupToolInput,
+  type ErasePersonToolInput,
   type IProviderTools,
+  type ProviderHistoryErased,
   type ProviderPreferenceRecorded,
   type ProviderSearchToolInput,
   type ProviderToolCaller,
@@ -29,7 +32,10 @@ export class ProviderTools implements IProviderTools
 {
   constructor(
     private readonly providerSearch: Pick<ProviderSearch, "search">,
-    private readonly history: Pick<IProviderHistoryRepository, "setPreference" | "record">,
+    private readonly history: Pick<
+      IProviderHistoryRepository,
+      "setPreference" | "record" | "erasePerson" | "eraseGroup"
+    >,
     private readonly verification: Pick<ChannelVerificationRecorder, "record">,
     private readonly configuration: ProviderToolsConfiguration,
   )
@@ -117,6 +123,24 @@ export class ProviderTools implements IProviderTools
       }
       throw error;
     }
+  }
+
+  async erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>
+  {
+    await this.history.erasePerson(
+      { applicationId: caller.applicationId, tenantId: caller.tenantId },
+      input.personId,
+    );
+    return { erased: true };
+  }
+
+  async eraseGroup(caller: ProviderToolCaller, input: EraseGroupToolInput): Promise<ProviderHistoryErased>
+  {
+    await this.history.eraseGroup(
+      { applicationId: caller.applicationId, tenantId: caller.tenantId },
+      input.groupId,
+    );
+    return { erased: true };
   }
 
   /** Each Provider's row is an upsert that keeps what it holds, so a call with fewer facts erases nothing. */

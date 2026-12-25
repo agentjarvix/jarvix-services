@@ -71,8 +71,16 @@ interface HistoryRead
   readonly memberGroupIds: readonly string[];
 }
 const historyReads: HistoryRead[] = [];
+interface ErasedRecord
+{
+  readonly kind: "PERSON" | "GROUP";
+  readonly scope: ProviderHistoryScope;
+  readonly id: string;
+}
+
 const searches: SearchRecord[] = [];
 const preferences: PreferenceRecord[] = [];
+const erased: ErasedRecord[] = [];
 const sizes: ToolResultSize[] = [];
 let server: Server;
 let url: URL;
@@ -83,8 +91,16 @@ beforeAll(async () =>
   const catalog = { ...providerSearchResultFixture(), status: "COMPLETE" as const, reason: null };
   const history: IProviderHistoryRepository = {
     record: vi.fn(),
-    erasePerson: vi.fn(),
-    eraseGroup: vi.fn(),
+    erasePerson: (scope, id) =>
+    {
+      erased.push({ kind: "PERSON", scope, id });
+      return Promise.resolve();
+    },
+    eraseGroup: (scope, id) =>
+    {
+      erased.push({ kind: "GROUP", scope, id });
+      return Promise.resolve();
+    },
     setPreference: (scope, owner, providerId, preference) =>
     {
       preferences.push({ scope, owner, providerId, preference });
@@ -394,6 +410,44 @@ it("reads the history of the groups the call's x-jarvix-person-groups header nam
   ]);
 });
 
+it("erases a person's and a group's history for the tenant the application call names, and no model is offered the tools", async () =>
+{
+  erased.length = 0;
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers: direct } }),
+  );
+  try
+  {
+    const person = await client.callTool({ name: "erase_person", arguments: { personId: "person-9" } });
+    const group = await client.callTool({ name: "erase_group", arguments: { groupId: "group-9" } });
+    expect(person.isError).not.toBe(true);
+    expect(group.isError).not.toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  const scope = { applicationId: "app-1", tenantId: "tenant-a" };
+  expect(erased).toEqual([
+    { kind: "PERSON", scope, id: "person-9" },
+    { kind: "GROUP", scope, id: "group-9" },
+  ]);
+  const model = new Client({ name: "test", version: "0.0.0" });
+  await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
+  try
+  {
+    expect((await model.callTool({ name: "erase_person", arguments: { personId: "person-9" } })).isError)
+      .toBe(
+        true,
+      );
+  }
+  finally
+  {
+    await model.close();
+  }
+});
+
 async function toolsOn(path: URL, headers: Record<string, string>): Promise<string[]>
 {
   const client = new Client({ name: "test", version: "0.0.0" });
@@ -408,13 +462,15 @@ async function toolsOn(path: URL, headers: Record<string, string>): Promise<stri
   }
 }
 
-it("offers the model only the model-facing tools at /mcp and the application only its two write tools at /mcp/application", async () =>
+it("offers the model only the model-facing tools at /mcp and the application only its write tools at /mcp/application", async () =>
 {
   expect(await toolsOn(url, direct)).toEqual([
     "provider_search",
     "set_provider_preference",
   ]);
   expect(await toolsOn(applicationUrl, direct)).toEqual([
+    "erase_group",
+    "erase_person",
     "record_channel_verification",
     "record_work_contacts",
   ]);

@@ -1,6 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
+  eraseGroupToolDescription,
+  EraseGroupToolInputSchema,
+  erasePersonToolDescription,
+  ErasePersonToolInputSchema,
   type IProviderTools,
   providerSearchToolDescription,
   ProviderSearchToolInputSchema,
@@ -97,5 +101,15 @@ export function registerApplicationProviderTools(
       answered(log, "record_work_contacts", async () => ({
         ...await tools.recordWorkContacts(caller, input),
       })),
+  );
+  server.registerTool(
+    "erase_person",
+    { description: erasePersonToolDescription, inputSchema: ErasePersonToolInputSchema },
+    (input) => answered(log, "erase_person", async () => ({ ...await tools.erasePerson(caller, input) })),
+  );
+  server.registerTool(
+    "erase_group",
+    { description: eraseGroupToolDescription, inputSchema: EraseGroupToolInputSchema },
+    (input) => answered(log, "erase_group", async () => ({ ...await tools.eraseGroup(caller, input) })),
   );
 }
