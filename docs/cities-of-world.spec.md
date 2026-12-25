@@ -23,17 +23,16 @@ The rules that all the services share, such as access and tenants, are in
 Copied from the current Jarvix. The number is the one of the
 [Parity list](../../jarvix-runtime/docs/parity.md).
 
-- Which city a name refers to. The state and the country may be given to narrow it. The answer
-  is one city, that the city is unknown, or that more than one fits. It never picks one by
-  itself. (PROV-011)
-- The cities that a typed name may mean. The exact name comes first, and then the ones that
-  start with it, each with its state. It returns at most 11, so a full page means that the
-  person has to narrow it first. (ING-026)
-- A Brazilian city is found also by the official and the earlier names of its state. (ING-026)
+- The cities that a name may mean: none, one or several. It never picks one by itself. The
+  state and the country may be given to narrow it. (PROV-011)
+  - The exact name comes first, and then the ones that start with it, each with its state.
+    It gives at most ten and says when more fit, so that the person narrows it first. (ING-026)
+  - The state of a Brazilian city may be given by its name or by its abbreviation, such as
+    `SP`. (ING-026)
 - The border of a city, when it is known.
 - The neighboring cities: the ones of the same country that share a stretch of border. A single
   point that touches does not count, and a city without a known border has no neighbors.
-  (PROV-018)
+  Providers asks for them when the person agrees to a wider search. (PROV-018)
 
 ## The load
 
