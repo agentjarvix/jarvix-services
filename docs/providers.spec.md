@@ -125,7 +125,8 @@ runtime of the current Jarvix. The contract is implemented there in `sdks/typesc
   is not a search area: the Agent asks for the city. An explicit location in the
   request is used. Otherwise the confirmed default applies: the city where the
   requester lives, which the Agent looks for in its memory before asking, or for a
-  Group Case the problem's location when it is known. When the
+  Group Case the problem's location when it is known. A Group Case never uses
+  the city of a member, which is private: without the location, the Agent asks. When the
   location is unclear, the phone's country and area code and the conversation are
   only clues for confirming it with the person; they never decide the Region on
   their own.
