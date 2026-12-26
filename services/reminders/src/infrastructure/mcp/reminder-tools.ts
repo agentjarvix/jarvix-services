@@ -359,6 +359,22 @@ export const FireTalkAlertsInputSchema = z.strictObject({
 }).refine((input) => (input.talkedPersonId === null) !== (input.talkedProviderId === null), {
   error: "Give exactly one of talkedPersonId and talkedProviderId.",
 });
+export const CompleteWorkRemindersInputSchema = z.strictObject({
+  reminderId: z.uuid().nullable().describe(
+    "The id of the Reminder to complete, when the work that ended was its delegation; null when caseId is given.",
+  ),
+  caseId: z.uuid().nullable().describe(
+    "The id of the case that ended, whose open Reminders are all completed; null when reminderId is given.",
+  ),
+}).refine((input) => (input.reminderId === null) !== (input.caseId === null), {
+  error: "Give exactly one of reminderId and caseId.",
+});
+const CompleteWorkRemindersOutputSchema = z.strictObject({
+  completed: z.array(z.uuid()).describe(
+    "The ids of the Reminders this call completed; none when all were done or unseen.",
+  ),
+  refused: z.string().optional(),
+});
 const FireTalkAlertsOutputSchema = z.strictObject({
   fired: z.array(z.strictObject({
     reminderId: z.uuid(),
@@ -704,7 +720,7 @@ export function registerApplicationReminderTools(
   dependencies: ReminderToolDependencies,
 ): void
 {
-  const { reminders, log } = dependencies;
+  const { reminders, log, now, timeZone } = dependencies;
 
   server.registerTool("fire_talk_alerts", {
     description:
@@ -720,5 +736,40 @@ export function registerApplicationReminderTools(
         providerId: input.talkedProviderId,
       }, audience.owner.kind === "GROUP" ? audience.owner.id : null);
       return { fired };
+    }));
+
+  server.registerTool("complete_work_reminders", {
+    description:
+      "Complete the open Reminders of work that ended: the one Reminder whose delegation ended (reminderId), or every open Reminder of a case that ended (caseId). A Reminder the caller cannot see, or one already completed, is skipped, so a repeated call changes nothing. A recurring Reminder completes only this occurrence.",
+    inputSchema: CompleteWorkRemindersInputSchema,
+    outputSchema: CompleteWorkRemindersOutputSchema,
+  }, (input) =>
+    sized(log, "complete_work_reminders", async () =>
+    {
+      if (audience === null) return { completed: [], refused: noPersonRefusal };
+      const open = input.reminderId === null
+        ? await reminders.find(audience.scope, audience.owners, {
+          status: "OPEN",
+          caseId: input.caseId ?? "",
+        }, maximumFoundReminders)
+        : [await reminders.read(audience.scope, audience.owners, input.reminderId)];
+      const recipients = await reminders.recipients(
+        audience.scope,
+        audience.owners,
+        audience.actorId,
+        timeZone,
+      );
+      const today = localMoment(now(), zoneOf(recipients, audience.actorId, timeZone)).slice(0, 10);
+      const completed: string[] = [];
+      for (const entry of open)
+      {
+        if (entry === null || entry.reminder.completedAt !== null)
+        {
+          continue;
+        }
+        await reminders.complete(audience.scope, audience.owners, entry.reminder.id, today, recipients);
+        completed.push(entry.reminder.id);
+      }
+      return { completed };
     }));
 }

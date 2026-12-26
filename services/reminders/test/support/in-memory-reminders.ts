@@ -182,6 +182,7 @@ export class InMemoryReminders implements IReminderRepository
       const entry = this.entry(scope, owners, reminder);
       if (entry === null) continue;
       if (filter.listId !== undefined && reminder.listId !== filter.listId) continue;
+      if (filter.caseId !== undefined && reminder.caseId !== filter.caseId) continue;
       if (filter.status === "OPEN" && reminder.completedAt !== null) continue;
       if (filter.status === "COMPLETED" && reminder.completedAt === null) continue;
       const due = reminder.dueDate;

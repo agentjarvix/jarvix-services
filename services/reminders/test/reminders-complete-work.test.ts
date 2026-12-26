@@ -1,0 +1,90 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
+import { appAPerson, type Caller, type McpHarness, startHarness, tool } from "./support/mcp-harness.ts";
+
+const SavedSchema = z.object({ saved: z.boolean(), reminder: z.object({ id: z.uuid() }).optional() });
+const WorkSchema = z.object({ completed: z.array(z.uuid()), refused: z.string().optional() });
+const FindSchema = z.object({
+  reminders: z.array(
+    z.object({ title: z.string(), dueDate: z.string().optional(), completedAt: z.string().optional() }),
+  ),
+});
+
+let harness: McpHarness;
+beforeAll(async () =>
+{
+  harness = await startHarness();
+});
+afterAll(async () =>
+{
+  await harness.close();
+});
+
+const otherPerson: Caller = {
+  access: appAPerson.access,
+  headers: { "x-jarvix-tenant": "t-1", "x-jarvix-person": "person-2" },
+};
+
+const save = (caller: Caller, content: Record<string, unknown>) =>
+  tool(harness, caller, "save_reminder", { newListName: "Casa", ...content }, SavedSchema);
+type WorkEnded = { readonly reminderId: string | null; readonly caseId: string | null; };
+const complete = (caller: Caller, input: WorkEnded) =>
+  tool(harness, caller, "complete_work_reminders", input, WorkSchema);
+const all = async (caller: Caller) =>
+  (await tool(harness, caller, "find_reminders", { status: "ALL" }, FindSchema)).reminders;
+
+it("completes the one Reminder of a delegation that ended, once, and only the occurrence of a recurring one", async () =>
+{
+  const recurring = await save(appAPerson, {
+    title: "Óleo",
+    dueDate: "2999-01-10",
+    recurrence: { frequency: "DAILY", interval: 3 },
+  });
+  const id = recurring.reminder?.id ?? "";
+  expect(await complete(appAPerson, { reminderId: id, caseId: null })).toEqual({ completed: [id] });
+  expect(
+    (await all(appAPerson)).filter((item) => item.title === "Óleo").map((item) => [
+      item.dueDate,
+      item.completedAt !== undefined,
+    ]).sort(),
+  ).toEqual([["2999-01-10", true], ["2999-01-13", false]]);
+  expect(await complete(appAPerson, { reminderId: id, caseId: null })).toEqual({ completed: [] });
+  expect((await all(appAPerson)).filter((item) => item.title === "Óleo")).toHaveLength(2);
+});
+
+it("completes every open Reminder of a case that ended, and none of another case or of no case", async () =>
+{
+  const caseId = randomUUID();
+  const first = await save(appAPerson, { title: "Do the first", caseId });
+  const second = await save(appAPerson, { title: "Do the second", caseId });
+  await save(appAPerson, { title: "Another case", caseId: randomUUID() });
+  await save(appAPerson, { title: "No case" });
+  const result = await complete(appAPerson, { reminderId: null, caseId });
+  expect([...result.completed].sort()).toEqual([first.reminder?.id ?? "", second.reminder?.id ?? ""].sort());
+  const open = (await all(appAPerson)).filter((item) =>
+    item.completedAt === undefined && item.title !== "Óleo"
+  ).map((item) => item.title);
+  expect(open.sort()).toEqual(["Another case", "No case"]);
+});
+
+it("skips a Reminder of another person, by id and by case, and completes it for no one", async () =>
+{
+  const caseId = randomUUID();
+  const theirs = await save(otherPerson, { title: "Theirs", caseId });
+  expect(await complete(appAPerson, { reminderId: theirs.reminder?.id ?? "", caseId: null })).toEqual({
+    completed: [],
+  });
+  expect(await complete(appAPerson, { reminderId: null, caseId })).toEqual({ completed: [] });
+  expect((await all(otherPerson)).find((item) => item.title === "Theirs")?.completedAt).toBeUndefined();
+});
+
+it("refuses both ids given and neither given, as the schema does", async () =>
+{
+  for (
+    const input of [{ reminderId: randomUUID(), caseId: randomUUID() }, { reminderId: null, caseId: null }]
+  )
+  {
+    await expect(complete(appAPerson, input)).rejects.toThrow();
+  }
+});

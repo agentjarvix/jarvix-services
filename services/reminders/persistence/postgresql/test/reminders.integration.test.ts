@@ -786,6 +786,11 @@ it("keeps the recipient and the case the caller set, and tells them with the ass
   const read = (await reminders.read(own, [person], saved.id))?.reminder;
   expect(read?.recipient).toEqual(recipient);
   expect(read?.caseId).toBe(caseId);
+  await save(person, { title: "Of another case", alerts: [], caseId: randomUUID() }, own);
+  expect(
+    (await reminders.find(own, [person], { status: "OPEN", caseId }, 50)).map((entry) => entry.reminder.id),
+  )
+    .toEqual([saved.id]);
   expect(await reminders.sweep(own, "2999-02-01T12:00:01Z", 100)).toBe(1);
   const [notice] = await reminders.noticesDue(own, "2999-02-01T12:00:01Z", 10);
   const event = ReminderEventSchema.parse(JSON.parse(notice?.body ?? ""));

@@ -375,6 +375,7 @@ export class PostgreSqlReminders implements IReminderRepository
       const rows = await this.entryRows(transaction)
         .where("list.ownerId", "in", ownerIds(owners).concat(nobody))
         .$if(filter.listId !== undefined, (query) => query.where("reminder.listId", "=", filter.listId ?? ""))
+        .$if(filter.caseId !== undefined, (query) => query.where("reminder.caseId", "=", filter.caseId ?? ""))
         .$if(filter.status === "OPEN", (query) => query.where("reminder.completedAt", "is", null))
         .$if(filter.status === "COMPLETED", (query) => query.where("reminder.completedAt", "is not", null))
         .$if(

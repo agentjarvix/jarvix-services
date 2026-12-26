@@ -57,6 +57,8 @@ export interface CompletedReminder
 export interface ReminderFilter
 {
   readonly listId?: string;
+  /** Only the Reminders of this case. */
+  readonly caseId?: string;
   readonly status: "OPEN" | "COMPLETED" | "ALL";
   /** The first and last due dates, inclusive, as local dates. */
   readonly dueFrom?: string;
