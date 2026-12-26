@@ -13,7 +13,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import { registerReminderResources } from "./reminder-resources.ts";
 import { registerApplicationReminderTools, registerReminderTools } from "./reminder-tools.ts";
-import { reminderAudience } from "./reminders-audience.ts";
+import { reminderApplicationAudience, reminderAudience } from "./reminders-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
@@ -51,12 +51,12 @@ export function createRemindersMcpServer(
 ): McpServer
 {
   const server = new McpServer({ name: "reminders", version: "0.1.0" });
-  const audience = reminderAudience(caller);
   if (surface === "APPLICATION")
   {
-    registerApplicationReminderTools(server, audience, dependencies);
+    registerApplicationReminderTools(server, reminderApplicationAudience(caller), dependencies);
     return server;
   }
+  const audience = reminderAudience(caller);
   registerReminderTools(server, audience, dependencies);
   registerReminderResources(server, audience, dependencies);
   return server;

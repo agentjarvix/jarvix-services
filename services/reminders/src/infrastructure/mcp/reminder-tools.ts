@@ -6,7 +6,7 @@ import type {
   ReminderEntry,
   ReminderRecipient,
 } from "../../domain/repositories/reminder/i-reminder-repository.ts";
-import type { ReminderAudience } from "./reminders-audience.ts";
+import type { ReminderAudience, ReminderGroupAudience } from "./reminders-audience.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
 
 /** A query returns at most this many Reminders. */
@@ -716,7 +716,7 @@ export function registerReminderTools(
  */
 export function registerApplicationReminderTools(
   server: McpServer,
-  audience: ReminderAudience | null,
+  audience: ReminderGroupAudience | null,
   dependencies: ReminderToolDependencies,
 ): void
 {
@@ -731,10 +731,16 @@ export function registerApplicationReminderTools(
     sized(log, "fire_talk_alerts", async () =>
     {
       if (audience === null) return { fired: [], refused: noPersonRefusal };
-      const fired = await reminders.fireTalkAlerts(audience.scope, audience.actorId, {
-        personId: input.talkedPersonId,
-        providerId: input.talkedProviderId,
-      }, audience.owner.kind === "GROUP" ? audience.owner.id : null);
+      // In a group's conversation the group alone decides who the alerts fire for; the caller's own id is for no group.
+      const fired = await reminders.fireTalkAlerts(
+        audience.scope,
+        audience.actorId ?? "",
+        {
+          personId: input.talkedPersonId,
+          providerId: input.talkedProviderId,
+        },
+        audience.owner.kind === "GROUP" ? audience.owner.id : null,
+      );
       return { fired };
     }));
 
@@ -753,13 +759,11 @@ export function registerApplicationReminderTools(
           caseId: input.caseId ?? "",
         }, maximumFoundReminders)
         : [await reminders.read(audience.scope, audience.owners, input.reminderId)];
-      const recipients = await reminders.recipients(
-        audience.scope,
-        audience.owners,
-        audience.actorId,
-        timeZone,
-      );
-      const today = localMoment(now(), zoneOf(recipients, audience.actorId, timeZone)).slice(0, 10);
+      // With no one acting (a group's work that ended), a group without members has no recipient and the service's zone counts.
+      const actorId = audience.actorId ?? "";
+      const recipients = (await reminders.recipients(audience.scope, audience.owners, actorId, timeZone))
+        .filter((recipient) => recipient.recipientId !== "");
+      const today = localMoment(now(), zoneOf(recipients, actorId, timeZone)).slice(0, 10);
       const completed: string[] = [];
       for (const entry of open)
       {
