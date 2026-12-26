@@ -13,8 +13,8 @@ one offers its functions through MCP to the agents and applications that need th
 This document holds only what the user decided and what is still open. No agent
 decides anything here: agents bring facts, options and recommendations.
 
-Jarvix Runtime, `jarvix-runtime/docs/jarvix-runtime.spec.md`, owns how to deal with people. These
-services own subjects: their data, rules and functions. What was measured before they were
+Jarvix Runtime, `jarvix-runtime/docs/jarvix-runtime.spec.md`, owns what the agent knows how to do.
+These services own subjects: their data, rules and functions. What was measured before they were
 built is in [Verified Facts](research/services-verified-facts.research.md).
 
 ## The services

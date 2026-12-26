@@ -61,8 +61,8 @@ installed again for each one.
 
 ## What it is, and what it is not
 
-- **A service brings a subject.** How to deal with people, such as insisting or negotiating,
-  is a capability of Runtime. Those of the community live in the `jarvix-capabilities`
+- **A service brings a subject.** What the agent knows how to do, such as insisting or
+  negotiating, is a capability of Runtime. Those of the community live in the `jarvix-capabilities`
   repository.
 - **It is a small application, not a library.** Who uses it does not carry its code or its
   data.
