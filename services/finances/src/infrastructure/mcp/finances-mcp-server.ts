@@ -7,8 +7,8 @@ import {
   readServiceCaller,
   type ServiceCaller,
 } from "@agentjarvix/sdk/access";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IFinanceRepository } from "../../domain/repositories/finance/i-finance-repository.ts";
 import type { IReceiptStorage } from "../../domain/repositories/finance/i-receipt-storage.ts";
@@ -128,21 +128,15 @@ async function answer(
     response.writeHead(caller).end();
     return;
   }
-  // Stateless: one server and one transport for each call, so nothing from one person reaches another's call.
-  const server = createFinancesMcpServer(caller, dependencies, surface);
-  // Without a session id generator the transport keeps no session.
-  const transport = new StreamableHTTPServerTransport({
-    enableJsonResponse: true,
-    // A file travels as base64, a third larger than itself; the SDK refuses more than 4 MiB unless it is told.
-    maxRequestBodySize: 2 * dependencies.fileLimitBytes,
+  // Stateless: one server for each call, so nothing from one person reaches another's call. It serves a client of
+  // 2026-07-28 and one of 2025-11-25 at the same address. A file travels as base64, a third larger than itself: the
+  // adapter and the handler each refuse more than 4 MiB unless they are told.
+  const maxRequestBodySize = 2 * dependencies.fileLimitBytes;
+  const handler = createMcpHandler(() => createFinancesMcpServer(caller, dependencies, surface), {
+    maxRequestBodySize,
   });
-  response.on("close", () =>
-  {
-    void transport.close();
-    void server.close();
-  });
-  await server.connect(transport);
-  await transport.handleRequest(request, response);
+  response.on("close", () => void handler.close());
+  await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
 /** The HTTP server the clients call: the Runtime's run at /mcp, the application itself at /mcp/application. */

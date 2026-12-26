@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { FinanceScope } from "../../domain/repositories/finance/i-finance-repository.ts";
 import { ApplicationFinanceOperations } from "../../domain/services/finance/application-finance-operations.ts";
 import { FinanceErasure } from "../../domain/services/finance/finance-erasure.ts";

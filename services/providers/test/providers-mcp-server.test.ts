@@ -1,8 +1,7 @@
 import { AccessRefused } from "@agentjarvix/sdk/access";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Server } from "node:http";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ChannelVerificationRecorder } from "../src/application/providers/channel-verification.ts";
 import {
   ProviderSearch,
@@ -496,10 +495,8 @@ it("erases a person's and a group's history for the tenant the application call 
   await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
   try
   {
-    expect((await model.callTool({ name: "erase_person", arguments: { personId: "person-9" } })).isError)
-      .toBe(
-        true,
-      );
+    await expect(model.callTool({ name: "erase_person", arguments: { personId: "person-9" } })).rejects
+      .toMatchObject({ code: -32602 });
   }
   finally
   {
@@ -566,8 +563,8 @@ it("serves the application path with the same access check, calls its tools ther
       },
     });
     expect(worked.isError).not.toBe(true);
-    const refused = await client.callTool({ name: "provider_search", arguments: searchArguments });
-    expect(refused.isError).toBe(true);
+    await expect(client.callTool({ name: "provider_search", arguments: searchArguments })).rejects
+      .toMatchObject({ code: -32602 });
   }
   finally
   {
@@ -577,11 +574,103 @@ it("serves the application path with the same access check, calls its tools ther
   await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
   try
   {
-    const absent = await model.callTool({ name: "record_work_contacts", arguments: {} });
-    expect(absent.isError).toBe(true);
+    await expect(model.callTool({ name: "record_work_contacts", arguments: {} })).rejects.toMatchObject({
+      code: -32602,
+    });
   }
   finally
   {
     await model.close();
   }
 });
+
+/** A client of one era, with the headers of its caller. */
+async function connectOf(
+  era: "modern" | "legacy",
+  headers: Record<string, string>,
+  at: URL = url,
+): Promise<Client>
+{
+  const client = new Client(
+    { name: "test", version: "0.0.0" },
+    era === "modern" ? { versionNegotiation: { mode: { pin: "2026-07-28" } } } : {},
+  );
+  await client.connect(new StreamableHTTPClientTransport(at, { requestInit: { headers } }));
+  expect(client.getProtocolEra()).toBe(era);
+  return client;
+}
+
+describe.each(["modern", "legacy"] as const)(
+  "the providers server, for a %s client at the same address",
+  (era) =>
+  {
+    it("lists the same tools on each path, each input closed to what it does not name", async () =>
+    {
+      for (
+        const [at, names] of [
+          [url, ["provider_search", "set_provider_preference"]],
+          [applicationUrl, [
+            "erase_group",
+            "erase_person",
+            "record_channel_verification",
+            "record_work_contacts",
+          ]],
+        ] as const
+      )
+      {
+        const client = await connectOf(era, direct, at);
+        try
+        {
+          const { tools } = await client.listTools();
+          expect(tools.map((item) => item.name).sort()).toEqual(names);
+          for (const item of tools) expect(item.inputSchema).toMatchObject({ additionalProperties: false });
+        }
+        finally
+        {
+          await client.close();
+        }
+      }
+    });
+
+    it("answers a search with the same result, and keeps the text of an error", async () =>
+    {
+      const client = await connectOf(era, direct);
+      try
+      {
+        const found = await client.callTool({ name: "provider_search", arguments: searchArguments });
+        expect(found.isError).toBeFalsy();
+        expect(found.structuredContent).toBeDefined();
+        const refused = await client.callTool({
+          name: "provider_search",
+          arguments: { ...searchArguments, neighboringCityRegionIds: [neighborId] },
+        });
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).not.toBe("[]");
+      }
+      finally
+      {
+        await client.close();
+      }
+    });
+
+    it("refuses an unknown tool as invalid params", async () =>
+    {
+      const client = await connectOf(era, direct);
+      try
+      {
+        await expect(client.callTool({ name: "no_such_tool", arguments: {} })).rejects.toMatchObject({
+          code: -32602,
+        });
+      }
+      finally
+      {
+        await client.close();
+      }
+    });
+
+    it("refuses a call without access with 401", async () =>
+    {
+      await expect(connectOf(era, { "x-jarvix-tenant": "tenant-a" })).rejects.toMatchObject({ status: 401 });
+    });
+  },
+);

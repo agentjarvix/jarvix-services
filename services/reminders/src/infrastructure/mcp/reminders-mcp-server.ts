@@ -7,8 +7,8 @@ import {
   readServiceCaller,
   type ServiceCaller,
 } from "@agentjarvix/sdk/access";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import { registerReminderResources } from "./reminder-resources.ts";
@@ -18,6 +18,9 @@ import type { ResultLog } from "./tool-result-size.ts";
 
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
 const maxHeaderSize = 64 * 1024;
+
+/** The largest request body the server reads: no tool takes a file, so a call is small. */
+const maxRequestBodySize = 4 * 1024 * 1024;
 
 /** What the reminders MCP server reads and writes, and where it logs each result's size. */
 export interface RemindersMcpDependencies
@@ -127,17 +130,13 @@ async function answer(
       dependencies.timeZone,
     );
   }
-  // Stateless: one server and one transport for each call, so nothing from one person reaches another's call.
-  const server = createRemindersMcpServer(caller, dependencies, surface);
-  // Without a session id generator the transport keeps no session.
-  const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-  response.on("close", () =>
-  {
-    void transport.close();
-    void server.close();
+  // Stateless: one server for each call, so nothing from one person reaches another's call. It serves a client of
+  // 2026-07-28 and one of 2025-11-25 at the same address.
+  const handler = createMcpHandler(() => createRemindersMcpServer(caller, dependencies, surface), {
+    maxRequestBodySize,
   });
-  await server.connect(transport);
-  await transport.handleRequest(request, response);
+  response.on("close", () => void handler.close());
+  await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
 /** The HTTP server the clients call: the Runtime's run at /mcp, the application itself at /mcp/application. */

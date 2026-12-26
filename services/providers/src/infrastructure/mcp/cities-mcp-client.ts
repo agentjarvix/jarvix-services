@@ -1,5 +1,5 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 import {
   type CityBoundary,
@@ -86,7 +86,10 @@ export class CitiesMcpClient implements ICities
   {
     this.connected ??= (async () =>
     {
-      const client = new Client({ name: "jarvix-providers", version: "0.1.0" });
+      const client = new Client(
+        { name: "jarvix-providers", version: "0.1.0" },
+        { versionNegotiation: { mode: "auto" } },
+      );
       const transport = new StreamableHTTPClientTransport(this.endpoint, {
         requestInit: {
           headers: {

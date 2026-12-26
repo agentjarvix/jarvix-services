@@ -82,8 +82,9 @@ it("refuses a model tool on the application's path, and an application tool on t
   const client = await connect(harness, application, "APPLICATION");
   try
   {
-    const result = await client.callTool({ name: "save_transaction", arguments: {} });
-    expect(result.isError).toBe(true);
+    await expect(client.callTool({ name: "save_transaction", arguments: {} })).rejects.toMatchObject({
+      code: -32602,
+    });
   }
   finally
   {
@@ -92,8 +93,9 @@ it("refuses a model tool on the application's path, and an application tool on t
   const model = await connect(harness, privateCall("person-1"), "MODEL");
   try
   {
-    const result = await model.callTool({ name: "send_transaction", arguments: {} });
-    expect(result.isError).toBe(true);
+    await expect(model.callTool({ name: "send_transaction", arguments: {} })).rejects.toMatchObject({
+      code: -32602,
+    });
   }
   finally
   {

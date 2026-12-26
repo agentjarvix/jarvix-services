@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { RegionKindSchema } from "../../domain/entities/catalog/region.ts";
 import type { ICityBatches } from "../../domain/repositories/catalog/i-city-batches.ts";
@@ -89,8 +89,8 @@ export function registerCityBatchTools(
     {
       description:
         "Reads many regions at once, each with its country already resolved. An id not known is left out.",
-      inputSchema: ReadRegionsInputSchema.shape,
-      outputSchema: ReadRegionsOutputSchema.shape,
+      inputSchema: ReadRegionsInputSchema,
+      outputSchema: ReadRegionsOutputSchema,
       annotations: { readOnlyHint: true },
     },
     async (input) =>
@@ -99,8 +99,8 @@ export function registerCityBatchTools(
   server.registerTool("read_boundaries", {
     description:
       "Reads the current boundary of many cities at once. A city whose boundary is not available is left out.",
-    inputSchema: ReadBoundariesInputSchema.shape,
-    outputSchema: ReadBoundariesOutputSchema.shape,
+    inputSchema: ReadBoundariesInputSchema,
+    outputSchema: ReadBoundariesOutputSchema,
     annotations: { readOnlyHint: true },
   }, async (input) =>
     sized(log, "read_boundaries", async () => ({
@@ -112,8 +112,8 @@ export function registerCityBatchTools(
   server.registerTool("classify_points", {
     description:
       "Tells, for many cities at once, which of the given points are inside each city at the given boundary revision.",
-    inputSchema: ClassifyPointsInputSchema.shape,
-    outputSchema: ClassifyPointsOutputSchema.shape,
+    inputSchema: ClassifyPointsInputSchema,
+    outputSchema: ClassifyPointsOutputSchema,
     annotations: { readOnlyHint: true },
   }, async (input) =>
     sized(log, "classify_points", async () => ({
@@ -125,8 +125,8 @@ export function registerCityBatchTools(
   server.registerTool("read_neighboring_cities", {
     description:
       "Reads the cities of the same country that share a stretch of border with a city. A city that is not known, or has no known boundary, has none.",
-    inputSchema: ReadNeighboringCitiesInputSchema.shape,
-    outputSchema: ReadNeighboringCitiesOutputSchema.shape,
+    inputSchema: ReadNeighboringCitiesInputSchema,
+    outputSchema: ReadNeighboringCitiesOutputSchema,
     annotations: { readOnlyHint: true },
   }, async (input) =>
     sized(log, "read_neighboring_cities", async () => ({

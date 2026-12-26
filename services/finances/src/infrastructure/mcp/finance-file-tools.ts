@@ -1,6 +1,6 @@
 import { fileResource } from "@agentjarvix/sdk/mcp";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { zipSync } from "fflate";
 import type { CashbookAudience } from "../../domain/services/finance/cashbook-audience.ts";
 import {

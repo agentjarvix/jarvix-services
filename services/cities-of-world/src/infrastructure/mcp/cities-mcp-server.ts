@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import type { ICityBatches } from "../../domain/repositories/catalog/i-city-batches.ts";
 import type { IRegionRepository } from "../../domain/repositories/catalog/i-region-repository.ts";
 import { registerCityBatchTools } from "./city-batch-tools.ts";

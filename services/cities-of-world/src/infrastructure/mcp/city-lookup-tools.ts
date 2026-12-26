@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   type IRegionRepository,
@@ -33,8 +33,8 @@ export function registerCityLookupTools(
   server.registerTool("find_city", {
     description:
       "Find the cities a place name the person gave may mean, with their state, to set where they live or to offer them as choices. Pass a state or province when they named one.",
-    inputSchema: FindCityInputSchema.shape,
-    outputSchema: FindCityOutputSchema.shape,
+    inputSchema: FindCityInputSchema,
+    outputSchema: FindCityOutputSchema,
     annotations: { readOnlyHint: true },
   }, async (input) =>
     sized(log, "find_city", async () =>

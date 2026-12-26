@@ -1,6 +1,5 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { McpServer } from "@modelcontextprotocol/server";
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +8,7 @@ import { type CitiesDoorEntry, createCitiesDoor } from "../src/infrastructure/mc
 
 const issuer = "https://access.example/realms/jarvix";
 const audience = "cities";
+const WhoamiOutputSchema = z.object({ caller: z.json() });
 const runtimeClient = "jarvix-runtime";
 const keyId = "test-key";
 
@@ -97,7 +97,7 @@ beforeAll(async () =>
       server: (caller) =>
       {
         const server = new McpServer({ name: "cities", version: "0.1.0" });
-        server.registerTool("whoami", { outputSchema: { caller: z.json() } }, () => ({
+        server.registerTool("whoami", { outputSchema: WhoamiOutputSchema }, () => ({
           content: [{ type: "text", text: "caller" }],
           structuredContent: { caller },
         }));

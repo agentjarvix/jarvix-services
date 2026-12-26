@@ -378,8 +378,8 @@ it("offers exactly these five tools on /mcp and fire_talk_alerts alone on /mcp/a
     expect((await application.listTools()).tools.map((item) => item.name)).toEqual(["fire_talk_alerts"]);
     expect((await application.listResources().then((listed) => listed.resources, () => [])).length).toBe(0);
     // A model tool is not served on the application's path.
-    expect((await application.callTool({ name: "find_reminders", arguments: { status: "OPEN" } })).isError)
-      .toBe(true);
+    await expect(application.callTool({ name: "find_reminders", arguments: { status: "OPEN" } })).rejects
+      .toMatchObject({ code: -32602 });
   }
   finally
   {

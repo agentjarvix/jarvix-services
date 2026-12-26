@@ -1,6 +1,6 @@
 import { AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { z } from "zod";
 import { remindersMcpHttpServer } from "../../src/infrastructure/mcp/reminders-mcp-server.ts";
 import type { ToolResultSize } from "../../src/infrastructure/mcp/tool-result-size.ts";

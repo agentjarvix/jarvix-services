@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { IFinanceRepository } from "../../domain/repositories/finance/i-finance-repository.ts";
 import type { IReceiptStorage } from "../../domain/repositories/finance/i-receipt-storage.ts";
 import type { ISpreadsheetWriter } from "../../domain/repositories/finance/i-spreadsheet-writer.ts";

@@ -1,5 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
@@ -117,24 +117,21 @@ beforeAll(async () =>
 {
   server = createServer((request, response) =>
   {
-    const mcp = tools({
-      ...(request.headers.authorization === undefined
-        ? {}
-        : { authorization: request.headers.authorization }),
-      ...(typeof request.headers["x-jarvix-application"] === "string"
-        ? { application: request.headers["x-jarvix-application"] }
-        : {}),
-      ...(typeof request.headers["x-jarvix-tenant"] === "string"
-        ? { tenant: request.headers["x-jarvix-tenant"] }
-        : {}),
-    });
-    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-    response.on("close", () =>
-    {
-      void transport.close();
-      void mcp.close();
-    });
-    void mcp.connect(transport).then(() => transport.handleRequest(request, response));
+    const handler = createMcpHandler(() =>
+      tools({
+        ...(request.headers.authorization === undefined
+          ? {}
+          : { authorization: request.headers.authorization }),
+        ...(typeof request.headers["x-jarvix-application"] === "string"
+          ? { application: request.headers["x-jarvix-application"] }
+          : {}),
+        ...(typeof request.headers["x-jarvix-tenant"] === "string"
+          ? { tenant: request.headers["x-jarvix-tenant"] }
+          : {}),
+      })
+    );
+    response.on("close", () => void handler.close());
+    void mcpRequestListener(handler)(request, response);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

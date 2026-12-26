@@ -1,6 +1,6 @@
 import { AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import { randomUUID } from "node:crypto";
 import pg from "pg";

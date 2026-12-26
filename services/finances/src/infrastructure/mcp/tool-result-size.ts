@@ -1,4 +1,4 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 
 /** One tool result's size, logged for each call; `limited` when a query's result was cut at its limit. */
 export interface ToolResultSize

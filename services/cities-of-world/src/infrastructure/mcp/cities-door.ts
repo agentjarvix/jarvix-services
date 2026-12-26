@@ -8,9 +8,12 @@ import {
   readServiceCaller,
   type ServiceCaller,
 } from "@agentjarvix/sdk/access";
-import { type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
+import { createMcpHandler, type McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+
+/** The largest request body the door reads: no tool takes a file, so a call is small. */
+const maxRequestBodySize = 4 * 1024 * 1024;
 
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
 const maxHeaderSize = 64 * 1024;
@@ -78,17 +81,11 @@ async function answer(
   dependencies: CitiesDoorDependencies,
 ): Promise<void>
 {
-  // Stateless: one server and one transport for each call, so nothing from one caller reaches another's call.
-  const server = dependencies.server(caller);
-  // Without a session id generator the transport keeps no session.
-  const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-  response.on("close", () =>
-  {
-    void transport.close();
-    void server.close();
-  });
-  await server.connect(transport);
-  await transport.handleRequest(request, response);
+  // Stateless: one server for each call, so nothing from one caller reaches another's call. It serves a client of
+  // 2026-07-28 and one of 2025-11-25 at the same address.
+  const handler = createMcpHandler(() => dependencies.server(caller), { maxRequestBodySize });
+  response.on("close", () => void handler.close());
+  await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
 /** The HTTP server that the Runtime's client and the applications call, at /mcp. */
