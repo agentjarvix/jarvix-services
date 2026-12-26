@@ -208,6 +208,10 @@ describe("Provider history", () =>
   it("weighs the history of every Group the requester belongs to in a personal Case, and only that Group's in a Group's Case", async () =>
   {
     const own: ProviderHistoryScope = { applicationId: "app-groups", tenantId: "tenant-groups" };
+    // Providers of this test alone: the anonymous balance counts every other tenant's rows, so the shared ones carry
+    // what the tests before wrote.
+    const provider = "019d0000-0000-7000-8000-0000000000a1";
+    const other = "019d0000-0000-7000-8000-0000000000a2";
     const teamA: ProviderCaseOwner = { kind: "GROUP", id: "group-a" };
     const teamB: ProviderCaseOwner = { kind: "GROUP", id: "group-b" };
     await history.record(own, {
@@ -352,7 +356,7 @@ describe("Provider history", () =>
     // A search that knows no work leaves out only closed and wrong-number Providers.
     const unscoped = await history.read(scope, owner, null, null);
     expect(unscoped.refusedProviderIds).toEqual([]);
-    expect(unscoped.closedProviderIds).toEqual([]);
+    expect(unscoped.closedProviderIds).not.toContain(refuser);
   });
 
   it("leaves a Provider found closed out of everyone's next search at once, for a person and for a group's member", async () =>
@@ -378,7 +382,11 @@ describe("Provider history", () =>
     for (const workReference of [null, "0199e000-0000-7000-8000-0000000000c3"])
     {
       const read = await history.read(closedScope, asker, "group-asker", workReference);
-      expect([...read.closedProviderIds].sort()).toEqual([closed, wrongNumber]);
+      // A Provider any tenant found closed is out of every search, so the ones other tests closed are in it too.
+      expect(read.closedProviderIds.filter((id) => id === closed || id === wrongNumber).sort()).toEqual([
+        closed,
+        wrongNumber,
+      ]);
     }
   });
 });

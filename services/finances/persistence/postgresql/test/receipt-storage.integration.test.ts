@@ -7,18 +7,19 @@ import { S3ReceiptStorage } from "../../../src/infrastructure/storage/s3-receipt
 const user = "finances-test";
 const password = "finances-test-secret";
 const bucket = "receipts";
-let container: StartedTestContainer;
+let container: StartedTestContainer | undefined;
 let storage: S3ReceiptStorage;
 
 beforeAll(async () =>
 {
-  container = await new GenericContainer("minio/minio")
+  const started = await new GenericContainer("minio/minio")
     .withEnvironment({ MINIO_ROOT_USER: user, MINIO_ROOT_PASSWORD: password })
     .withCommand(["server", "/data"])
     .withExposedPorts(9000)
     .withWaitStrategy(Wait.forHttp("/minio/health/ready", 9000))
     .start();
-  const endpoint = `http://${container.getHost()}:${String(container.getMappedPort(9000))}`;
+  container = started;
+  const endpoint = `http://${started.getHost()}:${String(started.getMappedPort(9000))}`;
   const admin = new S3Client({
     endpoint,
     region: "auto",
@@ -32,7 +33,8 @@ beforeAll(async () =>
 
 afterAll(async () =>
 {
-  await container.stop();
+  // Nothing to stop when the server never started.
+  await container?.stop();
 });
 
 it("keeps a file under its key, returns its bytes, and deletes it; a key with no object is not an error", async () =>

@@ -9,10 +9,11 @@ import {
 } from "../support/database-environment.ts";
 import { readMastraCatalog, type TableCatalog } from "../support/schema-catalog.ts";
 
-/** The tables the loads use: the runs of a workflow, who executes each, and the schedules. */
+/** The tables the loads use: the runs of a workflow, who executes each, the schedules, and the stored definitions. */
 const ownedTables = [
   "mastra_schedule_triggers",
   "mastra_schedules",
+  "mastra_workflow_definitions",
   "mastra_workflow_run_entries",
   "mastra_workflow_run_owners",
   "mastra_workflow_runs",
