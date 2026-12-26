@@ -4,6 +4,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { S3ReceiptStorage } from "../../../src/infrastructure/storage/s3-receipt-storage.ts";
 
 /** The receipt storage against a local S3-compatible server: no real bucket and nothing paid. Ryuk removes the container. */
+// RustFS 1.1.0, pinned by the digest of its multi-arch index (amd64 and arm64). MinIO's own image is no longer published.
+const image = "rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620";
 const user = "finances-test";
 const password = "finances-test-secret";
 const bucket = "receipts";
@@ -12,17 +14,16 @@ let storage: S3ReceiptStorage;
 
 beforeAll(async () =>
 {
-  const started = await new GenericContainer("minio/minio")
-    .withEnvironment({ MINIO_ROOT_USER: user, MINIO_ROOT_PASSWORD: password })
-    .withCommand(["server", "/data"])
+  const started = await new GenericContainer(image)
+    .withEnvironment({ RUSTFS_ACCESS_KEY: user, RUSTFS_SECRET_KEY: password })
     .withExposedPorts(9000)
-    .withWaitStrategy(Wait.forHttp("/minio/health/ready", 9000))
+    .withWaitStrategy(Wait.forHttp("/health", 9000))
     .start();
   container = started;
   const endpoint = `http://${started.getHost()}:${String(started.getMappedPort(9000))}`;
   const admin = new S3Client({
     endpoint,
-    region: "auto",
+    region: "us-east-1",
     credentials: { accessKeyId: user, secretAccessKey: password },
     forcePathStyle: true,
   });
