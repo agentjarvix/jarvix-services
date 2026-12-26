@@ -100,10 +100,13 @@ them.
   answers requests.
 - The current Jarvix serves people until Runtime's proofs pass. Then production changes all
   at once.
+- What we run stays on the same server as Runtime, with each service apart from the others and in an
+  image of its own, so that one is updated or restarted without touching the rest. A service starts
+  when an application uses it: cities, providers and reminders on the day production changes, and
+  finances later. The user decided it on 2026-12-26.
 
 ## Decisions to make
 
 - Other services of the first version, besides cities, providers, reminders and finances.
-- Where each service runs in production, before its first deploy.
 - What the services need to be offered as infrastructure to others, such as signing up,
   charging and availability, before they open to them.
