@@ -7,6 +7,9 @@ export function providerSourceProjectionHash(provider: Provider, source: Provide
 {
   const same = (origin: ProviderOrigin): boolean =>
     origin.system === source.system && origin.recordId === source.recordId;
+  const communityRecommendations = (provider.communityRecommendations ?? []).filter((fact) =>
+    same(fact.origin)
+  );
   const projection = {
     source: {
       system: source.system,
@@ -26,6 +29,7 @@ export function providerSourceProjectionHash(provider: Provider, source: Provide
     serviceAreas: (provider.serviceAreas ?? []).filter((fact) => same(fact.origin)),
     operatingStatuses: (provider.operatingStatuses ?? []).filter((fact) => same(fact.origin)),
     operatingHours: (provider.operatingHours ?? []).filter((fact) => same(fact.origin)),
+    ...(communityRecommendations.length === 0 ? {} : { communityRecommendations }),
   };
   return createHash("sha256").update(JSON.stringify(projection)).digest("hex");
 }

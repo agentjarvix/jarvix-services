@@ -31,6 +31,7 @@ const providerFactFields: readonly ProviderFactField[] = [
   "serviceAreas",
   "operatingStatuses",
   "operatingHours",
+  "communityRecommendations",
 ];
 
 function sameOrigin(first: ProviderOrigin, second: ProviderOrigin): boolean
@@ -98,6 +99,7 @@ export class Provider implements ProviderState
   declare readonly serviceAreas?: ProviderState["serviceAreas"];
   declare readonly operatingStatuses?: ProviderState["operatingStatuses"];
   declare readonly operatingHours?: ProviderState["operatingHours"];
+  declare readonly communityRecommendations?: ProviderState["communityRecommendations"];
   declare readonly deletedAt?: ProviderState["deletedAt"];
 
   toJSON(): ProviderState

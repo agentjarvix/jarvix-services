@@ -303,7 +303,8 @@ export function providerSearchQuery(
           script: {
             source:
               "def id = doc['providerId'].value; def history = params.history.containsKey(id) ? params.history[id] : 0;"
-              + " return history;",
+              + " def community = doc['communityBalance'].size() == 0 ? 0 : doc['communityBalance'].value;"
+              + " return history + community;",
             params: {
               history: Object.fromEntries(
                 (signals?.history ?? []).map((entry) => [entry.providerId, entry.order]),

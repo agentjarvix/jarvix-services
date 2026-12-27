@@ -15,7 +15,13 @@ export interface ProviderCatalogPage
 export interface IProviderCatalogSource
 {
   open(): Promise<string>;
-  page(view: string, cursor: string | null, size: number): Promise<ProviderCatalogPage>;
+  /** One page in Provider order; `recommendedOnly` leaves out the Providers without community recommendations. */
+  page(
+    view: string,
+    cursor: string | null,
+    size: number,
+    recommendedOnly?: boolean,
+  ): Promise<ProviderCatalogPage>;
   close(view: string): Promise<void>;
 }
 
@@ -26,25 +32,6 @@ const SearchSchema = z.object({
     hits: z.array(z.object({ _id: z.string(), _source: z.unknown(), sort: z.array(z.unknown()) })),
   }),
 });
-
-/**
- * The fields the previous catalog stored about community recommendations, which nothing wrote and this service does
- * not keep: they are the only difference between a previous document and this service's.
- */
-const droppedFields = ["communityBalance", "communityRecommendations"] as const;
-
-/** A document of the previous catalog as this service reads it. */
-export function readPreviousProviderDocument(value: unknown): Provider
-{
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-  {
-    throw new ProviderStorageError("Previous Provider document is invalid");
-  }
-  const document = Object.fromEntries(
-    Object.entries(value).filter(([field]) => !droppedFields.some((dropped) => dropped === field)),
-  );
-  return readProviderDocument(document);
-}
 
 /** Reads the Provider index of a Jarvix that is still running; it never writes there. */
 export class ElasticsearchProviderCatalogSource implements IProviderCatalogSource
@@ -91,14 +78,26 @@ export class ElasticsearchProviderCatalogSource implements IProviderCatalogSourc
     return pit.id;
   }
 
-  async page(view: string, cursor: string | null, size: number): Promise<ProviderCatalogPage>
+  async page(
+    view: string,
+    cursor: string | null,
+    size: number,
+    recommendedOnly = false,
+  ): Promise<ProviderCatalogPage>
   {
     const after: unknown = cursor === null ? undefined : JSON.parse(cursor);
     const result = SearchSchema.parse(
       await this.request("POST", "_search?allow_partial_search_results=false", {
         size,
         sort: [{ providerId: "asc" }],
-        query: { match_all: {} },
+        query: recommendedOnly
+          ? {
+            nested: {
+              path: "communityRecommendations",
+              query: { exists: { field: "communityRecommendations.origin.system" } },
+            },
+          }
+          : { match_all: {} },
         pit: { id: this.pits.get(view) ?? view, keep_alive: "5m" },
         ...(after === undefined ? {} : { search_after: after }),
       }),
@@ -106,7 +105,7 @@ export class ElasticsearchProviderCatalogSource implements IProviderCatalogSourc
     if (result.pit_id !== undefined) this.pits.set(view, result.pit_id);
     const providers = result.hits.hits.map((hit) =>
     {
-      const provider = readPreviousProviderDocument(hit._source);
+      const provider = readProviderDocument(hit._source);
       if (provider.providerId !== hit._id)
       {
         throw new ProviderStorageError("Previous Provider identity is invalid");

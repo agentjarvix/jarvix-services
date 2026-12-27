@@ -259,6 +259,82 @@ it("keeps textual relevance ahead of a preferred name", async () =>
   expect(result.hits[0]?.score).toBeGreaterThan(result.hits[1]?.score ?? Infinity);
 });
 
+it("orders equally relevant Providers by the net community balance and sums it with the Case history", async () =>
+{
+  const base = providerSearchFixture.providers[0];
+  if (base === undefined) throw new Error("Missing Provider fixture");
+  const source = { system: "TERRAS_ALPHA", recordId: "community-balance" };
+  const recommendation = (forCount: number, againstCount: number, lastAt: string) => ({
+    origin: source,
+    forCount,
+    againstCount,
+    firstAt: "2026-01-01T00:00:00Z",
+    lastAt,
+  });
+  const scenarios = [
+    {
+      id: "019b1000-0000-7000-8000-000000000301",
+      recommendations: [recommendation(4, 1, "2026-01-02T00:00:00Z")],
+    },
+    { id: "019b1000-0000-7000-8000-000000000302", recommendations: [] },
+    {
+      id: "019b1000-0000-7000-8000-000000000303",
+      recommendations: [recommendation(0, 2, "2026-11-30T00:00:00Z")],
+    },
+    {
+      id: "019b1000-0000-7000-8000-000000000304",
+      recommendations: [recommendation(1, 0, "2026-11-30T00:00:00Z")],
+    },
+  ];
+  for (const scenario of scenarios)
+  {
+    await indexProvider(Provider.parse({
+      ...base.toJSON(),
+      providerId: scenario.id,
+      sources: [{ ...base.sources[0], ...source }],
+      names: [{ value: "Equilibrio", kind: "TRADE", origin: source }],
+      descriptions: [{ value: "rankingcommunityyard", origin: source }],
+      classifications: [],
+      contactCandidates: [],
+      serviceAreas: [],
+      identifiers: [],
+      services: [],
+      links: [],
+      operatingStatuses: [],
+      operatingHours: [],
+      locations: [{ city: providerSearchFixture.defaultLocation.city, origin: source }],
+      communityRecommendations: scenario.recommendations,
+    }));
+  }
+  const [plus3, none, minus2, plus1] = scenarios.map((scenario) => scenario.id);
+  const search = async (signals?: Parameters<typeof repository.search>[4]) =>
+    (await repository.search(
+      criteria(["rankingcommunityyard"]),
+      providerSearchFixture.defaultLocation,
+      { results: 10, bytes: 65536 },
+      5000,
+      signals,
+    )).hits.map((hit) => hit.provider.providerId);
+  // A balance of +3 is above none, -2 is below none, and recency of the last recommendation changes nothing.
+  expect(await search()).toEqual([plus3, plus1, none, minus2]);
+  // The Case history and the community balance are one sum: history 5 puts the Provider without
+  // recommendations above +3, while history 2 puts it only between +3 and +1.
+  expect(
+    await search({
+      history: [{ providerId: none ?? "", order: 5, tiebreak: 0 }],
+      preferredProviderIds: [],
+      avoidedProviderIds: [],
+    }),
+  ).toEqual([none, plus3, plus1, minus2]);
+  expect(
+    await search({
+      history: [{ providerId: none ?? "", order: 2, tiebreak: 0 }],
+      preferredProviderIds: [],
+      avoidedProviderIds: [],
+    }),
+  ).toEqual([plus3, none, plus1, minus2]);
+});
+
 type RegistrationSearchStatus = Pick<NonNullable<Provider["operatingStatuses"]>[number], "system" | "code">;
 
 interface RegistrationSearchScenario

@@ -1,30 +1,17 @@
 import { expect, it, vi } from "vitest";
 import type { Provider } from "../src/domain/entities/provider/provider.ts";
 import type { ElasticsearchProviderRepository } from "../src/infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
-import { providerDocument } from "../src/infrastructure/elasticsearch/provider/provider-document.ts";
 import {
   copyProviders,
   type ProviderKeyQueries,
 } from "../src/infrastructure/provider-copy/copy-providers.ts";
-import {
-  type IProviderCatalogSource,
-  readPreviousProviderDocument,
-} from "../src/infrastructure/provider-copy/provider-catalog-source.ts";
+import type { IProviderCatalogSource } from "../src/infrastructure/provider-copy/provider-catalog-source.ts";
 import { providerSearchResultFixture } from "./support/provider-search-result-fixture.ts";
 
 function providers(): readonly Provider[]
 {
   return providerSearchResultFixture().hits.map((hit) => hit.provider);
 }
-
-it("reads a document of the previous catalog without the community fields nothing wrote", () =>
-{
-  const [provider] = providers();
-  if (provider === undefined) throw new Error("Missing Provider");
-  const previous = { ...providerDocument(provider), communityBalance: 2, communityRecommendations: [] };
-  expect(readPreviousProviderDocument(previous).providerId).toBe(provider.providerId);
-  expect(() => readPreviousProviderDocument({ ...providerDocument(provider), somethingElse: 1 })).toThrow();
-});
 
 it("walks the source in pages, writes the documents the target lacks and the keys of the live Providers", async () =>
 {

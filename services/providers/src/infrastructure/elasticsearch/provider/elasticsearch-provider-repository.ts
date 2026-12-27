@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
-import type { ProviderIdentifier } from "../../../domain/entities/provider/provider-facts.ts";
+import { z } from "zod";
+import {
+  ProviderCommunityRecommendationSchema,
+  type ProviderIdentifier,
+} from "../../../domain/entities/provider/provider-facts.ts";
 import { Provider } from "../../../domain/entities/provider/provider.ts";
 import { ProviderStorageError } from "../../../domain/exceptions/provider/provider-storage-error.ts";
 import type { IProviderRepository } from "../../../domain/repositories/provider/i-provider-repository.ts";
@@ -20,7 +24,7 @@ import {
   ProviderSearchSignalsSchema,
   type ProviderSourceOrdering,
 } from "../../../domain/repositories/provider/provider-operations.ts";
-import { providerDocument, readProviderDocument } from "./provider-document.ts";
+import { communityBalance, providerDocument, readProviderDocument } from "./provider-document.ts";
 import { providerIndex } from "./provider-index.ts";
 import {
   eligibleProviderDiscovery,
@@ -28,6 +32,14 @@ import {
   providerSearchQuery,
   providerSearchResult,
 } from "./provider-search-query.ts";
+
+const StoredCommunityRecommendationsSchema = z.object({
+  communityRecommendations: z.array(ProviderCommunityRecommendationSchema).optional(),
+  communityBalance: z.int().optional(),
+});
+
+/** The community part of a stored Provider document: the list, and the balance the ranking reads. */
+export type StoredCommunityRecommendations = z.infer<typeof StoredCommunityRecommendationsSchema>;
 
 /** A Provider document with the version a write is checked against. */
 export interface StoredProvider
@@ -416,6 +428,79 @@ export class ElasticsearchProviderRepository implements IProviderRepository
       throw new ProviderStorageError("Provider identity page order is invalid");
     }
     return providers;
+  }
+
+  /**
+   * Sets the community recommendations of one Provider, and the balance the ranking reads, and nothing else of its
+   * document, against the version it was read at. It reports a document that already held them as unchanged, and a
+   * version that moved as a conflict for the caller to read again.
+   */
+  async setCommunityRecommendations(
+    stored: StoredProvider,
+    recommendations: NonNullable<Provider["communityRecommendations"]>,
+  ): Promise<"updated" | "unchanged" | "conflict">
+  {
+    const provider = Provider.parse({
+      ...stored.provider.toJSON(),
+      communityRecommendations: recommendations,
+    });
+    let response: unknown;
+    try
+    {
+      response = await this.request(
+        "POST",
+        `${this.index.alias}/_update/${provider.providerId}?if_seq_no=${
+          String(stored.sequenceNumber)
+        }&if_primary_term=${String(stored.primaryTerm)}`,
+        {
+          doc: {
+            communityRecommendations: provider.communityRecommendations,
+            communityBalance: communityBalance(provider),
+          },
+        },
+        false,
+        false,
+        writeTimeoutMs,
+      );
+    }
+    catch (error)
+    {
+      if (error instanceof ElasticsearchProviderRequestError && error.statusCode === 409) return "conflict";
+      throw error;
+    }
+    const result = isObject(response) ? response["result"] : undefined;
+    if (result === "noop") return "unchanged";
+    if (result === "updated") return "updated";
+    throw new ProviderStorageError("Provider community recommendations outcome is unclear", true);
+  }
+
+  /** What these documents hold of the community recommendations, as stored: the list and the balance. */
+  async readCommunityRecommendations(
+    providerIds: readonly string[],
+  ): Promise<ReadonlyMap<string, StoredCommunityRecommendations>>
+  {
+    const found = new Map<string, StoredCommunityRecommendations>();
+    if (providerIds.length === 0) return found;
+    const ids = providerIds.map((providerId) => Provider.schema.shape.providerId.parse(providerId));
+    const result = await this.request(
+      "POST",
+      `${this.index.alias}/_mget?_source_includes=communityRecommendations,communityBalance`,
+      { ids },
+    );
+    if (!isObject(result) || !Array.isArray(result["docs"]) || result["docs"].length !== ids.length)
+    {
+      throw new ProviderStorageError("Provider documents could not be read", true);
+    }
+    for (const document of result["docs"])
+    {
+      if (!isObject(document) || "error" in document || typeof document["_id"] !== "string")
+      {
+        throw new ProviderStorageError("Provider document could not be read", true);
+      }
+      if (document["found"] !== true) continue;
+      found.set(document["_id"], StoredCommunityRecommendationsSchema.parse(document["_source"]));
+    }
+    return found;
   }
 
   /**

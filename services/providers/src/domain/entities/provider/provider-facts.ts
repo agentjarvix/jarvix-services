@@ -134,6 +134,14 @@ export const ProviderOperatingHoursSchema = z.strictObject({
   origin: ProviderOriginSchema,
 });
 
+export const ProviderCommunityRecommendationSchema = z.strictObject({
+  origin: ProviderOriginSchema,
+  forCount: z.int().nonnegative(),
+  againstCount: z.int().nonnegative(),
+  firstAt: z.iso.datetime({ offset: true }),
+  lastAt: z.iso.datetime({ offset: true }),
+});
+
 const ProviderSourceContributionBaseSchema = z.strictObject({
   identifiers: z.array(ProviderIdentifierSchema).optional(),
   sources: z.array(ProviderSourceSchema).min(1),
@@ -147,6 +155,7 @@ const ProviderSourceContributionBaseSchema = z.strictObject({
   serviceAreas: z.array(ProviderServiceAreaSchema).optional(),
   operatingStatuses: z.array(ProviderOperatingStatusSchema).optional(),
   operatingHours: z.array(ProviderOperatingHoursSchema).optional(),
+  communityRecommendations: z.array(ProviderCommunityRecommendationSchema).optional(),
 });
 
 export type ProviderSourceContribution = z.infer<typeof ProviderSourceContributionBaseSchema>;
@@ -188,6 +197,7 @@ export function validateProviderSourceContribution(
     ...(contribution.serviceAreas ?? []),
     ...(contribution.operatingStatuses ?? []),
     ...(contribution.operatingHours ?? []),
+    ...(contribution.communityRecommendations ?? []),
   ];
   for (const fact of facts)
   {

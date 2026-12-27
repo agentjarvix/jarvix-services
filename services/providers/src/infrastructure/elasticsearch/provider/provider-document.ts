@@ -6,7 +6,10 @@ import { ProviderStorageError } from "../../../domain/exceptions/provider/provid
 const ProviderDocumentSchema = Provider.schema.safeExtend({
   phoneKeys: z.array(z.string()).readonly(),
   verifiedWhatsApp: z.boolean().default(false),
+  /** Community recommendations for minus against, over every origin: the ranking reads it as one number. */
+  communityBalance: z.int().optional(),
 });
+type ProviderDocument = z.infer<typeof ProviderDocumentSchema>;
 
 /** Resolve the latest conclusive answer separately for each Channel and address. */
 export function hasVerifiedWhatsApp(provider: Provider): boolean
@@ -16,19 +19,30 @@ export function hasVerifiedWhatsApp(provider: Provider): boolean
   );
 }
 
+export function communityBalance(provider: Provider): number
+{
+  return (provider.communityRecommendations ?? []).reduce(
+    (balance, recommendation) => balance + recommendation.forCount - recommendation.againstCount,
+    0,
+  );
+}
+
 /** The index projection is derived storage data, never part of the domain state. */
-export function providerDocument(provider: Provider): z.infer<typeof ProviderDocumentSchema>
+export function providerDocument(provider: Provider): ProviderDocument
 {
   return ProviderDocumentSchema.parse({
     ...provider.toJSON(),
     phoneKeys: provider.phoneKeys,
     verifiedWhatsApp: hasVerifiedWhatsApp(provider),
+    communityBalance: communityBalance(provider),
   });
 }
 
 export function readProviderDocument(value: unknown): Provider
 {
-  const { phoneKeys, verifiedWhatsApp, ...state } = ProviderDocumentSchema.parse(value);
+  const { phoneKeys, verifiedWhatsApp, communityBalance: _balance, ...state } = ProviderDocumentSchema.parse(
+    value,
+  );
   const provider = Provider.parse(state);
   if (!isDeepStrictEqual(phoneKeys, provider.phoneKeys))
   {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ProviderLocationSchema } from "../src/domain/entities/provider/provider-facts.ts";
 import { Provider } from "../src/domain/entities/provider/provider.ts";
 import {
+  communityBalance,
   providerDocument,
   readProviderDocument,
 } from "../src/infrastructure/elasticsearch/provider/provider-document.ts";
@@ -106,9 +107,17 @@ describe("canonical Provider contract", () =>
       verifiedAt: "2026-11-21T00:00:00.000Z",
     };
     const qualificationOrigin = { system: "PROVIDER_QUALIFICATION", recordId: "phone-1" };
+    const recommendation = {
+      origin,
+      forCount: 2,
+      againstCount: 1,
+      firstAt: "2023-01-19T00:00:00.000Z",
+      lastAt: "2023-02-19T00:00:00.000Z",
+    };
     const profile = {
       ...provider.toJSON(),
       sources: [...provider.sources, { ...source, ...qualificationOrigin }],
+      communityRecommendations: [recommendation],
       contactCandidates: [
         { kind: "PHONE", value: "+554500000000", origin },
         {
@@ -120,6 +129,18 @@ describe("canonical Provider contract", () =>
       ],
     };
     expect(Provider.parse(JSON.parse(JSON.stringify(profile))).toJSON()).toEqual(profile);
+    expect(
+      Provider.schema.safeParse({
+        ...profile,
+        communityRecommendations: [{ ...recommendation, forCount: -1 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      Provider.schema.safeParse({
+        ...profile,
+        communityRecommendations: [{ ...recommendation, origin: { system: "OTHER", recordId: "1" } }],
+      }).success,
+    ).toBe(false);
     expect(
       Provider.schema.safeParse({
         ...profile,
@@ -151,6 +172,32 @@ describe("canonical Provider contract", () =>
       ).toBe(false);
     }
     expect(readProviderDocument(providerDocument(Provider.parse(profile)))).toEqual(Provider.parse(profile));
+  });
+
+  it("derives the community balance from the current counts of every origin", () =>
+  {
+    const recommendation = {
+      origin,
+      forCount: 4,
+      againstCount: 1,
+      firstAt: "2023-01-19T00:00:00.000Z",
+      lastAt: "2023-02-19T00:00:00.000Z",
+    };
+    const withCounts = (counts: readonly (readonly [number, number])[]) =>
+      Provider.parse({
+        ...provider.toJSON(),
+        communityRecommendations: counts.map(([forCount, againstCount]) => ({
+          ...recommendation,
+          forCount,
+          againstCount,
+        })),
+      });
+    expect(communityBalance(withCounts([[4, 1]]))).toBe(3);
+    expect(communityBalance(withCounts([[0, 2]]))).toBe(-2);
+    expect(communityBalance(withCounts([[4, 1], [2, 0]]))).toBe(5);
+    expect(communityBalance(withCounts([]))).toBe(0);
+    expect(communityBalance(provider)).toBe(0);
+    expect(providerDocument(withCounts([[7, 1]])).communityBalance).toBe(6);
   });
 
   it("retains registration codes without promoting them to operational proof", () =>
@@ -235,11 +282,13 @@ describe("canonical Provider contract", () =>
       properties: { system: { type: "keyword" }, value: { type: "keyword" } },
     });
     expect(providerIndexTemplate.template.mappings.properties.phoneKeys).toEqual({ type: "keyword" });
-    expect(providerIndexTemplate.template.mappings.properties).not.toHaveProperty("communityBalance");
-    expect(providerIndexTemplate.template.mappings.properties).not.toHaveProperty("communityRecommendations");
+    expect(providerIndexTemplate.template.mappings.properties.communityRecommendations).toMatchObject({
+      type: "nested",
+    });
+    expect(providerIndexTemplate.template.mappings.properties.communityBalance).toEqual({ type: "long" });
     const schema = MappingSchema.parse(z.toJSONSchema(Provider.schema));
     expect(Object.keys(providerIndexTemplate.template.mappings.properties).sort()).toEqual(
-      [...Object.keys(schema.properties), "phoneKeys", "verifiedWhatsApp"].sort(),
+      [...Object.keys(schema.properties), "phoneKeys", "verifiedWhatsApp", "communityBalance"].sort(),
     );
   });
 });

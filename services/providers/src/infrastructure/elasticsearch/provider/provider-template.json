@@ -371,11 +371,44 @@
             }
           }
         },
+        "communityRecommendations": {
+          "type": "nested",
+          "dynamic": "strict",
+          "properties": {
+            "origin": {
+              "type": "object",
+              "dynamic": "strict",
+              "properties": {
+                "system": {
+                  "type": "keyword"
+                },
+                "recordId": {
+                  "type": "keyword"
+                }
+              }
+            },
+            "forCount": {
+              "type": "long"
+            },
+            "againstCount": {
+              "type": "long"
+            },
+            "firstAt": {
+              "type": "date"
+            },
+            "lastAt": {
+              "type": "date"
+            }
+          }
+        },
         "phoneKeys": {
           "type": "keyword"
         },
         "verifiedWhatsApp": {
           "type": "boolean"
+        },
+        "communityBalance": {
+          "type": "long"
         }
       }
     }

@@ -16,6 +16,10 @@ import {
 import { copyProviders, type ProviderCopyResult } from "../../infrastructure/provider-copy/copy-providers.ts";
 import { assertCopyTargetDiffersFromSource } from "../../infrastructure/provider-copy/copy-target-guard.ts";
 import { ElasticsearchProviderCatalogSource } from "../../infrastructure/provider-copy/provider-catalog-source.ts";
+import {
+  type ProviderReconcileResult,
+  reconcileProviders,
+} from "../../infrastructure/provider-copy/reconcile-providers.ts";
 import { ProviderWriter } from "../../infrastructure/provider-write/provider-writer.ts";
 import { TavilySearch } from "../../infrastructure/tavily/tavily-search.ts";
 import { WebSearch } from "../../infrastructure/web-search/web-search.ts";
@@ -240,6 +244,44 @@ export async function runCopyProviders(): Promise<ProviderCopyResult>
   {
     await pool.end();
   }
+}
+
+/**
+ * Brings the community recommendations of a Jarvix that is still running into this service's catalog, to the
+ * Providers it holds, and changes nothing else in their documents. The source is only read. It never runs against
+ * production without its owner's approval; it can run again, and it ends by reading the recommended Providers back and
+ * counting those that differ from the source.
+ *
+ * It refuses to start when the source and the target are the same cluster with the same index prefix.
+ */
+export async function runReconcileProviders(): Promise<ProviderReconcileResult>
+{
+  const sourceUrl = requiredVariable("PROVIDERS_COPY_SOURCE_ELASTICSEARCH_URL");
+  const targetUrl = requiredVariable("PROVIDERS_ELASTICSEARCH_URL");
+  const sourcePrefix = optionalVariable("PROVIDERS_COPY_SOURCE_ELASTICSEARCH_INDEX_PREFIX");
+  const targetPrefix = optionalVariable("PROVIDERS_ELASTICSEARCH_INDEX_PREFIX");
+  assertCopyTargetDiffersFromSource(
+    { url: sourceUrl, ...(sourcePrefix === undefined ? {} : { indexPrefix: sourcePrefix }) },
+    { url: targetUrl, ...(targetPrefix === undefined ? {} : { indexPrefix: targetPrefix }) },
+  );
+  const logger = pino({ name: "providers-reconcile", level: optionalVariable("LOG_LEVEL") ?? "info" });
+  const target = new ElasticsearchProviderRepository(
+    targetUrl,
+    optionalVariable("PROVIDERS_ELASTICSEARCH_USERNAME"),
+    optionalVariable("PROVIDERS_ELASTICSEARCH_PASSWORD"),
+    undefined,
+    targetPrefix,
+  );
+  const source = new ElasticsearchProviderCatalogSource(
+    sourceUrl,
+    optionalVariable("PROVIDERS_COPY_SOURCE_ELASTICSEARCH_USERNAME"),
+    optionalVariable("PROVIDERS_COPY_SOURCE_ELASTICSEARCH_PASSWORD"),
+    sourcePrefix,
+  );
+  await target.initialize();
+  const result = await reconcileProviders(source, target);
+  logger.info({ event: "providers_reconcile_completed", ...result });
+  return result;
 }
 
 /**
