@@ -15,6 +15,8 @@ export interface ProviderToolCaller
   readonly work?: string;
   /** The message of the person that woke this call, when the Runtime says one did; none for a timer or an event. */
   readonly messageId?: string;
+  /** True when the access that made the call belongs to a trusted application, as the Runtime is; absent is not trusted. */
+  readonly trusted?: boolean;
 }
 
 const criteria = ProviderSearchCriteriaSchema.shape;
@@ -144,6 +146,37 @@ export type EraseGroupToolInput = z.infer<typeof EraseGroupToolInputSchema>;
 export const eraseGroupToolDescription =
   "A group was erased: its Cases' history with Providers and its Provider preferences leave. The Providers themselves, and everyone else's rows, stay. Calling again changes nothing.";
 
+export const ResolveContactReferenceToolInputSchema = z.strictObject({
+  contactReference: z.string().min(1).max(200).describe(
+    "The contactReference of a search hit, exactly as the search gave it: provider:<providerId>.",
+  ),
+  contactIndex: z.number().int().min(0).optional().describe(
+    "The index of the contact the model chose in the hit's contacts; without it, the first contact that is not an email and is registered on WhatsApp, otherwise the first that is not an email.",
+  ),
+});
+export type ResolveContactReferenceToolInput = z.infer<typeof ResolveContactReferenceToolInputSchema>;
+
+export const resolveContactReferenceToolDescription =
+  "Resolve the contactReference a model chose in a Provider search into the Provider's name and phone, for the application's code to contact the Provider: the phone never reaches the model. Only the Runtime's trusted client calls it. It reads exactly the Provider the reference names, with no search and no substitute; a deleted Provider, an unknown or different id, or one with no phone is refused.";
+
+/** Why a contact reference was not resolved. */
+export const ContactReferenceRefusalCodes = [
+  "NOT_TRUSTED",
+  "NO_PERSON",
+  "INVALID_REFERENCE",
+  "PROVIDER_UNAVAILABLE",
+  "PROVIDER_DELETED",
+  "NO_CONTACT",
+] as const;
+export type ContactReferenceRefusalCode = (typeof ContactReferenceRefusalCodes)[number];
+
+/** The answer of the resolution: the Provider's name and phone, or the code of the refusal. */
+export const ContactReferenceResolutionSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("RESOLVED"), name: z.string().nullable(), phone: z.string() }),
+  z.strictObject({ status: z.literal("REFUSED"), code: z.enum(ContactReferenceRefusalCodes) }),
+]);
+export type ContactReferenceResolution = z.infer<typeof ContactReferenceResolutionSchema>;
+
 export interface ProviderHistoryErased
 {
   readonly erased: true;
@@ -177,6 +210,10 @@ export interface IProviderTools
     caller: ProviderToolCaller,
     input: RecordWorkContactsToolInput,
   ): Promise<WorkContactsRecorded>;
+  resolveContactReference(
+    caller: ProviderToolCaller,
+    input: ResolveContactReferenceToolInput,
+  ): Promise<ContactReferenceResolution>;
   erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>;
   eraseGroup(caller: ProviderToolCaller, input: EraseGroupToolInput): Promise<ProviderHistoryErased>;
 }

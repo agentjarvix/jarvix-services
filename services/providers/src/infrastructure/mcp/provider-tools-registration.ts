@@ -14,6 +14,8 @@ import {
   RecordChannelVerificationToolInputSchema,
   recordWorkContactsToolDescription,
   RecordWorkContactsToolInputSchema,
+  resolveContactReferenceToolDescription,
+  ResolveContactReferenceToolInputSchema,
   setProviderPreferenceToolDescription,
   SetProviderPreferenceToolInputSchema,
 } from "../../application/providers/provider-tools-contract.ts";
@@ -100,6 +102,17 @@ export function registerApplicationProviderTools(
     (input) =>
       answered(log, "record_work_contacts", async () => ({
         ...await tools.recordWorkContacts(caller, input),
+      })),
+  );
+  server.registerTool(
+    "resolve_contact_reference",
+    {
+      description: resolveContactReferenceToolDescription,
+      inputSchema: ResolveContactReferenceToolInputSchema,
+    },
+    (input) =>
+      answered(log, "resolve_contact_reference", async () => ({
+        ...await tools.resolveContactReference(caller, input),
       })),
   );
   server.registerTool(

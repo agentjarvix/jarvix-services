@@ -44,6 +44,7 @@ function setup(questionApplies: boolean)
     { record: vi.fn() },
     new InMemoryNeighborsOffers(),
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },
+    { read: () => Promise.resolve(null) },
   );
   const widened = (): boolean[] =>
     search.mock.calls.map(([request]) => request.place.includeNeighboringCities === true);

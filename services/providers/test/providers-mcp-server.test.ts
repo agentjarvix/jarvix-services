@@ -8,6 +8,7 @@ import {
   type ProviderSearchDependencies,
 } from "../src/application/providers/provider-search.ts";
 import { ProviderTools } from "../src/application/providers/provider-tools.ts";
+import { Provider } from "../src/domain/entities/provider/provider.ts";
 import type { CityRegion } from "../src/domain/repositories/cities/i-cities.ts";
 import type {
   IProviderHistoryRepository,
@@ -172,6 +173,7 @@ beforeAll(async () =>
       searchLimits: { results: 10, bytes: 32768 },
       searchTimeoutMs: 5000,
     },
+    { read: (providerId) => Promise.resolve(providerId === knownProvider.providerId ? knownProvider : null) },
   );
   server = providersMcpHttpServer({
     tools,
@@ -195,6 +197,19 @@ afterAll(async () =>
 {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
+
+function syntheticProvider(): Provider
+{
+  const provider = providerSearchResultFixture().hits[0]?.provider;
+  if (provider === undefined) throw new Error("Synthetic Provider is unavailable");
+  const origin = { system: "SYNTHETIC_REGISTRY", recordId: "synthetic-record" };
+  return Provider.parse({
+    ...provider.toJSON(),
+    contactCandidates: [{ kind: "PHONE", value: "+5511999990001", origin }],
+  });
+}
+
+const knownProvider = syntheticProvider();
 
 const searchArguments = { cityRegionId: cityId, terms: ["encanador"] };
 
@@ -529,6 +544,7 @@ it("offers the model only the model-facing tools at /mcp and the application onl
     "erase_person",
     "record_channel_verification",
     "record_work_contacts",
+    "resolve_contact_reference",
   ]);
 });
 
@@ -614,6 +630,7 @@ describe.each(["modern", "legacy"] as const)(
             "erase_person",
             "record_channel_verification",
             "record_work_contacts",
+            "resolve_contact_reference",
           ]],
         ] as const
       )
@@ -674,3 +691,56 @@ describe.each(["modern", "legacy"] as const)(
     });
   },
 );
+
+describe("resolve_contact_reference", () =>
+{
+  async function resolve(headers: Record<string, string>, reference: string): Promise<unknown>
+  {
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers } }));
+    try
+    {
+      const result = await client.callTool({
+        name: "resolve_contact_reference",
+        arguments: { contactReference: reference },
+      });
+      return result.structuredContent;
+    }
+    finally
+    {
+      await client.close();
+    }
+  }
+
+  it("resolves for the Runtime's trusted client, refuses an application calling directly, and the model path does not offer it", async () =>
+  {
+    const reference = `provider:${knownProvider.providerId}`;
+    expect(await resolve(viaRuntime, reference)).toEqual({
+      status: "RESOLVED",
+      name: "Synthetic cooling Retail",
+      phone: "+5511999990001",
+    });
+    expect(await resolve(direct, reference)).toEqual({ status: "REFUSED", code: "NOT_TRUSTED" });
+    expect(await toolsOn(url, viaRuntime)).not.toContain("resolve_contact_reference");
+  });
+
+  it("is refused with 401 when the access is revoked, before the tool runs", async () =>
+  {
+    const response = await fetch(applicationUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...viaRuntime,
+        authorization: "Bearer revoked-token",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "resolve_contact_reference", arguments: { contactReference: "provider:x" } },
+      }),
+    });
+    expect(response.status).toBe(401);
+  });
+});

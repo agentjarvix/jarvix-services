@@ -137,6 +137,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       },
       searchTimeoutMs: positiveInteger("PROVIDERS_SEARCH_TIMEOUT_MS"),
     },
+    providers,
   );
   const applicationClaim = optionalVariable("PROVIDERS_ACCESS_APPLICATION_CLAIM");
   const door = providersMcpHttpServer({

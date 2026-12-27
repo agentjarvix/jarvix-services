@@ -50,17 +50,25 @@ function bearer(request: IncomingMessage): string
   return token;
 }
 
+/** Who a call is for, and whether the access that made it belongs to a trusted application. */
+interface CallerOfAccess
+{
+  readonly caller: ServiceCaller;
+  readonly trusted: boolean;
+}
+
 /** For whom the call is made, from its verified access and Runtime-style headers; refusals carry their status. */
 async function callerOf(
   request: IncomingMessage,
   dependencies: ProvidersMcpDependencies,
-): Promise<ServiceCaller>
+): Promise<CallerOfAccess>
 {
   const applicationId = await dependencies.verifyAccess(bearer(request));
-  return readServiceCaller(
-    { get: (name) => first(request.headers[name]) },
-    { applicationId, trusted: dependencies.trustedApplications.has(applicationId) },
-  );
+  const trusted = dependencies.trustedApplications.has(applicationId);
+  return {
+    caller: readServiceCaller({ get: (name) => first(request.headers[name]) }, { applicationId, trusted }),
+    trusted,
+  };
 }
 
 function refusalStatus(error: unknown): number | null
@@ -80,9 +88,10 @@ async function answer(
 ): Promise<void>
 {
   let caller: ServiceCaller;
+  let trusted: boolean;
   try
   {
-    caller = await callerOf(request, dependencies);
+    ({ caller, trusted } = await callerOf(request, dependencies));
   }
   catch (error)
   {
@@ -101,6 +110,7 @@ async function answer(
       {
         applicationId: caller.applicationId,
         tenantId: caller.tenantId,
+        trusted,
         ...(caller.personId === undefined ? {} : { personId: caller.personId }),
         ...(caller.groupId === undefined ? {} : { groupId: caller.groupId }),
         ...(caller.personGroupIds === undefined ? {} : { personGroupIds: caller.personGroupIds }),

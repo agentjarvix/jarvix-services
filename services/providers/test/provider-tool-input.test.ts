@@ -80,6 +80,7 @@ it("writes a preference to the person's or the Group's history only, never to th
     { record: vi.fn() },
     { read: vi.fn(), offer: vi.fn(), clear: vi.fn() },
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },
+    { read: () => Promise.resolve(null) },
   );
   await tools.setPreference(
     { applicationId: "app", tenantId: "tenant", personId: "person-1" },

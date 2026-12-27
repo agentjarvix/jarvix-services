@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { Provider } from "../../domain/entities/provider/provider.ts";
 import type { INeighborsOffers } from "../../domain/repositories/provider/i-neighbors-offers.ts";
 import type {
   IProviderHistoryRepository,
   ProviderHistoryScope,
 } from "../../domain/repositories/provider/i-provider-history-repository.ts";
+import type { IProviderRepository } from "../../domain/repositories/provider/i-provider-repository.ts";
 import type { ProviderSearchLimits } from "../../domain/repositories/provider/provider-operations.ts";
 import { type ChannelVerificationRecorder, ChannelVerificationRefused } from "./channel-verification.ts";
 import type { ProviderSearch, ProviderSearchModelOutput } from "./provider-search.ts";
 import {
   type ChannelVerificationRecorded,
+  type ContactReferenceResolution,
   type EraseGroupToolInput,
   type ErasePersonToolInput,
   type IProviderTools,
@@ -19,6 +22,7 @@ import {
   ProviderToolRefusal,
   type RecordChannelVerificationToolInput,
   type RecordWorkContactsToolInput,
+  type ResolveContactReferenceToolInput,
   type SetProviderPreferenceToolInput,
   type WorkContactsRecorded,
 } from "./provider-tools-contract.ts";
@@ -43,6 +47,7 @@ export class ProviderTools implements IProviderTools
     private readonly verification: Pick<ChannelVerificationRecorder, "record">,
     private readonly neighborsOffers: INeighborsOffers,
     private readonly configuration: ProviderToolsConfiguration,
+    private readonly providers: Pick<IProviderRepository, "read">,
   )
   {}
 
@@ -159,6 +164,42 @@ export class ProviderTools implements IProviderTools
       }
       throw error;
     }
+  }
+
+  /**
+   * Resolves the reference of a hit into its Provider's name and phone, for the Runtime's code. It reads exactly the
+   * Provider the reference names, never searches, and refuses a deleted one, a different id and a caller that is not
+   * trusted: the phone never reaches the model (PROV-024).
+   */
+  async resolveContactReference(
+    caller: ProviderToolCaller,
+    input: ResolveContactReferenceToolInput,
+  ): Promise<ContactReferenceResolution>
+  {
+    if (caller.trusted !== true) return { status: "REFUSED", code: "NOT_TRUSTED" };
+    if (caller.personId === undefined) return { status: "REFUSED", code: "NO_PERSON" };
+    const providerId = /^provider:(.+)$/u.exec(input.contactReference)?.[1];
+    if (providerId === undefined || !Provider.schema.shape.providerId.safeParse(providerId).success)
+    {
+      return { status: "REFUSED", code: "INVALID_REFERENCE" };
+    }
+    const provider = await this.providers.read(providerId);
+    if (provider?.providerId !== providerId) return { status: "REFUSED", code: "PROVIDER_UNAVAILABLE" };
+    if (provider.deletedAt !== undefined) return { status: "REFUSED", code: "PROVIDER_DELETED" };
+    const phones = (provider.contactCandidates ?? []).map((contact, index) => ({
+      index,
+      phone: contact.kind === "EMAIL" ? null : Provider.normalizePhone(contact.value, contact.countryCode),
+      registered: contact.kind !== "EMAIL"
+        && provider.hasVerifiedWhatsAppAddress(contact.value, contact.countryCode),
+    }));
+    const chosen = input.contactIndex === undefined
+      ? phones.find((contact) => contact.phone !== null && contact.registered)
+        ?? phones.find((contact) => contact.phone !== null)
+      : phones[input.contactIndex];
+    if (chosen?.phone == null) return { status: "REFUSED", code: "NO_CONTACT" };
+    const names = provider.names ?? [];
+    const name = (names.find((entry) => entry.kind === "TRADE") ?? names[0])?.value;
+    return { status: "RESOLVED", name: name ?? null, phone: chosen.phone };
   }
 
   async erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>
