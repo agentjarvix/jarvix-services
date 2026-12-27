@@ -26,6 +26,11 @@ import { ProviderTools } from "../providers/provider-tools.ts";
 import { WebProviderDiscovery } from "../providers/web-provider-discovery.ts";
 import { createProvidersLoader } from "./providers-loader.ts";
 
+interface SchemaRow
+{
+  readonly schema: string | null;
+}
+
 function requiredVariable(name: string): string
 {
   const value = process.env[name]?.trim();
@@ -219,6 +224,14 @@ export async function runCopyProviders(): Promise<ProviderCopyResult>
   try
   {
     await target.initialize();
+    const schema = (await pool.query<SchemaRow>("SELECT current_schema() AS schema"))
+      .rows[0]?.schema;
+    if (schema === undefined || schema === null || schema === "public")
+    {
+      throw new Error(
+        "The copy target must be the service login, whose search_path names the service schema",
+      );
+    }
     const result = await copyProviders(source, target, pool);
     logger.info({ event: "providers_copy_completed", ...result });
     return result;

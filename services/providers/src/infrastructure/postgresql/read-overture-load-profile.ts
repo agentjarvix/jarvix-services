@@ -12,7 +12,7 @@ export async function readOvertureLoadProfile(database: Pick<pg.Pool, "query">):
             scan_batch_size AS "scanBatchSize",
             write_batch_size AS "writeBatchSize",
             write_batch_gap_ms AS "writeBatchGapMs"
-     FROM ingestion.overture_load_profile
+     FROM overture_load_profile
      WHERE singleton`,
   );
   const profile = result.rows[0];

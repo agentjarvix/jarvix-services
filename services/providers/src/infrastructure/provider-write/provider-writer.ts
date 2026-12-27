@@ -177,11 +177,11 @@ export class ProviderWriter
     const id = Provider.schema.shape.providerId.parse(providerId);
     return this.transaction(async (client) =>
     {
-      await client.query("SELECT key FROM public.provider_key WHERE provider_id=$1 ORDER BY key FOR UPDATE", [
+      await client.query("SELECT key FROM provider_key WHERE provider_id=$1 ORDER BY key FOR UPDATE", [
         id,
       ]);
       const deleted = await this.providers.delete(id, new Date().toISOString());
-      await client.query("DELETE FROM public.provider_key WHERE provider_id=$1", [id]);
+      await client.query("DELETE FROM provider_key WHERE provider_id=$1", [id]);
       return deleted;
     });
   }
@@ -271,13 +271,13 @@ export class ProviderWriter
     const keys = [...claimed.keys()].sort();
     const locking = performance.now();
     const inserted = new Set((await client.query<InsertedKeyRow>(
-      `INSERT INTO public.provider_key(key, provider_id)
+      `INSERT INTO provider_key(key, provider_id)
         SELECT key, provider_id FROM unnest($1::text[], $2::uuid[]) AS claimed(key, provider_id) ORDER BY key
         ON CONFLICT (key) DO NOTHING RETURNING key`,
       [keys, keys.map((key) => claimed.get(key))],
     )).rows.map((row) => row.key));
     const locked = (await client.query<ProviderKeyRow>(
-      "SELECT key, provider_id FROM public.provider_key WHERE key = ANY($1) ORDER BY key FOR UPDATE",
+      "SELECT key, provider_id FROM provider_key WHERE key = ANY($1) ORDER BY key FOR UPDATE",
       [keys],
     )).rows;
     timings.lockMilliseconds = performance.now() - locking;
@@ -387,7 +387,7 @@ export class ProviderWriter
     }
     const assigned = keys.filter((key) => claimed.has(key));
     await client.query(
-      `UPDATE public.provider_key AS target SET provider_id = assigned.provider_id
+      `UPDATE provider_key AS target SET provider_id = assigned.provider_id
         FROM unnest($1::text[], $2::uuid[]) AS assigned(key, provider_id)
         WHERE target.key = assigned.key AND target.provider_id <> assigned.provider_id`,
       [assigned, assigned.map((key) => claimed.get(key))],
@@ -395,12 +395,12 @@ export class ProviderWriter
     const unclaimed = keys.filter((key) => inserted.has(key) && !claimed.has(key));
     if (unclaimed.length > 0)
     {
-      await client.query("DELETE FROM public.provider_key WHERE key = ANY($1)", [unclaimed]);
+      await client.query("DELETE FROM provider_key WHERE key = ANY($1)", [unclaimed]);
     }
     if (staged.size > 0)
     {
       await client.query(
-        "DELETE FROM public.provider_key WHERE provider_id = ANY($1) AND NOT (key = ANY($2))",
+        "DELETE FROM provider_key WHERE provider_id = ANY($1) AND NOT (key = ANY($2))",
         [[...staged.keys()], [...claimed.keys()]],
       );
     }

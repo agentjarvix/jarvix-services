@@ -38,6 +38,11 @@ import {
   OvertureSettings,
 } from "./overture-configuration.ts";
 
+interface SchemaRow
+{
+  readonly schema: string | null;
+}
+
 export interface ProvidersLoaderConfiguration
 {
   /** The loader's login: it writes the catalog, the pipeline tables and Mastra's runs. */
@@ -157,12 +162,19 @@ export async function createProvidersLoader(configuration: ProvidersLoaderConfig
     createOvertureRegionalScanWorkflow(batch, configuration.logger),
     repository,
   );
+  // The login's search_path names the service schema, and Mastra keeps its tables there beside the service's own.
+  const databaseSchema = (await queryPool.query<SchemaRow>("SELECT current_schema() AS schema")).rows[0]
+    ?.schema;
+  if (databaseSchema === undefined || databaseSchema === null)
+  {
+    throw new Error("The loader login has no schema");
+  }
   const storage = new PostgresStoreVNext({
     id: "providers",
-    schemaName: "mastra",
+    schemaName: databaseSchema,
     disableInit: true,
     connectionString: configuration.databaseUrl,
-    observability: { connectionString: configuration.databaseUrl, schemaName: "mastra" },
+    observability: { connectionString: configuration.databaseUrl, schemaName: databaseSchema },
   });
   const mastra = new Mastra({
     storage,

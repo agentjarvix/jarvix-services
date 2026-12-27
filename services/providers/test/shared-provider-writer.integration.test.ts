@@ -76,7 +76,7 @@ it.each([false, true])(
     finally
     {
       await fetch(new URL(providerIndex(indexPrefix).name, node), { method: "DELETE" });
-      await data.query("DELETE FROM public.provider_key");
+      await data.query("DELETE FROM provider_key");
     }
   },
 );

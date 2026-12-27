@@ -1,15 +1,15 @@
 -- Disposable local/test credentials only. Production sets its own passwords.
--- Migrations connect as the migration login and assume providers_owner (application-access.sql).
+-- Migrations connect as the general role and assume providers_owner (application-access.sql).
+CREATE ROLE jarvix_admin LOGIN PASSWORD 'jarvix_admin' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 CREATE ROLE providers_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 CREATE ROLE providers LOGIN PASSWORD 'providers' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 CREATE ROLE providers_catalog_writer_login LOGIN PASSWORD 'providers_catalog_writer_login' NOSUPERUSER NOBYPASSRLS
   NOCREATEDB NOCREATEROLE;
 CREATE ROLE providers_loader_login LOGIN PASSWORD 'providers_loader_login' NOSUPERUSER NOBYPASSRLS NOCREATEDB
   NOCREATEROLE;
-CREATE ROLE providers_migrator LOGIN PASSWORD 'providers_migrator' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 
-CREATE DATABASE providers OWNER providers_owner;
+CREATE DATABASE jarvix OWNER jarvix_admin;
 
-\connect providers
+\connect jarvix
 
 \ir application-access.sql

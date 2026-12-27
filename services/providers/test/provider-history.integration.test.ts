@@ -76,7 +76,7 @@ describe("Provider history", () =>
       result: "FAILED",
     });
     expect((await history.read(mine, ana, null, "case-1")).contributions.has(other)).toBe(false);
-    const raw = await pool.query("SELECT count(*)::int AS rows FROM public.provider_history");
+    const raw = await pool.query("SELECT count(*)::int AS rows FROM provider_history");
     expect(raw.rows).toEqual([{ rows: 0 }]);
   });
 

@@ -12,12 +12,12 @@ BEGIN
 END;
 $$;
 
-CREATE TABLE public.provider_key (
+CREATE TABLE ${flyway:defaultSchema}.provider_key (
   key text PRIMARY KEY CHECK (key ~ '^(phone|id):.+'),
   provider_id uuid NOT NULL
 );
 
-CREATE INDEX provider_key_provider_id ON public.provider_key (provider_id);
+CREATE INDEX provider_key_provider_id ON ${flyway:defaultSchema}.provider_key (provider_id);
 
-GRANT SELECT ON public.provider_key TO providers_reader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.provider_key TO providers_loader;
+GRANT SELECT ON ${flyway:defaultSchema}.provider_key TO providers_reader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ${flyway:defaultSchema}.provider_key TO providers_loader;

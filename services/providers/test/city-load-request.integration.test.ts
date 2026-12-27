@@ -47,18 +47,18 @@ describe("The load a search asks for", () =>
     const rows = async () =>
       (await owner.query<LoadRow>(
         `SELECT configuration.pipeline_name AS "pipelineName", state.mode, state.state
-         FROM ingestion.pipeline_configuration AS configuration
-         JOIN ingestion.pipeline_state AS state USING (region_id, pipeline_name)
+         FROM pipeline_configuration AS configuration
+         JOIN pipeline_state AS state USING (region_id, pipeline_name)
          WHERE configuration.region_id = $1`,
         [city],
       )).rows;
     expect(await rows()).toEqual([{ pipelineName: "overture-import", mode: "LIVE", state: "ENABLED" }]);
     // An administrator's choice after the first ask stands: a paused city is not enabled again.
-    await owner.query("UPDATE ingestion.pipeline_state SET state = 'DISABLED' WHERE region_id = $1", [city]);
+    await owner.query("UPDATE pipeline_state SET state = 'DISABLED' WHERE region_id = $1", [city]);
     await requests.request(city);
     expect(await rows()).toEqual([{ pipelineName: "overture-import", mode: "LIVE", state: "DISABLED" }]);
     const count = await owner.query<RowCount>(
-      "SELECT count(*)::int AS rows FROM ingestion.pipeline_configuration WHERE region_id = $1",
+      "SELECT count(*)::int AS rows FROM pipeline_configuration WHERE region_id = $1",
       [city],
     );
     expect(count.rows).toEqual([{ rows: 1 }]);
@@ -67,15 +67,15 @@ describe("The load a search asks for", () =>
   it("is the only thing the answering login can do to the pipeline: it cannot read or write the tables", async () =>
   {
     const refused: readonly string[] = [
-      "SELECT * FROM ingestion.pipeline_configuration",
-      "SELECT * FROM ingestion.pipeline_state",
-      `INSERT INTO ingestion.pipeline_configuration (region_id, pipeline_name, parameters)
+      "SELECT * FROM pipeline_configuration",
+      "SELECT * FROM pipeline_state",
+      `INSERT INTO pipeline_configuration (region_id, pipeline_name, parameters)
        VALUES ('${otherCity}', 'overture-import', '{}')`,
-      `INSERT INTO ingestion.pipeline_state (region_id, pipeline_name, mode, state, settings)
+      `INSERT INTO pipeline_state (region_id, pipeline_name, mode, state, settings)
        VALUES ('${otherCity}', 'overture-import', 'LIVE', 'ENABLED', '{}')`,
-      "UPDATE ingestion.pipeline_state SET state = 'ENABLED'",
-      "UPDATE ingestion.pipeline_configuration SET parameters = '{}'",
-      "DELETE FROM ingestion.pipeline_configuration",
+      "UPDATE pipeline_state SET state = 'ENABLED'",
+      "UPDATE pipeline_configuration SET parameters = '{}'",
+      "DELETE FROM pipeline_configuration",
     ];
     for (const statement of refused)
     {
@@ -83,7 +83,7 @@ describe("The load a search asks for", () =>
       // 42501 is "permission denied": refused for want of a grant, not for a name that is wrong.
       expect(error instanceof pg.DatabaseError ? error.code : error, statement).toBe("42501");
     }
-    const none = await owner.query("SELECT 1 FROM ingestion.pipeline_configuration WHERE region_id = $1", [
+    const none = await owner.query("SELECT 1 FROM pipeline_configuration WHERE region_id = $1", [
       otherCity,
     ]);
     expect(none.rows).toEqual([]);
@@ -91,7 +91,7 @@ describe("The load a search asks for", () =>
 
   it("takes no pipeline argument and a login other than the runtime one cannot call it", async () =>
   {
-    const error = await runtime.query("SELECT ingestion.request_city_load($1::uuid, 'cnpj-import')", [
+    const error = await runtime.query("SELECT request_city_load($1::uuid, 'cnpj-import')", [
       otherCity,
     ])
       .then(() => null, (failure: unknown) => failure);
@@ -102,7 +102,7 @@ describe("The load a search asks for", () =>
     });
     try
     {
-      const refused = await writer.query("SELECT ingestion.request_city_load($1::uuid)", [otherCity])
+      const refused = await writer.query("SELECT request_city_load($1::uuid)", [otherCity])
         .then(() => null, (failure: unknown) => failure);
       expect(refused instanceof pg.DatabaseError ? refused.code : refused).toBe("42501");
     }

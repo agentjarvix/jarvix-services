@@ -36,7 +36,7 @@ it("reads Overture city receipts and rejects a conflicting aggregate on replay",
     for (let index = 0; index < 2; index += 1)
     {
       const city = { id: uuidV7() };
-      await owner.insertInto("ingestion.pipelineConfiguration").values({
+      await owner.insertInto("pipelineConfiguration").values({
         regionId: city.id,
         pipelineName: overturePipelineName,
         parameters: {},
@@ -82,7 +82,7 @@ it("reads Overture city receipts and rejects a conflicting aggregate on replay",
         }),
       )).rejects.toThrow("completion proof differs");
 
-      await sql`INSERT INTO ingestion.pipeline_completion (region_id, pipeline_name, input_fingerprint, producer_version)
+      await sql`INSERT INTO pipeline_completion (region_id, pipeline_name, input_fingerprint, producer_version)
         VALUES (${city.id}::uuid, ${overturePipelineName}, 'older-completion', 3)`.execute(owner);
       const older = await repository.readCompletion(city.id, "older-completion", 3);
       expect(older?.sourceRefusals).toEqual([]);
@@ -114,12 +114,12 @@ it("reads every configuration and every state of one mode in one query each", as
     {
       const city = { id: uuidV7() };
       cities.push(city.id);
-      await owner.insertInto("ingestion.pipelineConfiguration").values({
+      await owner.insertInto("pipelineConfiguration").values({
         regionId: city.id,
         pipelineName: overturePipelineName,
         parameters: {},
       }).execute();
-      await owner.insertInto("ingestion.pipelineState").values({
+      await owner.insertInto("pipelineState").values({
         regionId: city.id,
         pipelineName: overturePipelineName,
         mode: "LIVE",

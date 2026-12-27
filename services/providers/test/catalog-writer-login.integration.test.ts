@@ -53,7 +53,7 @@ it("writes a web Provider's keys with the catalog writer login, which holds noth
   })]);
   if (written === undefined || !("provider" in written)) throw new Error("Expected a Provider");
   const provider = written.provider;
-  const keys = await catalogWriter.query("SELECT key FROM public.provider_key WHERE provider_id = $1", [
+  const keys = await catalogWriter.query("SELECT key FROM provider_key WHERE provider_id = $1", [
     provider.providerId,
   ]);
   expect(keys.rows.length).toBeGreaterThan(0);
@@ -62,15 +62,14 @@ it("writes a web Provider's keys with the catalog writer login, which holds noth
 it("cannot read or write the pipeline, Mastra's or any other table, and cannot change the schema", async () =>
 {
   const refused: readonly string[] = [
-    "SELECT * FROM ingestion.pipeline_state",
-    "INSERT INTO ingestion.pipeline_state DEFAULT VALUES",
-    "DELETE FROM ingestion.pipeline_configuration",
-    "SELECT * FROM mastra.mastra_workflow_snapshot",
-    "SELECT * FROM public.provider_history",
-    "SELECT * FROM public.google_places_quota_reservation",
-    "CREATE TABLE public.not_allowed (id int)",
-    "CREATE TABLE ingestion.not_allowed (id int)",
-    "TRUNCATE public.provider_key",
+    "SELECT * FROM pipeline_state",
+    "INSERT INTO pipeline_state DEFAULT VALUES",
+    "DELETE FROM pipeline_configuration",
+    "SELECT * FROM services_providers.mastra_workflow_snapshot",
+    "SELECT * FROM provider_history",
+    "SELECT * FROM google_places_quota_reservation",
+    "CREATE TABLE not_allowed (id int)",
+    "TRUNCATE provider_key",
   ];
   for (const statement of refused)
   {

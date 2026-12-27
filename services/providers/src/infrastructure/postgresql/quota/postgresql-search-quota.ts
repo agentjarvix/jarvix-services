@@ -47,9 +47,9 @@ export class PostgreSqlGooglePlacesQuota implements IGooglePlacesQuota
         `WITH billing_month AS (
            SELECT date_trunc('month', statement_timestamp() AT TIME ZONE 'America/Los_Angeles')::date AS month_start
          ), reservation AS (
-           INSERT INTO public.google_places_quota_reservation (month_start)
+           INSERT INTO google_places_quota_reservation (month_start)
            SELECT billing_month.month_start FROM billing_month
-           WHERE (SELECT count(*) FROM public.google_places_quota_reservation AS prior
+           WHERE (SELECT count(*) FROM google_places_quota_reservation AS prior
                   WHERE prior.month_start = billing_month.month_start) < $1
            RETURNING 1
          )
@@ -83,11 +83,11 @@ export class PostgreSqlTavilyQuota implements ITavilyQuota
   {
     checkCap(cap, "Tavily");
     const result = await this.pool.query<TavilyQuotaReservation>(
-      `INSERT INTO public.tavily_quota (month_start, reservations)
+      `INSERT INTO tavily_quota (month_start, reservations)
        VALUES (date_trunc('month', statement_timestamp() AT TIME ZONE 'UTC')::date, 1)
        ON CONFLICT (month_start) DO UPDATE
-       SET reservations = public.tavily_quota.reservations + 1
-       WHERE public.tavily_quota.reservations < $1 AND NOT public.tavily_quota.provider_exhausted
+       SET reservations = tavily_quota.reservations + 1
+       WHERE tavily_quota.reservations < $1 AND NOT tavily_quota.provider_exhausted
        RETURNING to_char(month_start, 'YYYY-MM-DD') AS month`,
       [cap],
     );
@@ -97,7 +97,7 @@ export class PostgreSqlTavilyQuota implements ITavilyQuota
   async exhaust(reservation: TavilyQuotaReservation): Promise<void>
   {
     await this.pool.query(
-      "UPDATE public.tavily_quota SET provider_exhausted = true WHERE month_start = $1::date",
+      "UPDATE tavily_quota SET provider_exhausted = true WHERE month_start = $1::date",
       [reservation.month],
     );
   }

@@ -8,7 +8,7 @@ import {
   type PipelineValueParser,
 } from "../../application/configurations/pipeline-configuration.ts";
 import { PipelineCompletion } from "../../application/pipelines/pipeline-completion-contract.ts";
-import type { DB, IngestionPipelineCompletion, Json } from "./generated/database.ts";
+import type { DB, Json, PipelineCompletion as PipelineCompletionTable } from "./generated/database.ts";
 
 function jsonb(value: unknown): RawBuilder<Json>
 {
@@ -16,7 +16,7 @@ function jsonb(value: unknown): RawBuilder<Json>
   return sql<Json>`${serialized}::jsonb`;
 }
 
-function completionFromRow(row: Selectable<IngestionPipelineCompletion>): PipelineCompletion
+function completionFromRow(row: Selectable<PipelineCompletionTable>): PipelineCompletion
 {
   return PipelineCompletion.parse({
     regionId: row.regionId,
@@ -85,7 +85,7 @@ export class PostgreSqlPipelineStore<Parameters, Settings> implements PipelineSt
 
   async readConfiguration(regionId: string): Promise<PipelineConfiguration<Parameters> | null>
   {
-    const row = await this.database.selectFrom("ingestion.pipelineConfiguration").selectAll()
+    const row = await this.database.selectFrom("pipelineConfiguration").selectAll()
       .where("regionId", "=", this.regionId(regionId))
       .where("pipelineName", "=", this.pipelineName).executeTakeFirst();
     return row === undefined ? null : this.configurationFromValue(row);
@@ -93,7 +93,7 @@ export class PostgreSqlPipelineStore<Parameters, Settings> implements PipelineSt
 
   async readConfigurations(): Promise<readonly PipelineConfiguration<Parameters>[]>
   {
-    const rows = await this.database.selectFrom("ingestion.pipelineConfiguration").selectAll()
+    const rows = await this.database.selectFrom("pipelineConfiguration").selectAll()
       .where("pipelineName", "=", this.pipelineName).execute();
     return rows.map((row) => this.configurationFromValue(row));
   }
@@ -104,7 +104,7 @@ export class PostgreSqlPipelineStore<Parameters, Settings> implements PipelineSt
   {
     const validated = this.configurationFromValue(configuration);
     const parameters = jsonb(validated.parameters);
-    const row = await this.database.insertInto("ingestion.pipelineConfiguration").values({
+    const row = await this.database.insertInto("pipelineConfiguration").values({
       regionId: validated.regionId,
       pipelineName: validated.pipelineName,
       parameters,
@@ -115,7 +115,7 @@ export class PostgreSqlPipelineStore<Parameters, Settings> implements PipelineSt
 
   async readState(regionId: string, mode: PipelineMode): Promise<PipelineState<Settings> | null>
   {
-    const row = await this.database.selectFrom("ingestion.pipelineState").selectAll()
+    const row = await this.database.selectFrom("pipelineState").selectAll()
       .where("regionId", "=", this.regionId(regionId))
       .where("pipelineName", "=", this.pipelineName)
       .where("mode", "=", PipelineModeSchema.parse(mode)).executeTakeFirst();
@@ -124,7 +124,7 @@ export class PostgreSqlPipelineStore<Parameters, Settings> implements PipelineSt
 
   async readStates(mode: PipelineMode): Promise<readonly PipelineState<Settings>[]>
   {
-    const rows = await this.database.selectFrom("ingestion.pipelineState").selectAll()
+    const rows = await this.database.selectFrom("pipelineState").selectAll()
       .where("pipelineName", "=", this.pipelineName)
       .where("mode", "=", PipelineModeSchema.parse(mode)).execute();
     return rows.map((row) => this.stateFromValue(row));
@@ -134,7 +134,7 @@ export class PostgreSqlPipelineStore<Parameters, Settings> implements PipelineSt
   {
     const validated = this.stateFromValue(state);
     const settings = jsonb(validated.settings);
-    const row = await this.database.insertInto("ingestion.pipelineState").values({
+    const row = await this.database.insertInto("pipelineState").values({
       regionId: validated.regionId,
       pipelineName: validated.pipelineName,
       mode: validated.mode,
@@ -157,7 +157,7 @@ export class PostgreSqlPipelineStore<Parameters, Settings> implements PipelineSt
   {
     const fingerprint = PipelineCompletion.schema.shape.inputFingerprint.parse(inputFingerprint);
     const version = PipelineCompletion.schema.shape.producerVersion.parse(producerVersion);
-    const row = await this.database.selectFrom("ingestion.pipelineCompletion").selectAll()
+    const row = await this.database.selectFrom("pipelineCompletion").selectAll()
       .where("regionId", "=", this.regionId(regionId))
       .where("pipelineName", "=", this.pipelineName)
       .where("inputFingerprint", "=", fingerprint)
@@ -169,7 +169,7 @@ export class PostgreSqlPipelineStore<Parameters, Settings> implements PipelineSt
   {
     const validated = new PipelineCompletion(PipelineCompletion.schema.parse(completion));
     this.requirePipeline(validated.pipelineName);
-    const row = await this.database.insertInto("ingestion.pipelineCompletion").values({
+    const row = await this.database.insertInto("pipelineCompletion").values({
       regionId: validated.regionId,
       pipelineName: validated.pipelineName,
       inputFingerprint: validated.inputFingerprint,

@@ -11,9 +11,9 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
 
 export type Int8 = ColumnType<string, bigint | number | string, bigint | number | string>;
 
-export type IngestionPipelineControlState = "DISABLED" | "DRAINING" | "ENABLED";
+export type PipelineControlState = "DISABLED" | "DRAINING" | "ENABLED";
 
-export type IngestionPipelineMode = "BACKFILL" | "LIVE" | "RECONCILE";
+export type PipelineMode = "BACKFILL" | "LIVE" | "RECONCILE";
 
 export type Json = JsonValue;
 
@@ -29,7 +29,7 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
-export interface IngestionOvertureLoadProfile {
+export interface OvertureLoadProfile {
   catalogUrl: string;
   intervalSeconds: number;
   scanBatchSize: number;
@@ -38,7 +38,7 @@ export interface IngestionOvertureLoadProfile {
   writeBatchSize: number;
 }
 
-export interface IngestionPipelineCompletion {
+export interface PipelineCompletion {
   completedAt: Generated<Timestamp>;
   inputFingerprint: string;
   overtureSummary: Json | null;
@@ -50,18 +50,18 @@ export interface IngestionPipelineCompletion {
   sourceRefusals: Generated<Json>;
 }
 
-export interface IngestionPipelineConfiguration {
+export interface PipelineConfiguration {
   parameters: Json;
   pipelineName: string;
   regionId: string;
 }
 
-export interface IngestionPipelineState {
-  mode: IngestionPipelineMode;
+export interface PipelineState {
+  mode: PipelineMode;
   pipelineName: string;
   regionId: string;
   settings: Json;
-  state: Generated<IngestionPipelineControlState>;
+  state: Generated<PipelineControlState>;
 }
 
 export interface ProviderKey {
@@ -70,9 +70,9 @@ export interface ProviderKey {
 }
 
 export interface DB {
-  "ingestion.overtureLoadProfile": IngestionOvertureLoadProfile;
-  "ingestion.pipelineCompletion": IngestionPipelineCompletion;
-  "ingestion.pipelineConfiguration": IngestionPipelineConfiguration;
-  "ingestion.pipelineState": IngestionPipelineState;
+  "overtureLoadProfile": OvertureLoadProfile;
+  "pipelineCompletion": PipelineCompletion;
+  "pipelineConfiguration": PipelineConfiguration;
+  "pipelineState": PipelineState;
   providerKey: ProviderKey;
 }

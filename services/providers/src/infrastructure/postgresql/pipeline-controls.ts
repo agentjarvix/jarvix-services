@@ -18,7 +18,7 @@ export class PostgreSqlPipelineControls implements IPipelineControls
 
   async enabled(): Promise<readonly PipelineControlKey[]>
   {
-    const rows = await this.database.selectFrom("ingestion.pipelineState")
+    const rows = await this.database.selectFrom("pipelineState")
       .select("regionId").where("pipelineName", "=", this.pipelineName).where("mode", "=", "LIVE")
       .where("state", "=", "ENABLED").orderBy("regionId").execute();
     return rows.map((row): PipelineControlKey => ({ regionId: row.regionId, mode: "LIVE" }));

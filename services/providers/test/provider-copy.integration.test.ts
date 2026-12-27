@@ -45,7 +45,7 @@ interface ProviderKeyRow
 async function keys(): Promise<readonly string[]>
 {
   const result = await pool.query<ProviderKeyRow>(
-    "SELECT key, provider_id FROM public.provider_key ORDER BY key",
+    "SELECT key, provider_id FROM provider_key ORDER BY key",
   );
   return result.rows.map((row) => `${row.key}=${row.provider_id}`);
 }
@@ -81,7 +81,7 @@ it("copies the previous catalog with its ids, drops the community fields, writes
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...stored._source, communityBalance: 3, communityRecommendations: [] }),
   });
-  await pool.query("DELETE FROM public.provider_key");
+  await pool.query("DELETE FROM provider_key");
 
   const target = new ElasticsearchProviderRepository(
     elasticsearch.node,
@@ -141,7 +141,7 @@ it("keeps a shared key with the oldest Provider, counts the other as a conflict 
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...stored._source, providerId: newer }),
   });
-  await pool.query("DELETE FROM public.provider_key");
+  await pool.query("DELETE FROM provider_key");
   const target = new ElasticsearchProviderRepository(
     elasticsearch.node,
     undefined,

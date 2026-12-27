@@ -9,4 +9,4 @@ BEGIN
 END;
 $$;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.provider_key TO providers_catalog_writer;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ${flyway:defaultSchema}.provider_key TO providers_catalog_writer;

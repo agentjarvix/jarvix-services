@@ -53,12 +53,12 @@ it(
       const workflow = createOverturePublicationCheck(source);
       const storage = new PostgresStoreVNext({
         id: "providers",
-        schemaName: "mastra",
+        schemaName: "services_providers",
         disableInit: true,
         connectionString: database.connectionUrl("providers_loader_login"),
         observability: {
           connectionString: database.connectionUrl("providers_loader_login"),
-          schemaName: "mastra",
+          schemaName: "services_providers",
         },
       });
       const mastra = new Mastra({

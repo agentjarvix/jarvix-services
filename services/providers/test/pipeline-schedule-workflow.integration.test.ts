@@ -117,10 +117,10 @@ function fixture(options: FixtureOptions)
     };
     const storage = new PostgresStoreVNext({
       id: "providers",
-      schemaName: "mastra",
+      schemaName: "services_providers",
       disableInit: true,
       connectionString,
-      observability: { connectionString, schemaName: "mastra" },
+      observability: { connectionString, schemaName: "services_providers" },
     });
     const mastra = new Mastra({
       storage,

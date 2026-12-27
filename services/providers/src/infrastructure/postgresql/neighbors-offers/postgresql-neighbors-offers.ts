@@ -49,7 +49,7 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
     return this.inTenant(scope, async (client) =>
     {
       const result = await client.query<OfferRow>(
-        "SELECT message_id FROM public.neighbors_offer WHERE work_reference = $1",
+        "SELECT message_id FROM neighbors_offer WHERE work_reference = $1",
         [work],
       );
       const row = result.rows[0];
@@ -62,7 +62,7 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
     return this.inTenant(scope, async (client) =>
     {
       await client.query(
-        `INSERT INTO public.neighbors_offer (work_reference, message_id) VALUES ($1, $2)
+        `INSERT INTO neighbors_offer (work_reference, message_id) VALUES ($1, $2)
          ON CONFLICT (application_id, tenant_id, work_reference)
          DO UPDATE SET message_id = EXCLUDED.message_id, offered_at = now()`,
         [work, messageId],
@@ -74,7 +74,7 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
   {
     return this.inTenant(scope, async (client) =>
     {
-      await client.query("DELETE FROM public.neighbors_offer WHERE work_reference = $1", [work]);
+      await client.query("DELETE FROM neighbors_offer WHERE work_reference = $1", [work]);
     });
   }
 }

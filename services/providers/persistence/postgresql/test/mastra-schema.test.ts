@@ -30,9 +30,9 @@ beforeAll(async () =>
   [environment, empty] = await Promise.all([startDatabaseEnvironment(), startEmptyDatabase()]);
   const mastra = new PostgresStoreVNext({
     id: "reference",
-    schemaName: "mastra",
+    schemaName: "services_providers",
     connectionString: empty.url,
-    observability: { connectionString: empty.url, schemaName: "mastra" },
+    observability: { connectionString: empty.url, schemaName: "services_providers" },
   });
   await mastra.init().finally(() => mastra.close());
   const [own, reference] = [environment.connectionUrl("providers_owner"), empty.url].map((connectionString) =>

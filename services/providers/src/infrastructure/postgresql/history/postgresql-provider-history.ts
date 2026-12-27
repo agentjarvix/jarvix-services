@@ -81,7 +81,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     await this.inScope(scope, async (client) =>
     {
       await client.query(
-        `INSERT INTO public.provider_history (case_reference, provider_id, person_id, group_id, result, selected,
+        `INSERT INTO provider_history (case_reference, provider_id, person_id, group_id, result, selected,
            contact_replied, contact_first_reply_minutes, contact_outcome)
          VALUES ($1, $2, $3, $4, $5, COALESCE($6, false), $7, $8, $9)
          ON CONFLICT (application_id, tenant_id, case_reference, provider_id) DO UPDATE SET
@@ -122,7 +122,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
       const own = await client.query<HistoryRow>(
         `SELECT provider_id, result, selected, contact_replied, contact_first_reply_minutes, contact_outcome,
              case_reference
-           FROM public.provider_history
+           FROM provider_history
            WHERE (person_id = $1 AND $2 = 'PERSON') OR ($2 = 'GROUP' AND group_id = $1) OR group_id = ANY($3::text[])`,
         [requester.id, requester.kind, audienceGroupIds],
       );
@@ -150,7 +150,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
         }
       }
       const anonymous = await client.query<AnonymousRow>(
-        "SELECT provider_id, resolved, failed, closed FROM public.provider_anonymous_history($1, $2::text[])",
+        "SELECT provider_id, resolved, failed, closed FROM provider_anonymous_history($1, $2::text[])",
         [
           requester.kind === "PERSON" ? requester.id : null,
           requester.kind === "GROUP" ? [requester.id, ...audienceGroupIds] : audienceGroupIds,
@@ -184,13 +184,13 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
       if (preference === null)
       {
         await client.query(
-          "DELETE FROM public.provider_preference WHERE owner_kind = $1 AND owner_id = $2 AND provider_id = $3",
+          "DELETE FROM provider_preference WHERE owner_kind = $1 AND owner_id = $2 AND provider_id = $3",
           [owner.kind, owner.id, providerId],
         );
         return;
       }
       await client.query(
-        `INSERT INTO public.provider_preference (owner_kind, owner_id, provider_id, preference)
+        `INSERT INTO provider_preference (owner_kind, owner_id, provider_id, preference)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (application_id, tenant_id, owner_kind, owner_id, provider_id)
          DO UPDATE SET preference = $4, updated_at = now()`,
@@ -207,7 +207,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     return this.inScope(scope, async (client) =>
     {
       const rows = await client.query<PreferenceRow>(
-        `SELECT DISTINCT ON (provider_id) provider_id, preference FROM public.provider_preference
+        `SELECT DISTINCT ON (provider_id) provider_id, preference FROM provider_preference
            WHERE (owner_kind, owner_id) IN (SELECT kind, id FROM unnest($1::text[], $2::text[]) AS owner(kind, id))
            ORDER BY provider_id, (preference = 'AVOID') DESC`,
         [owners.map((owner) => owner.kind), owners.map((owner) => owner.id)],
@@ -227,9 +227,9 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
   {
     await this.inScope(scope, async (client) =>
     {
-      await client.query("DELETE FROM public.provider_history WHERE person_id = $1", [personId]);
+      await client.query("DELETE FROM provider_history WHERE person_id = $1", [personId]);
       await client.query(
-        "DELETE FROM public.provider_preference WHERE owner_kind = 'PERSON' AND owner_id = $1",
+        "DELETE FROM provider_preference WHERE owner_kind = 'PERSON' AND owner_id = $1",
         [
           personId,
         ],
@@ -241,9 +241,9 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
   {
     await this.inScope(scope, async (client) =>
     {
-      await client.query("DELETE FROM public.provider_history WHERE group_id = $1", [groupId]);
+      await client.query("DELETE FROM provider_history WHERE group_id = $1", [groupId]);
       await client.query(
-        "DELETE FROM public.provider_preference WHERE owner_kind = 'GROUP' AND owner_id = $1",
+        "DELETE FROM provider_preference WHERE owner_kind = 'GROUP' AND owner_id = $1",
         [groupId],
       );
     });

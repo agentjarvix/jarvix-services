@@ -82,7 +82,7 @@ async function keys(...values: readonly string[]): Promise<readonly ProviderKeyR
 {
   if (owner === undefined) throw new Error("Database is not started");
   return (await owner.query<ProviderKeyRow>(
-    "SELECT key, provider_id FROM public.provider_key WHERE key = ANY($1) ORDER BY key",
+    "SELECT key, provider_id FROM provider_key WHERE key = ANY($1) ORDER BY key",
     [values],
   )).rows;
 }

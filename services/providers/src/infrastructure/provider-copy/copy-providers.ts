@@ -93,11 +93,11 @@ export async function copyProviders(
       const [counts] = (await pool.query(
         `WITH claimed AS (SELECT * FROM unnest($1::text[], $2::uuid[]) AS claimed(key, provider_id)),
           added AS (
-            INSERT INTO public.provider_key (key, provider_id) SELECT key, provider_id FROM claimed
+            INSERT INTO provider_key (key, provider_id) SELECT key, provider_id FROM claimed
             ON CONFLICT (key) DO NOTHING RETURNING key
           )
           SELECT (SELECT count(*) FROM added) AS inserted,
-            (SELECT count(*) FROM claimed JOIN public.provider_key AS stored USING (key, provider_id)) AS existing`,
+            (SELECT count(*) FROM claimed JOIN provider_key AS stored USING (key, provider_id)) AS existing`,
         [keys, owners],
       )).rows;
       if (counts === undefined) throw new Error("Provider copy batch returned no key counts");

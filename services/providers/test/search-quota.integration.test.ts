@@ -43,7 +43,7 @@ it("counts Tavily reservations up to the cap and stops for the month once the pr
   expect(first).not.toBeNull();
   expect(await quota.reserve(2)).not.toBeNull();
   expect(await quota.reserve(2)).toBeNull();
-  await owner.query("TRUNCATE public.tavily_quota");
+  await owner.query("TRUNCATE tavily_quota");
   const again = await quota.reserve(5);
   if (again === null) throw new Error("Expected a reservation");
   await quota.exhaust(again);
@@ -52,7 +52,7 @@ it("counts Tavily reservations up to the cap and stops for the month once the pr
 
 it("enforces a shared cap for each Google billing month across replicas and starts a new month empty", async () =>
 {
-  await owner.query("TRUNCATE public.google_places_quota_reservation");
+  await owner.query("TRUNCATE google_places_quota_reservation");
   const second = new pg.Pool({ connectionString: database.connectionUrl("providers"), max: 2 });
   try
   {
@@ -63,11 +63,11 @@ it("enforces a shared cap for each Google billing month across replicas and star
     const periods = await owner.query(
       `SELECT month_start = date_trunc('month', statement_timestamp() AT TIME ZONE 'America/Los_Angeles')::date
          AS in_billing_month
-       FROM public.google_places_quota_reservation`,
+       FROM google_places_quota_reservation`,
     );
     expect(periods.rows).toEqual([{ in_billing_month: true }]);
     await owner.query(
-      "UPDATE public.google_places_quota_reservation SET month_start = month_start - interval '1 month'",
+      "UPDATE google_places_quota_reservation SET month_start = month_start - interval '1 month'",
     );
     await expect(secondReplica.reserve(1, 5000)).resolves.toBe("RESERVED");
     await expect(firstReplica.reserve(1, 5000)).resolves.toBe("EXHAUSTED");

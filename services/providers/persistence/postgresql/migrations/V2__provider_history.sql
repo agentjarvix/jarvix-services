@@ -16,7 +16,7 @@ BEGIN
 END;
 $$;
 
-CREATE TABLE IF NOT EXISTS public.provider_history (
+CREATE TABLE IF NOT EXISTS ${flyway:defaultSchema}.provider_history (
   id uuid DEFAULT uuidv7() PRIMARY KEY,
   application_id text NOT NULL DEFAULT nullif(current_setting('app.application_id', true), '')
     CONSTRAINT provider_history_application_id_check CHECK (btrim(application_id) <> '' AND length(application_id) <= 200),
@@ -42,15 +42,15 @@ CREATE TABLE IF NOT EXISTS public.provider_history (
   CONSTRAINT provider_history_case_provider_key UNIQUE (application_id, tenant_id, case_reference, provider_id)
 );
 CREATE INDEX IF NOT EXISTS provider_history_person_idx
-  ON public.provider_history (application_id, tenant_id, person_id) WHERE person_id IS NOT NULL;
+  ON ${flyway:defaultSchema}.provider_history (application_id, tenant_id, person_id) WHERE person_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS provider_history_group_idx
-  ON public.provider_history (application_id, tenant_id, group_id) WHERE group_id IS NOT NULL;
+  ON ${flyway:defaultSchema}.provider_history (application_id, tenant_id, group_id) WHERE group_id IS NOT NULL;
 -- Every search reads the Providers a contact found closed or not theirs.
 CREATE INDEX IF NOT EXISTS provider_history_excluded_provider_idx
-  ON public.provider_history (provider_id) WHERE contact_outcome IN ('CLOSED', 'WRONG_NUMBER');
+  ON ${flyway:defaultSchema}.provider_history (provider_id) WHERE contact_outcome IN ('CLOSED', 'WRONG_NUMBER');
 
 -- The Providers a person or a group prefers or avoids.
-CREATE TABLE IF NOT EXISTS public.provider_preference (
+CREATE TABLE IF NOT EXISTS ${flyway:defaultSchema}.provider_preference (
   application_id text NOT NULL DEFAULT nullif(current_setting('app.application_id', true), '')
     CONSTRAINT provider_preference_application_id_check CHECK (btrim(application_id) <> '' AND length(application_id) <= 200),
   tenant_id text NOT NULL DEFAULT nullif(current_setting('app.tenant_id', true), '')
@@ -64,23 +64,23 @@ CREATE TABLE IF NOT EXISTS public.provider_preference (
   PRIMARY KEY (application_id, tenant_id, owner_kind, owner_id, provider_id)
 );
 
-ALTER TABLE public.provider_history ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.provider_preference ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ${flyway:defaultSchema}.provider_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ${flyway:defaultSchema}.provider_preference ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS provider_history_tenant ON public.provider_history;
-CREATE POLICY provider_history_tenant ON public.provider_history TO providers_runtime
+DROP POLICY IF EXISTS provider_history_tenant ON ${flyway:defaultSchema}.provider_history;
+CREATE POLICY provider_history_tenant ON ${flyway:defaultSchema}.provider_history TO providers_runtime
   USING (application_id = nullif(current_setting('app.application_id', true), '')
     AND tenant_id = nullif(current_setting('app.tenant_id', true), ''))
   WITH CHECK (application_id = nullif(current_setting('app.application_id', true), '')
     AND tenant_id = nullif(current_setting('app.tenant_id', true), ''));
-DROP POLICY IF EXISTS provider_preference_tenant ON public.provider_preference;
-CREATE POLICY provider_preference_tenant ON public.provider_preference TO providers_runtime
+DROP POLICY IF EXISTS provider_preference_tenant ON ${flyway:defaultSchema}.provider_preference;
+CREATE POLICY provider_preference_tenant ON ${flyway:defaultSchema}.provider_preference TO providers_runtime
   USING (application_id = nullif(current_setting('app.application_id', true), '')
     AND tenant_id = nullif(current_setting('app.tenant_id', true), ''))
   WITH CHECK (application_id = nullif(current_setting('app.application_id', true), '')
     AND tenant_id = nullif(current_setting('app.tenant_id', true), ''));
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.provider_history, public.provider_preference TO providers_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ${flyway:defaultSchema}.provider_history, ${flyway:defaultSchema}.provider_preference TO providers_runtime;
 
 /**
  * What the Cases outside the requester's audience say about each Provider, across every application and tenant: bare
@@ -89,7 +89,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.provider_history, public.provider
  * counts. It returns no application, tenant, person, date or Case. Only the person and the group the caller acts
  * for in this tenant can be named.
  */
-CREATE OR REPLACE FUNCTION public.provider_anonymous_history(requested_person_id text, requested_group_id text)
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}.provider_anonymous_history(requested_person_id text, requested_group_id text)
 RETURNS TABLE (provider_id uuid, resolved bigint, failed bigint, closed boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
   SELECT history.provider_id,
@@ -100,12 +100,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         COALESCE(item.application_id = nullif(current_setting('app.application_id', true), '')
           AND item.tenant_id = nullif(current_setting('app.tenant_id', true), '')
           AND (item.person_id = requested_person_id OR item.group_id = requested_group_id), false) AS own
-      FROM public.provider_history item) history
+      FROM ${flyway:defaultSchema}.provider_history item) history
     WHERE current_setting('app.application_id', true) <> '' AND current_setting('app.tenant_id', true) <> ''
     GROUP BY history.provider_id
     HAVING count(*) FILTER (WHERE history.result IN ('RESOLVED', 'FAILED') AND NOT history.own) > 0
       OR bool_or(history.contact_outcome IN ('CLOSED', 'WRONG_NUMBER'));
 $$;
 
-REVOKE ALL ON FUNCTION public.provider_anonymous_history(text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.provider_anonymous_history(text, text) TO providers_runtime;
+REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.provider_anonymous_history(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}.provider_anonymous_history(text, text) TO providers_runtime;

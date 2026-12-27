@@ -9,6 +9,6 @@ export class PostgreSqlCityLoadRequests implements ICityLoadRequests
 
   async request(cityRegionId: string): Promise<void>
   {
-    await this.pool.query("SELECT ingestion.request_city_load($1::uuid)", [cityRegionId]);
+    await this.pool.query("SELECT request_city_load($1::uuid)", [cityRegionId]);
   }
 }
