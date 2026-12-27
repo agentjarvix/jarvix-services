@@ -483,13 +483,13 @@ export class PostgreSqlFinances implements IFinanceRepository
         SELECT account_id AS "accountId", sum(in_cents)::text AS "inCents", sum(out_cents)::text AS "outCents"
         FROM (
           SELECT to_account_id AS account_id, amount_cents AS in_cents, 0 AS out_cents
-          FROM public.finance_transaction
+          FROM finance_transaction
           WHERE cashbook_id = ${cashbookId} AND status = 'RECORDED'
             AND (${from}::date IS NULL OR transaction_date >= ${from}::date)
             AND (${to}::date IS NULL OR transaction_date <= ${to}::date)
           UNION ALL
           SELECT from_account_id, 0, amount_cents
-          FROM public.finance_transaction
+          FROM finance_transaction
           WHERE cashbook_id = ${cashbookId} AND status = 'RECORDED'
             AND (${from}::date IS NULL OR transaction_date >= ${from}::date)
             AND (${to}::date IS NULL OR transaction_date <= ${to}::date)
@@ -575,12 +575,12 @@ export class PostgreSqlFinances implements IFinanceRepository
 
   receiptKeysOfPerson(scope: FinanceScope, personId: string): Promise<readonly string[]>
   {
-    return this.keys(scope, sql`SELECT public.finance_person_receipt_keys(${personId}) AS keys`);
+    return this.keys(scope, sql`SELECT finance_person_receipt_keys(${personId}) AS keys`);
   }
 
   receiptKeysOfGroup(scope: FinanceScope, groupId: string): Promise<readonly string[]>
   {
-    return this.keys(scope, sql`SELECT public.finance_group_receipt_keys(${groupId}) AS keys`);
+    return this.keys(scope, sql`SELECT finance_group_receipt_keys(${groupId}) AS keys`);
   }
 
   async erasePerson(scope: FinanceScope, personId: string): Promise<void>
@@ -588,7 +588,7 @@ export class PostgreSqlFinances implements IFinanceRepository
     await inScope(
       this.database,
       scope,
-      (transaction) => sql`SELECT public.finance_erase_person(${personId})`.execute(transaction),
+      (transaction) => sql`SELECT finance_erase_person(${personId})`.execute(transaction),
     );
   }
 
@@ -597,7 +597,7 @@ export class PostgreSqlFinances implements IFinanceRepository
     await inScope(
       this.database,
       scope,
-      (transaction) => sql`SELECT public.finance_erase_group(${groupId})`.execute(transaction),
+      (transaction) => sql`SELECT finance_erase_group(${groupId})`.execute(transaction),
     );
   }
 

@@ -163,7 +163,7 @@ it("shows a cashbook to its owner's call and to nobody else's, and nothing to an
 it("sees no row without the tenant it acts for, even with the runtime login's own query", async () =>
 {
   const { cashbook } = await world("Isolado");
-  const bare = await runtime.query("SELECT count(*)::int AS rows FROM public.cashbook");
+  const bare = await runtime.query("SELECT count(*)::int AS rows FROM cashbook");
   expect(bare.rows[0]).toEqual({ rows: 0 });
   const scoped = await runtime.connect();
   try
@@ -175,11 +175,11 @@ it("sees no row without the tenant it acts for, even with the runtime login's ow
         otherTenant.tenantId,
       ],
     );
-    expect((await scoped.query("SELECT id FROM public.cashbook WHERE id = $1", [cashbook.id])).rows).toEqual(
+    expect((await scoped.query("SELECT id FROM cashbook WHERE id = $1", [cashbook.id])).rows).toEqual(
       [],
     );
     await expect(scoped.query(
-      "INSERT INTO public.cashbook (application_id, tenant_id, owner_kind, owner_id, name, currency) VALUES ($1, $2, 'PERSON', 'x', 'Roubo', 'BRL')",
+      "INSERT INTO cashbook (application_id, tenant_id, owner_kind, owner_id, name, currency) VALUES ($1, $2, 'PERSON', 'x', 'Roubo', 'BRL')",
       [scope.applicationId, scope.tenantId],
     )).rejects.toThrow();
   }
@@ -391,7 +391,7 @@ it("gives the runtime login no more than the tables and no way to lift the isola
     "SELECT rolbypassrls, rolsuper FROM pg_roles WHERE rolname = 'finances_runtime'",
   );
   expect(roles.rows).toEqual([{ rolbypassrls: false, rolsuper: false }]);
-  await expect(runtime.query("DROP TABLE public.cashbook")).rejects.toThrow();
+  await expect(runtime.query("DROP TABLE cashbook")).rejects.toThrow();
   await expect(runtime.query("SET ROLE finances_owner")).rejects.toThrow();
 });
 
