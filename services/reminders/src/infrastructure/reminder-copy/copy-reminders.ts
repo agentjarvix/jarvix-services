@@ -15,6 +15,8 @@ interface SourceListRow
   readonly id: string;
   readonly owner_person_id: string | null;
   readonly owner_group_id: string | null;
+  /** The Runtime's id of that group, the one every consumer knows it by. */
+  readonly owner_group_application_id: string | null;
   readonly name: string;
   readonly sections: readonly string[];
   readonly created_at: Date;
@@ -138,7 +140,7 @@ function listOf(row: SourceListRow): ReminderList
   return new ReminderList({
     id: row.id,
     name: row.name,
-    ownerId: personal ? row.owner_person_id : row.owner_group_id,
+    ownerId: personal ? row.owner_person_id : row.owner_group_application_id,
     ownerKind: personal ? "PERSON" : "GROUP",
     createdAt: instant(row.created_at),
   });
@@ -200,8 +202,12 @@ async function plan(source: pg.Pool): Promise<CopyPlan>
   {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const lists = await client.query<SourceListRow>(
-      `SELECT id, owner_person_id, owner_group_id, name, sections, created_at
-      FROM public.reminder_list ORDER BY id`,
+      `SELECT list.id, list.owner_person_id, list.owner_group_id,
+        coalesce((SELECT chat.account_id || ':' || chat.chat_address FROM public.conversation chat
+          WHERE chat.scope = 'GROUP' AND chat.owner_group_id = list.owner_group_id ORDER BY chat.id LIMIT 1),
+          list.owner_group_id::text) AS owner_group_application_id,
+        list.name, list.sections, list.created_at
+      FROM public.reminder_list list ORDER BY list.id`,
     );
     const reminders = await client.query<SourceReminderRow>(
       `SELECT id, list_id, section, title, notes, links, tags, priority, flagged, parent_reminder_id,

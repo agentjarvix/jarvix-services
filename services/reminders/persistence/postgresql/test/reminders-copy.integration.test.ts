@@ -16,6 +16,13 @@ const previousJarvix = `
 CREATE TABLE public.person (id uuid PRIMARY KEY, time_zone text);
 CREATE TABLE public."group" (id uuid PRIMARY KEY);
 CREATE TABLE public.group_member (group_id uuid NOT NULL, person_id uuid NOT NULL);
+CREATE TABLE public.conversation (
+  id uuid PRIMARY KEY,
+  scope text NOT NULL,
+  account_id uuid,
+  chat_address text,
+  owner_group_id uuid
+);
 CREATE TABLE public.reminder_list (
   id uuid PRIMARY KEY,
   name text NOT NULL,
@@ -116,6 +123,12 @@ const scope: ReminderScope = { applicationId: randomUUID(), tenantId: randomUUID
 const personId = randomUUID();
 const memberId = randomUUID();
 const groupId = randomUUID();
+const chatlessGroupId = randomUUID();
+const chatlessList = randomUUID();
+const accountOfChat = randomUUID();
+const chatAddress = "120363000000000001@g.us";
+// The Runtime's `application_group_id` of a group with a chat: its account and chat address.
+const groupApplicationId = `${accountOfChat}:${chatAddress}`;
 const personalList = randomUUID();
 const groupList = randomUUID();
 const parentReminder = randomUUID();
@@ -140,7 +153,15 @@ beforeAll(async () =>
     personId,
     memberId,
   ]);
-  await source.query(`INSERT INTO public."group" (id) VALUES ($1)`, [groupId]);
+  await source.query(`INSERT INTO public."group" (id) VALUES ($1), ($2)`, [groupId, chatlessGroupId]);
+  // The group's chat with the lowest id names it; a later chat of the same group does not.
+  await source.query(
+    `INSERT INTO public.conversation (id, scope, account_id, chat_address, owner_group_id) VALUES
+      ('00000000-0000-7000-8000-000000000002', 'GROUP', gen_random_uuid(), 'later@g.us', $1),
+      ('00000000-0000-7000-8000-000000000001', 'GROUP', $2, $3, $1),
+      ('00000000-0000-7000-8000-000000000003', 'PRIVATE', gen_random_uuid(), 'private', $1)`,
+    [groupId, accountOfChat, chatAddress],
+  );
   await source.query("INSERT INTO public.group_member (group_id, person_id) VALUES ($1, $2), ($1, $3)", [
     groupId,
     personId,
@@ -149,8 +170,9 @@ beforeAll(async () =>
   await source.query(
     `INSERT INTO public.reminder_list (id, name, owner_person_id, owner_group_id, sections, created_at) VALUES
       ($1, 'Casa', $3, NULL, '{Feira}', '2026-11-01T10:00:00Z'),
-      ($2, 'Compras', NULL, $4, '{}', '2026-11-02T10:00:00Z')`,
-    [personalList, groupList, personId, groupId],
+      ($2, 'Compras', NULL, $4, '{}', '2026-11-02T10:00:00Z'),
+      ($5, 'Sem chat', NULL, $6, '{}', '2026-11-03T10:00:00Z')`,
+    [personalList, groupList, personId, groupId, chatlessList, chatlessGroupId],
   );
   const insert =
     `INSERT INTO public.reminder (id, list_id, title, parent_reminder_id, due_date, due_time, alerts,
@@ -319,8 +341,8 @@ it("counts what it would copy and writes nothing in a dry run", async () =>
   const result = await copyReminders(source, target, scope, true);
   expect(result).toMatchObject({
     dryRun: true,
-    lists: 2,
-    listsWritten: 2,
+    lists: 3,
+    listsWritten: 3,
     reminders: 5,
     remindersWritten: 5,
     invalidCount: 0,
@@ -332,14 +354,16 @@ it("counts what it would copy and writes nothing in a dry run", async () =>
 it("copies lists and reminders with their ids, owners, assignees, authors, recipient and case, subtasks after parents", async () =>
 {
   const result = await copyReminders(source, target, scope, false);
-  expect(result).toMatchObject({ dryRun: false, listsWritten: 2, remindersWritten: 5, invalidCount: 0 });
-  expect(await targetCount("reminder_list")).toBe(2);
+  expect(result).toMatchObject({ dryRun: false, listsWritten: 3, remindersWritten: 5, invalidCount: 0 });
+  expect(await targetCount("reminder_list")).toBe(3);
   const lists = await targetRows<ListRow>(
     "SELECT id, owner_id, owner_kind FROM public.reminder_list ORDER BY name",
   );
   expect(lists).toEqual([
     { id: personalList, owner_id: personId, owner_kind: "PERSON" },
-    { id: groupList, owner_id: groupId, owner_kind: "GROUP" },
+    // A group is the Runtime's `application_group_id`: its chat's account and address, the UUID only without a chat.
+    { id: groupList, owner_id: groupApplicationId, owner_kind: "GROUP" },
+    { id: chatlessList, owner_id: chatlessGroupId, owner_kind: "GROUP" },
   ]);
   const reminders = await targetRows<ReminderRow>(
     `SELECT id, assignee_id, created_by_id, recipient, case_id, to_char(due_time, 'HH24:MI') AS due_time
@@ -441,7 +465,7 @@ it("refuses to write while a reminder cannot be copied, and names it", async () 
   const dry = await copyReminders(source, target, other, true);
   expect(dry).toMatchObject({ invalidCount: 1, invalidReminders: [badId] });
   await expect(copyReminders(source, target, other, false)).rejects.toThrow(/cannot be copied/u);
-  expect(await targetCount("reminder_list")).toBe(2);
+  expect(await targetCount("reminder_list")).toBe(3);
   await source.query("DELETE FROM public.reminder WHERE id = $1", [badId]);
 });
 
