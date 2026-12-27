@@ -178,6 +178,36 @@ it("saves alerts AT and BEFORE_DUE, and a WHEN_TALKING one with its target, and 
     .toMatchObject({ saved: false });
 });
 
+it("takes the contact reference of a WHEN_TALKING alert: provider:<id> waits for that Provider, any other reference for that person (REM-012)", async () =>
+{
+  const caller = person();
+  const providerId = "019b1000-0000-7000-8000-0000000000cc";
+  const saveTalking = async (title: string, alert: Record<string, unknown>): Promise<string> =>
+  {
+    const saved = await save(caller, {
+      title,
+      alerts: [{ kind: "WHEN_TALKING", targetName: "Carlos", ...alert }],
+    });
+    const id = saved.reminder?.id;
+    if (id === undefined) throw new Error("The Reminder was not saved");
+    return id;
+  };
+  const toProvider = await saveTalking("Provider", { targetReference: `provider:${providerId}` });
+  const toPerson = await saveTalking("Pessoa", { targetReference: "ext-person-7" });
+  const notAProvider = await saveTalking("Sem uuid", { targetReference: "provider:not-an-id" });
+  const targetOf = (reminderId: string): unknown =>
+  {
+    const alert = harness.store.saved.find((reminder) => reminder.id === reminderId)?.alerts[0];
+    return alert === undefined
+      ? undefined
+      : { person: alert.targetPersonId, provider: alert.targetProviderId };
+  };
+  expect(targetOf(toProvider)).toEqual({ person: undefined, provider: providerId });
+  expect(targetOf(toPerson)).toEqual({ person: "ext-person-7", provider: undefined });
+  // A reference that is not a Provider's is a person: it only matches that exact id, so an invented one never fires.
+  expect(targetOf(notAProvider)).toEqual({ person: "provider:not-an-id", provider: undefined });
+});
+
 it("completes only the occurrence and says the next date, and keeps a completed Reminder as completed, which cannot be edited or completed twice (REM-019, REM-030)", async () =>
 {
   const caller = person();

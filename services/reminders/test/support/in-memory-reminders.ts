@@ -108,6 +108,9 @@ export class InMemoryReminders implements IReminderRepository
   /** The recipients each save was given. */
   readonly savedFor: (readonly ReminderRecipient[])[] = [];
 
+  /** The Reminders saved, as the entities the tools built. */
+  readonly saved: Reminder[] = [];
+
   save(
     scope: ReminderScope,
     owners: readonly ReminderOwner[],
@@ -116,6 +119,7 @@ export class InMemoryReminders implements IReminderRepository
   ): Promise<Reminder>
   {
     this.savedFor.push(recipients);
+    this.saved.push(reminder);
     if (!this.visible(scope, owners).some((list) => list.id === reminder.listId))
     {
       return Promise.reject(new Error("The Reminder list is not available to these owners"));

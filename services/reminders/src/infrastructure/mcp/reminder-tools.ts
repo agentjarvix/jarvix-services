@@ -42,8 +42,11 @@ const ReminderTalkAlertInputSchema = z.strictObject({
   kind: z.literal("WHEN_TALKING").describe(
     "Alerts the person the next time they talk with someone, as in \"quando eu falar com o Carlos\".",
   ),
+  targetReference: z.string().min(1).max(200).nullable().optional().describe(
+    "The reference the contact search gave for whom they will talk with, as it gave it. Use it instead of targetPersonId and targetProviderId.",
+  ),
   targetPersonId: z.string().min(1).max(200).nullable().optional().describe(
-    "The id of the person they will talk with; exactly one of targetPersonId and targetProviderId.",
+    "The id of the person they will talk with; exactly one of targetReference, targetPersonId and targetProviderId.",
   ),
   targetProviderId: z.string().min(1).max(200).nullable().optional().describe(
     "The id of the provider they will talk with.",
@@ -164,6 +167,31 @@ type ReminderRecurrenceInput = z.infer<typeof ReminderRecurrenceInputSchema>;
 /** What the person said about a Reminder, as the entity takes it. */
 type ReminderContent = Parameters<Reminder["edit"]>[1];
 
+/**
+ * The reference a Provider search gives a contacted Provider, and that the Runtime keeps as that person's external id:
+ * `provider:<providerId>`. Any other reference is a person, whatever its form.
+ */
+const providerReferencePrefix = "provider:";
+const ProviderIdSchema = z.uuidv7();
+
+interface TalkTarget
+{
+  readonly personId?: string;
+  readonly providerId?: string;
+}
+
+/** Whom a reference names: the Provider of `provider:<uuidv7>`, otherwise the person with that id. */
+function talkTargetOf(reference: string | undefined): TalkTarget
+{
+  if (reference === undefined) return {};
+  if (reference.startsWith(providerReferencePrefix))
+  {
+    const providerId = ProviderIdSchema.safeParse(reference.slice(providerReferencePrefix.length));
+    if (providerId.success) return { providerId: providerId.data };
+  }
+  return { personId: reference };
+}
+
 /** A value the caller may send as null, since strict tool schemas require every key: null means not given. */
 function given<Value>(value: Value | null | undefined): Value | undefined
 {
@@ -177,8 +205,9 @@ function reminderAlert(alert: ReminderAlertInput): ReminderAlert
 {
   if (alert.kind === "WHEN_TALKING")
   {
-    const personId = given(alert.targetPersonId);
-    const providerId = given(alert.targetProviderId);
+    const target = talkTargetOf(given(alert.targetReference));
+    const personId = target.personId ?? given(alert.targetPersonId);
+    const providerId = target.providerId ?? given(alert.targetProviderId);
     return {
       kind: "WHEN_TALKING",
       ...(personId === undefined ? {} : { targetPersonId: personId }),
