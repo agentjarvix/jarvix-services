@@ -56,6 +56,7 @@ CREATE TABLE public.reminder (
   recipient_source_message_id uuid,
   case_id uuid
 );
+CREATE TABLE public."case" (id uuid PRIMARY KEY, status text NOT NULL);
 CREATE TABLE public.reminder_talk_alert (
   reminder_id uuid NOT NULL,
   alert_index integer NOT NULL,
@@ -110,6 +111,7 @@ interface ReminderRow
   readonly created_by_id: string | null;
   readonly recipient: unknown;
   readonly case_id: string | null;
+  readonly case_open: boolean;
   readonly due_time: string | null;
 }
 
@@ -174,6 +176,7 @@ beforeAll(async () =>
       ($5, 'Sem chat', NULL, $6, '{}', '2026-11-03T10:00:00Z')`,
     [personalList, groupList, personId, groupId, chatlessList, chatlessGroupId],
   );
+  await source.query(`INSERT INTO public."case" (id, status) VALUES ($1, 'OPEN')`, [caseId]);
   const insert =
     `INSERT INTO public.reminder (id, list_id, title, parent_reminder_id, due_date, due_time, alerts,
     completed_at, created_by_person_id, created_at, recurrence, daily_summary, assignee_person_id, recipient_address,
@@ -366,7 +369,7 @@ it("copies lists and reminders with their ids, owners, assignees, authors, recip
     { id: chatlessList, owner_id: chatlessGroupId, owner_kind: "GROUP" },
   ]);
   const reminders = await targetRows<ReminderRow>(
-    `SELECT id, assignee_id, created_by_id, recipient, case_id, to_char(due_time, 'HH24:MI') AS due_time
+    `SELECT id, assignee_id, created_by_id, recipient, case_id, case_open, to_char(due_time, 'HH24:MI') AS due_time
     FROM public.reminder WHERE id IN ('${parentReminder}', '${groupReminder}') ORDER BY title`,
   );
   expect(reminders).toEqual([
@@ -376,6 +379,7 @@ it("copies lists and reminders with their ids, owners, assignees, authors, recip
       created_by_id: personId,
       recipient: null,
       case_id: null,
+      case_open: false,
       due_time: null,
     },
     {
@@ -384,6 +388,7 @@ it("copies lists and reminders with their ids, owners, assignees, authors, recip
       created_by_id: personId,
       recipient: { address: "5511999990000", accountId, sourceMessageId: messageId },
       case_id: caseId,
+      case_open: true,
       due_time: "09:00",
     },
   ]);

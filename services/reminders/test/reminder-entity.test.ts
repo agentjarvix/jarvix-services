@@ -26,6 +26,7 @@ function state(overrides: Record<string, unknown> = {}): Record<string, unknown>
     assigneeId: null,
     recipient: null,
     caseId: null,
+    caseOpen: false,
     completedAt: null,
     createdById: "person-1",
     createdAt: created,

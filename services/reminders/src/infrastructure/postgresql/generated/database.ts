@@ -28,6 +28,7 @@ export interface Reminder {
   applicationId: Generated<string>;
   assigneeId: string | null;
   caseId: string | null;
+  caseOpen: Generated<boolean>;
   completedAt: Timestamp | null;
   createdAt: Generated<Timestamp>;
   createdById: string | null;

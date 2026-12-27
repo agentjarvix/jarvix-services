@@ -44,6 +44,8 @@ interface SourceReminderRow
   readonly recipient_account_id: string | null;
   readonly recipient_source_message_id: string | null;
   readonly case_id: string | null;
+  /** Whether the Jarvix case of case_id is still open. */
+  readonly case_open: boolean;
   readonly completed_at: Date | null;
   readonly created_by_person_id: string | null;
   readonly created_at: Date;
@@ -167,6 +169,7 @@ function reminderOf(row: SourceReminderRow): Reminder
     assigneeId: row.assignee_person_id,
     recipient: recipientOf(row),
     caseId: row.case_id,
+    caseOpen: row.case_open,
     completedAt: row.completed_at === null ? null : instant(row.completed_at),
     createdById: row.created_by_person_id,
     createdAt: instant(row.created_at),
@@ -213,7 +216,9 @@ async function plan(source: pg.Pool): Promise<CopyPlan>
       `SELECT id, list_id, section, title, notes, links, tags, priority, flagged, parent_reminder_id,
         to_char(due_date, 'YYYY-MM-DD') AS due_date, to_char(due_time, 'HH24:MI') AS due_time,
         alerts, recurrence, daily_summary, assignee_person_id, recipient_address, recipient_account_id,
-        recipient_source_message_id, case_id, completed_at, created_by_person_id, created_at
+        recipient_source_message_id, case_id,
+        EXISTS (SELECT 1 FROM public."case" item WHERE item.id = reminder.case_id AND item.status = 'OPEN') AS case_open,
+        completed_at, created_by_person_id, created_at
       FROM public.reminder ORDER BY id`,
     );
     // Whom an alert of each open Reminder's list reaches, in the time zone of each, as the previous Jarvix chose them:
@@ -348,15 +353,15 @@ async function insertReminders(
   const written = await transaction.query<IdRow>(
     `INSERT INTO public.reminder (id, list_id, section, title, notes, links, tags, priority, flagged,
       parent_reminder_id, due_date, due_time, alerts, recurrence, daily_summary, assignee_id, recipient, case_id,
-      completed_at, created_by_id, created_at)
+      case_open, completed_at, created_by_id, created_at)
     SELECT item.id, item.list_id, item.section, item.title, item.notes, item.links, item.tags, item.priority,
       item.flagged, item.parent_reminder_id, item.due_date, item.due_time, item.alerts, item.recurrence,
-      item.daily_summary, item.assignee_id, item.recipient, item.case_id, item.completed_at, item.created_by_id,
+      item.daily_summary, item.assignee_id, item.recipient, item.case_id, item.case_open, item.completed_at, item.created_by_id,
       item.created_at
     FROM jsonb_to_recordset($1::jsonb) AS item(id uuid, list_id uuid, section text, title text, notes text,
       links text[], tags text[], priority text, flagged boolean, parent_reminder_id uuid, due_date date,
       due_time time, alerts jsonb, recurrence jsonb, daily_summary boolean, assignee_id text, recipient jsonb,
-      case_id uuid, completed_at timestamptz, created_by_id text, created_at timestamptz)
+      case_id uuid, case_open boolean, completed_at timestamptz, created_by_id text, created_at timestamptz)
     ON CONFLICT (id) DO NOTHING RETURNING id`,
     [JSON.stringify(
       reminders.map((reminder) => reminder.toJSON()).map((state) => ({
@@ -378,6 +383,7 @@ async function insertReminders(
         assignee_id: state.assigneeId,
         recipient: state.recipient,
         case_id: state.caseId,
+        case_open: state.caseOpen,
         completed_at: state.completedAt,
         created_by_id: state.createdById,
         created_at: state.createdAt,

@@ -78,6 +78,7 @@ function content(overrides: Partial<ReminderContent> = {}): ReminderContent
     assigneeId: null,
     recipient: null,
     caseId: null,
+    caseOpen: false,
     ...overrides,
   };
 }
@@ -875,6 +876,27 @@ it("carries the recipient and the case on to the next occurrence of a recurring 
   const done = await reminders.complete(own, [person], reminder.id, "2026-12-19", recipients);
   expect(done.next?.recipient).toEqual({ address: "x" });
   expect(done.next?.caseId).toBe(caseId);
+});
+
+it("keeps whether the work is going on next to its link, through closing, reopening, and the next occurrence", async () =>
+{
+  const own = freshScope();
+  const caseId = randomUUID();
+  const reminder = await save(person, {
+    dueDate: "2999-03-01",
+    alerts: [],
+    recurrence: { frequency: "DAILY", interval: 1 },
+  }, own);
+  expect(reminder.caseOpen).toBe(false);
+  const linked = await reminders.save(own, [person], reminder.withWork(caseId), recipients);
+  expect([linked.caseId, linked.caseOpen]).toEqual([caseId, true]);
+  const closed = await reminders.save(own, [person], linked.withWorkOpen(false), recipients);
+  expect([closed.caseId, closed.caseOpen, closed.completedAt]).toEqual([caseId, false, null]);
+  const reopened = await reminders.save(own, [person], closed.withWorkOpen(true), recipients);
+  expect([reopened.caseId, reopened.caseOpen]).toEqual([caseId, true]);
+  const done = await reminders.complete(own, [person], reopened.id, "2026-12-19", recipients);
+  expect(done.reminder.completedAt).not.toBeNull();
+  expect([done.next?.caseId, done.next?.caseOpen]).toEqual([caseId, true]);
 });
 
 it("takes the application's ids as text, so a call made directly and one made through the Runtime see the same rows", async () =>

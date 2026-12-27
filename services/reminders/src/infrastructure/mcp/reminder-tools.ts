@@ -318,11 +318,18 @@ const ModelReminderSchema = z.strictObject({
   dailySummary: z.literal(true).optional(),
   assigneeId: z.string().optional(),
   caseId: z.uuid().optional(),
+  /** What the Runtime keeps to link work to this Reminder: given on an open Reminder, to pass into the work opened for it. */
+  workReference: z.string().optional(),
+  /** Whether the work opened for this Reminder is going on: it has work linked, still open, and is not completed. */
+  caseOpen: z.literal(true).optional(),
   /** Whether Jarvix writes to someone outside the conversation at the Reminder's alert, for the person. */
   writesToSomeone: z.literal(true).optional(),
   completedAt: z.string().optional(),
 });
 type ModelReminder = z.infer<typeof ModelReminderSchema>;
+
+/** The reference the Runtime keeps to link work to an open Reminder: `reminder:<id>`. */
+const workReferencePrefix = "reminder:";
 
 function modelReminder(entry: ReminderEntry): ModelReminder
 {
@@ -352,6 +359,10 @@ function modelReminder(entry: ReminderEntry): ModelReminder
     ...(reminder.dailySummary ? { dailySummary: true as const } : {}),
     ...(reminder.assigneeId === null ? {} : { assigneeId: reminder.assigneeId }),
     ...(reminder.caseId === null ? {} : { caseId: reminder.caseId }),
+    ...(reminder.completedAt === null ? { workReference: `${workReferencePrefix}${reminder.id}` } : {}),
+    ...(reminder.caseId !== null && reminder.caseOpen && reminder.completedAt === null
+      ? { caseOpen: true as const }
+      : {}),
     ...(reminder.recipient === null ? {} : { writesToSomeone: true as const }),
     ...(reminder.completedAt === null ? {} : { completedAt: reminder.completedAt }),
   };
@@ -412,6 +423,31 @@ export const CompleteWorkRemindersInputSchema = z.strictObject({
 }).refine((input) => (input.reminderId === null) !== (input.caseId === null), {
   error: "Give exactly one of reminderId and caseId.",
 });
+export const SetWorkRemindersOpenInputSchema = z.strictObject({
+  caseId: z.uuid().describe("The id of the case whose open Reminders are told."),
+  open: z.boolean().describe(
+    "Whether the case is going on: false when it closed or merged, true when it reopened.",
+  ),
+});
+const SetWorkRemindersOpenOutputSchema = z.strictObject({
+  changed: z.array(z.uuid()).describe(
+    "The ids of the Reminders whose state this call changed; none when all already had it or were unseen.",
+  ),
+  refused: z.string().optional(),
+});
+export const LinkWorkReminderInputSchema = z.strictObject({
+  reminderId: z.uuid().describe("The id of the open Reminder the work was opened for."),
+  caseId: z.uuid().describe("The id of the work, now going on."),
+});
+const LinkWorkReminderOutputSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("LINKED") }),
+  z.strictObject({
+    status: z.literal("REFUSED"),
+    code: z.enum(["LINKED_TO_ANOTHER_WORK", "REMINDER_UNAVAILABLE"]).describe(
+      "REMINDER_UNAVAILABLE: no such open Reminder of the caller, whoever it belongs to.",
+    ),
+  }),
+]);
 const CompleteWorkRemindersOutputSchema = z.strictObject({
   completed: z.array(z.uuid()).describe(
     "The ids of the Reminders this call completed; none when all were done or unseen.",
@@ -494,6 +530,8 @@ function reminderContent(
     assigneeId: cleared.has("assignee") ? null : given(input.assigneeId) ?? previous?.assigneeId ?? null,
     recipient: given(input.recipient) ?? previous?.recipient ?? null,
     caseId: given(input.caseId) ?? previous?.caseId ?? null,
+    // Work named in the call is in the conversation, so it is going on.
+    caseOpen: given(input.caseId) === undefined ? previous?.caseOpen ?? false : true,
   };
 }
 
@@ -753,6 +791,18 @@ export function registerReminderTools(
     }));
 }
 
+/** Whom the alerts of the Reminders of an application call reach, for saving them again with the same alerts. */
+async function workRecipients(
+  audience: ReminderGroupAudience,
+  reminders: IReminderRepository,
+  timeZone: string,
+): Promise<readonly ReminderRecipient[]>
+{
+  const actorId = audience.actorId ?? "";
+  return (await reminders.recipients(audience.scope, audience.owners, actorId, timeZone))
+    .filter((recipient) => recipient.recipientId !== "");
+}
+
 /**
  * The tool only the application calls, at /mcp/application: it tells the service that the caller talked with a person
  * or a provider. No model is offered it.
@@ -843,5 +893,59 @@ export function registerApplicationReminderTools(
         completed.push(entry.reminder.id);
       }
       return { completed };
+    }));
+
+  server.registerTool("set_work_reminders_open", {
+    description:
+      "Tell whether the work of a case is going on, for the open Reminders linked to it: false when it closed without being resolved or merged into another, true when it reopened. The link stays, so work that reopens and is then resolved completes them; nothing is completed here. A Reminder the caller cannot see is skipped, and repeating a call changes nothing.",
+    inputSchema: SetWorkRemindersOpenInputSchema,
+    outputSchema: SetWorkRemindersOpenOutputSchema,
+  }, (input) =>
+    sized(log, "set_work_reminders_open", async () =>
+    {
+      if (audience === null) return { changed: [], refused: noPersonRefusal };
+      const open = await reminders.find(audience.scope, audience.owners, {
+        status: "OPEN",
+        caseId: input.caseId,
+      }, maximumFoundReminders);
+      const recipients = await workRecipients(audience, reminders, timeZone);
+      const changed: string[] = [];
+      for (const entry of open)
+      {
+        if (entry.reminder.caseOpen === input.open) continue;
+        await reminders.save(
+          audience.scope,
+          audience.owners,
+          entry.reminder.withWorkOpen(input.open),
+          recipients,
+        );
+        changed.push(entry.reminder.id);
+      }
+      return { changed };
+    }));
+
+  server.registerTool("link_work_reminder", {
+    description:
+      "Link the work that was opened for an open Reminder to it, as going on. Repeating the same link changes nothing. A Reminder already linked to another work, a completed one, or one the caller cannot see is refused.",
+    inputSchema: LinkWorkReminderInputSchema,
+    outputSchema: LinkWorkReminderOutputSchema,
+  }, (input) =>
+    sized(log, "link_work_reminder", async () =>
+    {
+      if (audience === null) return { status: "REFUSED" as const, code: "REMINDER_UNAVAILABLE" as const };
+      const entry = await reminders.read(audience.scope, audience.owners, input.reminderId);
+      if (entry === null || entry.reminder.completedAt !== null)
+      {
+        return { status: "REFUSED" as const, code: "REMINDER_UNAVAILABLE" as const };
+      }
+      const { reminder } = entry;
+      if (reminder.caseId !== null && reminder.caseId !== input.caseId)
+      {
+        return { status: "REFUSED" as const, code: "LINKED_TO_ANOTHER_WORK" as const };
+      }
+      if (reminder.caseId === input.caseId && reminder.caseOpen) return { status: "LINKED" as const };
+      const recipients = await workRecipients(audience, reminders, timeZone);
+      await reminders.save(audience.scope, audience.owners, reminder.withWork(input.caseId), recipients);
+      return { status: "LINKED" as const };
     }));
 }

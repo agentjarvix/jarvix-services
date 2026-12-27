@@ -43,6 +43,7 @@ interface ReminderEntryRow
   readonly assigneeId: string | null;
   readonly recipient: unknown;
   readonly caseId: string | null;
+  readonly caseOpen: boolean;
   readonly completedAt: Date | string | null;
   readonly createdById: string | null;
   readonly createdAt: Date | string;
@@ -192,6 +193,7 @@ function reminderEntry(row: ReminderEntryRow): ReminderEntry
       assigneeId: row.assigneeId,
       recipient: row.recipient,
       caseId: row.caseId,
+      caseOpen: row.caseOpen,
       completedAt: row.completedAt === null ? null : instant(row.completedAt),
       createdById: row.createdById,
       createdAt: instant(row.createdAt),
@@ -769,6 +771,7 @@ export class PostgreSqlReminders implements IReminderRepository
         "reminder.assigneeId",
         "reminder.recipient",
         "reminder.caseId",
+        "reminder.caseOpen",
         "reminder.completedAt",
         "reminder.createdById",
         "reminder.createdAt",

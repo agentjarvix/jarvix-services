@@ -116,6 +116,8 @@ export class Reminder implements ReminderState
     recipient: z.json().nullable(),
     /** The case this Reminder belongs to; opaque, the caller's id. */
     caseId: z.uuid().nullable(),
+    /** Whether the work of caseId is still going on, as the application last told: kept next to the link, never erased with it. */
+    caseOpen: z.boolean(),
     completedAt: z.iso.datetime({ offset: true }).nullable(),
     createdById: ApplicationIdSchema.nullable(),
     createdAt: z.iso.datetime({ offset: true }),
@@ -176,6 +178,7 @@ export class Reminder implements ReminderState
   declare readonly assigneeId: ReminderState["assigneeId"];
   declare readonly recipient: ReminderState["recipient"];
   declare readonly caseId: ReminderState["caseId"];
+  declare readonly caseOpen: ReminderState["caseOpen"];
   declare readonly completedAt: ReminderState["completedAt"];
   declare readonly createdById: ReminderState["createdById"];
   declare readonly createdAt: ReminderState["createdAt"];
@@ -208,6 +211,18 @@ export class Reminder implements ReminderState
   edit(listId: string, content: ReminderContent): Reminder
   {
     return new Reminder({ ...this.toJSON(), ...content, listId });
+  }
+
+  /** The same Reminder linked to the work that was opened for it, which is going on. */
+  withWork(caseId: string): Reminder
+  {
+    return new Reminder({ ...this.toJSON(), caseId, caseOpen: true });
+  }
+
+  /** The same Reminder with its work going on or not; the link stays. */
+  withWorkOpen(caseOpen: boolean): Reminder
+  {
+    return new Reminder({ ...this.toJSON(), caseOpen });
   }
 
   /** Whether the alerts this Reminder should have scheduled, and whom they reach, differ from another version's. */
