@@ -53,13 +53,16 @@ export const SetProviderPreferenceToolInputSchema = z.strictObject({
     "PREFER when the person wants the Provider ranked first among equals; AVOID when the Provider must never be offered; null to forget the preference.",
   ),
   target: z.enum(["PERSON", "GROUP"]).describe(
-    "PERSON when the preference is the person's own; GROUP when the person states it for the Group this conversation is in. The Group is the conversation's, never named here.",
+    "PERSON when the preference is the person's own; GROUP when the person states it for one of their Groups. In a Group's conversation the Group is that conversation's; in a private conversation give groupId.",
+  ),
+  groupId: z.string().min(1).max(200).nullable().optional().describe(
+    "With target GROUP in a private conversation, the id of one of the person's Groups, as the Groups list shows it; a Group that is not the person's is refused. Not needed in a Group's conversation. null for PERSON.",
   ),
 });
 export type SetProviderPreferenceToolInput = z.infer<typeof SetProviderPreferenceToolInputSchema>;
 
 export const setProviderPreferenceToolDescription =
-  "Record that the person prefers or avoids one Provider, when they say so. An avoided Provider is never offered again; a preferred one ranks first among equals. It applies to the person or to one of their Groups, as they say, from any conversation.";
+  "Record that the person prefers or avoids one Provider, when they say so. An avoided Provider is never offered again; a preferred one ranks first among equals. It applies to the person or to one of their Groups, as they say, from any conversation. If it refuses because the Group is not clear, ask the person which Group and call again.";
 
 export const RecordChannelVerificationToolInputSchema = z.strictObject({
   providerId: z.uuidv7().describe("The Provider's id, as a search hit shows it."),

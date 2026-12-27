@@ -437,6 +437,76 @@ it("lands a Group preference on the Group of the call only, and a person's on th
   ]);
 });
 
+describe("a Group preference stated in private", () =>
+{
+  const providerId = "019b1000-0000-7000-8000-0000000000cc";
+  const inPrivate = { ...direct, "x-jarvix-person-groups": "group-1,group-2" };
+
+  it("lands on one of the person's Groups the call lists, from a private conversation", async () =>
+  {
+    preferences.length = 0;
+    expect(
+      await setPreference(inPrivate, {
+        providerId,
+        preference: "AVOID",
+        target: "GROUP",
+        groupId: "group-2",
+      }),
+    )
+      .toBe(true);
+    expect(preferences).toEqual([{
+      scope: { applicationId: "app-1", tenantId: "tenant-a" },
+      owner: { kind: "GROUP", id: "group-2" },
+      providerId,
+      preference: "AVOID",
+    }]);
+  });
+
+  it("refuses a Group the person does not belong to, no Group named, and records nothing", async () =>
+  {
+    preferences.length = 0;
+    expect(
+      await setPreference(inPrivate, {
+        providerId,
+        preference: "AVOID",
+        target: "GROUP",
+        groupId: "group-9",
+      }),
+    )
+      .toBe(false);
+    expect(await setPreference(inPrivate, { providerId, preference: "AVOID", target: "GROUP" })).toBe(false);
+    expect(
+      await setPreference(direct, { providerId, preference: "AVOID", target: "GROUP", groupId: "group-1" }),
+    )
+      .toBe(false);
+    expect(preferences).toEqual([]);
+  });
+
+  it("refuses a groupId with PERSON, and a Group other than the conversation's inside a Group", async () =>
+  {
+    preferences.length = 0;
+    expect(
+      await setPreference(inPrivate, {
+        providerId,
+        preference: "PREFER",
+        target: "PERSON",
+        groupId: "group-1",
+      }),
+    )
+      .toBe(false);
+    const inGroup = { ...inPrivate, "x-jarvix-group": "group-1" };
+    expect(
+      await setPreference(inGroup, { providerId, preference: "AVOID", target: "GROUP", groupId: "group-2" }),
+    )
+      .toBe(false);
+    expect(
+      await setPreference(inGroup, { providerId, preference: "AVOID", target: "GROUP", groupId: "group-1" }),
+    )
+      .toBe(true);
+    expect(preferences.map((item) => item.owner)).toEqual([{ kind: "GROUP", id: "group-1" }]);
+  });
+});
+
 it("refuses to record a Channel answer for a Provider the catalog does not hold, whatever the run of the call", async () =>
 {
   const client = new Client({ name: "test", version: "0.0.0" });

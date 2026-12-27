@@ -126,15 +126,17 @@ export class ProviderTools implements IProviderTools
     {
       throw new ProviderToolRefusal("Only a person can state a Provider preference: this call names none.");
     }
-    // The Group is the one the call names, never one the model gives: a private chat has none to state a preference for.
-    if (input.target === "GROUP" && caller.groupId === undefined)
+    if (input.target === "PERSON" && input.groupId != null)
     {
       throw new ProviderToolRefusal(
-        "This conversation is not in a Group, so there is no Group to state a preference for: use PERSON.",
+        "Give groupId only with target GROUP: call again with GROUP or without groupId.",
       );
     }
-    const owner = input.target === "GROUP" && caller.groupId !== undefined
-      ? { kind: "GROUP" as const, id: caller.groupId }
+    const owner = input.target === "GROUP"
+      ? {
+        kind: "GROUP" as const,
+        id: groupOfPreference(caller.groupId, caller.personGroupIds ?? [], input.groupId ?? null),
+      }
       : { kind: "PERSON" as const, id: caller.personId };
     await this.history.setPreference(
       { applicationId: caller.applicationId, tenantId: caller.tenantId },
@@ -247,4 +249,41 @@ export class ProviderTools implements IProviderTools
     }
     return { workReference: input.workReference, contacts: input.contacts.length };
   }
+}
+
+/**
+ * The Group a person states a preference for: the Group of the conversation they are in, or in private one of the
+ * Groups the application told they belong to. A Group the model names is never taken on its word.
+ */
+function groupOfPreference(
+  conversationGroupId: string | undefined,
+  personGroupIds: readonly string[],
+  named: string | null,
+): string
+{
+  if (conversationGroupId !== undefined)
+  {
+    if (named !== null && named !== conversationGroupId)
+    {
+      throw new ProviderToolRefusal(
+        "A preference for another Group is stated in private: this conversation's Group is the only one it can be for.",
+      );
+    }
+    return conversationGroupId;
+  }
+  if (named === null)
+  {
+    throw new ProviderToolRefusal(
+      personGroupIds.length === 0
+        ? "This person has no Group to state a preference for: use PERSON."
+        : "Ask the person which Group, then call again with groupId.",
+    );
+  }
+  if (!personGroupIds.includes(named))
+  {
+    throw new ProviderToolRefusal(
+      "That is not one of this person's Groups: ask the person which Group they mean.",
+    );
+  }
+  return named;
 }
