@@ -5,6 +5,7 @@ import type {
   IReminderRepository,
   ReminderEntry,
   ReminderRecipient,
+  ReminderScope,
 } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import type { ReminderAudience, ReminderGroupAudience } from "./reminders-audience.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
@@ -359,6 +360,13 @@ export const FireTalkAlertsInputSchema = z.strictObject({
 }).refine((input) => (input.talkedPersonId === null) !== (input.talkedProviderId === null), {
   error: "Give exactly one of talkedPersonId and talkedProviderId.",
 });
+
+const EraseGroupInputSchema = z.strictObject({
+  groupId: z.string().min(1).max(200).describe("The group that was deleted."),
+});
+
+const EraseGroupOutputSchema = z.strictObject({ erased: z.literal(true) });
+
 export const CompleteWorkRemindersInputSchema = z.strictObject({
   reminderId: z.uuid().nullable().describe(
     "The id of the Reminder to complete, when the work that ended was its delegation; null when caseId is given.",
@@ -718,6 +726,7 @@ export function registerApplicationReminderTools(
   server: McpServer,
   audience: ReminderGroupAudience | null,
   dependencies: ReminderToolDependencies,
+  scope: ReminderScope,
 ): void
 {
   const { reminders, log, now, timeZone } = dependencies;
@@ -742,6 +751,18 @@ export function registerApplicationReminderTools(
         audience.owner.kind === "GROUP" ? audience.owner.id : null,
       );
       return { fired };
+    }));
+
+  server.registerTool("erase_group", {
+    description:
+      "A group was deleted: the lists it owns leave with their Reminders and alerts, and so do the members the application told of it. Other people's and groups' lists stay. Calling again changes nothing.",
+    inputSchema: EraseGroupInputSchema,
+    outputSchema: EraseGroupOutputSchema,
+  }, (input) =>
+    sized(log, "erase_group", async () =>
+    {
+      await reminders.eraseGroup(scope, input.groupId);
+      return { erased: true as const };
     }));
 
   server.registerTool("complete_work_reminders", {

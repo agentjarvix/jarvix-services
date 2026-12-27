@@ -53,7 +53,10 @@ export function createRemindersMcpServer(
   const server = new McpServer({ name: "reminders", version: "0.1.0" });
   if (surface === "APPLICATION")
   {
-    registerApplicationReminderTools(server, reminderApplicationAudience(caller), dependencies);
+    registerApplicationReminderTools(server, reminderApplicationAudience(caller), dependencies, {
+      applicationId: caller.applicationId,
+      tenantId: caller.tenantId,
+    });
     return server;
   }
   const audience = reminderAudience(caller);

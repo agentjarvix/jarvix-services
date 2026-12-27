@@ -255,4 +255,6 @@ export interface IReminderRepository
   ): Promise<readonly FiredTalkAlert[]>;
   /** Erase a person: their lists, their assignments and the WHEN_TALKING alerts they set. How many lists went. */
   erasePerson(scope: ReminderScope, personId: string): Promise<number>;
+  /** Erase a deleted group: the lists it owns with their Reminders and the members told of it. How many lists went. */
+  eraseGroup(scope: ReminderScope, groupId: string): Promise<number>;
 }

@@ -24,6 +24,13 @@ interface Tenant
   readonly reminders: Map<string, Reminder>;
 }
 
+/** A group a test erased: the scope and group id the tool gave. */
+export interface ErasedGroup
+{
+  readonly scope: ReminderScope;
+  readonly groupId: string;
+}
+
 /** An alert a test says waits for a person, to be fired for its recipient. */
 export interface WaitingTalkAlert
 {
@@ -329,6 +336,15 @@ export class InMemoryReminders implements IReminderRepository
 
   erasePerson(): Promise<number>
   {
+    return Promise.resolve(0);
+  }
+
+  /** The groups a test erased, as the scope and group id the tool gave. */
+  readonly erasedGroups: ErasedGroup[] = [];
+
+  eraseGroup(scope: ReminderScope, groupId: string): Promise<number>
+  {
+    this.erasedGroups.push({ scope, groupId });
     return Promise.resolve(0);
   }
 }

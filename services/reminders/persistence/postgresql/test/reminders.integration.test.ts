@@ -578,6 +578,36 @@ it("erases a person: their lists, their assignments and the talk alerts they set
   expect(await reminders.erasePerson(scope, erased)).toBe(0);
 });
 
+it("erases a deleted group's lists with their Reminders, alerts, unsent notices and members, and nothing else, once", async () =>
+{
+  const own = freshScope();
+  const doomed: ReminderOwner = { id: randomUUID(), kind: "GROUP" };
+  const surviving: ReminderOwner = { id: randomUUID(), kind: "GROUP" };
+  const alerts = [{ kind: "AT" as const, at: "2999-12-01T09:00", insistUntilConfirmed: false }];
+  await reminders.noteCaller(
+    own,
+    { personId, groupId: doomed.id, groupMemberIds: [personId, memberId] },
+    defaultZone,
+  );
+  const lost = await save(doomed, { title: "Do grupo apagado", dueDate: null, dueTime: null, alerts }, own);
+  const kept = await save(surviving, { title: "De outro grupo", dueDate: null, dueTime: null, alerts }, own);
+  const mine = await save(person, { title: "Meu", dueDate: null, dueTime: null, alerts }, own);
+  expect(await reminders.sweep(own, "2999-12-01T13:00:00Z", 100)).toBeGreaterThan(0);
+  expect(await reminders.eraseGroup(otherTenant, doomed.id)).toBe(0);
+  expect(await reminders.read(own, [doomed], lost.id)).not.toBeNull();
+  expect(await reminders.eraseGroup(own, doomed.id)).toBe(1);
+  expect(await reminders.read(own, [doomed], lost.id)).toBeNull();
+  expect((await reminders.read(own, [surviving], kept.id))?.reminder.id).toBe(kept.id);
+  expect((await reminders.read(own, [person], mine.id))?.reminder.id).toBe(mine.id);
+  // The doomed group's notices not yet delivered went; the others' stay to be sent.
+  const unsent = (await reminders.noticesDue(own, "2999-12-01T13:00:00Z", 100)).map((notice) => notice.body);
+  expect(unsent.some((body) => body.includes(lost.id))).toBe(false);
+  expect(unsent.some((body) => body.includes(kept.id))).toBe(true);
+  expect((await reminders.recipients(own, [doomed], memberId, defaultZone)).map((item) => item.recipientId))
+    .toEqual([memberId]);
+  expect(await reminders.eraseGroup(own, doomed.id)).toBe(0);
+});
+
 /** A scope of its own, so a sweep of the test does not take the alerts of the others. */
 function freshScope(): ReminderScope
 {

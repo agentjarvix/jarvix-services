@@ -730,6 +730,16 @@ export class PostgreSqlReminders implements IReminderRepository
     });
   }
 
+  eraseGroup(scope: ReminderScope, groupId: string): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ErasedRow>`SELECT public.reminder_erase_group(${groupId}) AS lists`
+        .execute(transaction);
+      return rows[0]?.lists ?? 0;
+    });
+  }
+
   private listRows(database: Kysely<DB>)
   {
     return database.selectFrom("reminderList as list")
