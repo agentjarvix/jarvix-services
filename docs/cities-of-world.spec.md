@@ -29,6 +29,9 @@ Copied from the current Jarvix. The number is the one of the
     It gives at most ten and says when more fit, so that the person narrows it first. (ING-026)
   - The state of a Brazilian city may be given by its name or by its abbreviation, such as
     `SP`. (ING-026)
+  - This is the only question that the agent may ask, because the person talks about it. The border,
+    the neighbors and reading many cities at once are for the applications and the other services,
+    and the agent doesn't see them.
 - The border of a city, when it is known.
 - The neighboring cities: the ones of the same country that share a stretch of border. A single
   point that touches does not count, and a city without a known border has no neighbors.

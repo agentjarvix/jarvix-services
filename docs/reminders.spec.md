@@ -62,6 +62,13 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
   timezone of the Person it reaches, so a Group Reminder fires in each member's
   timezone. An alert relative to a due date with no time fires at 9:00 on the
   computed day, unless the Person asks for another time.
+  - An alert of a Group list reaches only who is in the Group at that moment. Whoever left gets
+    nothing more from it, and whoever came back gets its alerts again. Who is in the Group is asked
+    of the application at that moment, because what the service knows of it may be old.
+  - **Until they confirm:** when the Person asks Jarvix to insist, the alert repeats until the
+    Reminder is completed. Jarvix chooses the next moment from what suits them. When it chooses
+    none, the alert repeats the next day at the same time. Only one repetition waits at a time
+    for each Person, even when the Reminder has several alerts that insist.
 - **When talking to someone:** an alert can fire the next time the Person talks
   with a given Person or Provider through Jarvix, as in "quando eu falar com o
   mecânico, me lembra de perguntar do freio". Talking with a Provider is any message
@@ -85,7 +92,10 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
   person on the requester's behalf, as a
   [Delegated Conversation](../../jarvix-capabilities/docs/delegated-conversations.spec.md). The requester is not told
   beforehand; only the result is sent, to the Group for a Group list and
-  privately otherwise. That Reminder, or the occurrence of a recurring one, is
+  privately otherwise. It doesn't insist, and the other person doesn't
+  see the name of the list. It is for someone that the application already knows, or for a telephone
+  that the Person gives. With neither, or when more than one person fits, Jarvix asks before
+  saving. That Reminder, or the occurrence of a recurring one, is
   complete when its Delegated Conversation ends, and the next occurrence follows
   the recurrence.
 - **Completion:** the Person marks a Reminder done in conversation ("feito",
@@ -96,6 +106,11 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
 - **Daily summary:** a summary of the day is a recurring Reminder the Person asks
   for, at the time they choose. Jarvix may offer it once, as an unrequested
   Follow-up.
+  - It has what is due up to that day and what has no date, from the Person's lists and from the
+    Groups that they are in at that moment. A Reminder that is being solved is shown as in progress.
+  - It is sent every day, also when nothing is due, and then it says so. When it could not be put
+    together, it says that, and never that nothing is due.
+  - It has at most 50 Reminders, and says how many more there are.
 - Changing, postponing and deleting happen in conversation.
 - **From conversation:** a clear assignment said in a conversation, as in "Ana fica
   com a tarefa X" or "alguém agenda a call com o cliente", becomes a Reminder
