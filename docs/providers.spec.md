@@ -191,9 +191,8 @@ Hits are ordered by:
    address only;
 3. Jarvix's history with the Provider, among Providers equal on the preceding
    criteria: the outcomes recorded in Cases (resolved or failed with it, chosen by
-   users) and whether the Provider replied when Jarvix contacted it. The community
-   recommendations for or against it enter here once they are imported, which nothing does
-   today;
+   users) and whether the Provider replied when Jarvix contacted it, plus the balance of the
+   community recommendations for and against it;
 4. explicit preference: when the preceding criteria are equal, a Provider the
    requester or the Case's Group prefers ranks first.
 
