@@ -10,6 +10,11 @@ const insertBatch = 500;
 /** At most this many ids of rows that cannot be copied are named in the result. */
 const namedInvalid = 20;
 
+interface SchemaRow
+{
+  readonly schema: string | null;
+}
+
 interface SourceListRow
 {
   readonly id: string;
@@ -314,7 +319,7 @@ async function existing(
   ids: readonly string[],
 ): Promise<ReadonlySet<string>>
 {
-  const found = await transaction.query<IdRow>(`SELECT id FROM public.${table} WHERE id = ANY($1::uuid[])`, [
+  const found = await transaction.query<IdRow>(`SELECT id FROM ${table} WHERE id = ANY($1::uuid[])`, [
     ids,
   ]);
   return new Set(found.rows.map((row) => row.id));
@@ -327,7 +332,7 @@ async function insertLists(
 ): Promise<number>
 {
   const written = await transaction.query<IdRow>(
-    `INSERT INTO public.reminder_list (id, owner_id, owner_kind, name, sections, created_at)
+    `INSERT INTO reminder_list (id, owner_id, owner_kind, name, sections, created_at)
     SELECT item.id, item.owner_id, item.owner_kind, item.name, item.sections, item.created_at
     FROM jsonb_to_recordset($1::jsonb) AS item(id uuid, owner_id text, owner_kind text, name text, sections text[],
       created_at timestamptz)
@@ -351,7 +356,7 @@ async function insertReminders(
 ): Promise<readonly string[]>
 {
   const written = await transaction.query<IdRow>(
-    `INSERT INTO public.reminder (id, list_id, section, title, notes, links, tags, priority, flagged,
+    `INSERT INTO reminder (id, list_id, section, title, notes, links, tags, priority, flagged,
       parent_reminder_id, due_date, due_time, alerts, recurrence, daily_summary, assignee_id, recipient, case_id,
       case_open, completed_at, created_by_id, created_at)
     SELECT item.id, item.list_id, item.section, item.title, item.notes, item.links, item.tags, item.priority,
@@ -410,6 +415,11 @@ export async function copyReminders(
   dryRun: boolean,
 ): Promise<ReminderCopyResult>
 {
+  const schema = (await target.query<SchemaRow>("SELECT current_schema() AS schema")).rows[0]?.schema;
+  if (schema === undefined || schema === null || schema === "public")
+  {
+    throw new Error("The copy target must be the service login, whose search_path names the service schema");
+  }
   ApplicationIdSchema.parse(scope.applicationId);
   ApplicationIdSchema.parse(scope.tenantId);
   const copy = await plan(source);
@@ -471,7 +481,7 @@ export async function copyReminders(
     for (const reminder of written)
     {
       if (reminder.completedAt !== null) continue;
-      await transaction.query("SELECT public.reminder_reschedule_alerts($1, $2::jsonb)", [
+      await transaction.query("SELECT reminder_reschedule_alerts($1, $2::jsonb)", [
         reminder.id,
         JSON.stringify(copy.recipients.get(reminder.listId) ?? []),
       ]);
@@ -480,14 +490,14 @@ export async function copyReminders(
     for (const alert of copy.fired.filter((item) => writtenIds.has(item.reminder_id)))
     {
       const marked = await transaction.query(
-        `UPDATE public.reminder_talk_alert SET fired_at = $4
+        `UPDATE reminder_talk_alert SET fired_at = $4
         WHERE reminder_id = $1 AND alert_index = $2 AND recipient_id = $3 AND fired_at IS NULL`,
         [alert.reminder_id, alert.alert_index, alert.recipient_person_id, alert.fired_at],
       );
       talkAlertsFired += marked.rowCount ?? 0;
     }
     const scheduled = await transaction.query<CountRow>(
-      "SELECT count(*) FROM public.reminder_alert WHERE reminder_id = ANY($1::uuid[])",
+      "SELECT count(*) FROM reminder_alert WHERE reminder_id = ANY($1::uuid[])",
       [[...writtenIds]],
     );
     await transaction.query("COMMIT");

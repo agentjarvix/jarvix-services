@@ -37,7 +37,7 @@ export interface EmptyDatabase
 interface TestRolePasswords
 {
   readonly reminders: string;
-  readonly reminders_migrator: string;
+  readonly jarvix_admin: string;
 }
 
 interface DatabaseNameRow
@@ -59,7 +59,9 @@ export function flywayArguments(jdbcUrl: string, user: string, password: string)
     `-url=jdbc:${connection.href}`,
     `-user=${user}`,
     `-password=${password}`,
-    "-defaultSchema=public",
+    "-schemas=services_reminders",
+    "-defaultSchema=services_reminders",
+    "-createSchemas=false",
     "-locations=filesystem:/flyway/migrations",
     "-failOnMissingLocations=true",
     "-validateMigrationNaming=true",
@@ -83,7 +85,7 @@ function rolePasswords(): TestRolePasswords
 {
   return {
     reminders: process.env["REMINDERS_TEST_POSTGRES_REMINDERS_PASSWORD"] ?? "reminders",
-    reminders_migrator: process.env["REMINDERS_TEST_POSTGRES_MIGRATOR_PASSWORD"] ?? "reminders_migrator",
+    jarvix_admin: process.env["REMINDERS_TEST_POSTGRES_MIGRATOR_PASSWORD"] ?? "jarvix_admin",
   };
 }
 
@@ -130,10 +132,14 @@ async function ensureRoles(admin: pg.Client, passwords: TestRolePasswords): Prom
 /** Database-level grants are not copied from a template, so every Reminders database receives them. */
 async function grantDatabase(admin: pg.Client, database: string): Promise<void>
 {
-  await admin.query(`ALTER DATABASE "${database}" OWNER TO reminders_owner`);
-  const logins = "reminders, reminders_migrator";
+  await admin.query(`ALTER DATABASE "${database}" OWNER TO jarvix_admin`);
+  const logins = "reminders, jarvix_admin";
   await admin.query(`REVOKE CREATE ON DATABASE "${database}" FROM PUBLIC, ${logins}`);
   await admin.query(`GRANT CONNECT ON DATABASE "${database}" TO ${logins}`);
+  // A login's search_path for one database is a database-level setting, so a copy of the template has to receive it.
+  await admin.query(
+    `ALTER ROLE reminders IN DATABASE "${database}" SET search_path = services_reminders, public`,
+  );
   // Disposable test databases need no commit durability; waiting on a shared host's WAL fsync slows the tests.
   await admin.query(`ALTER DATABASE "${database}" SET synchronous_commit = off`);
 }
@@ -155,7 +161,7 @@ async function migrate(administrator: URL, database: string, password: string): 
     .withCommand([
       ...flywayArguments(
         `jdbc:postgresql://${target.host}${target.pathname}`,
-        "reminders_migrator",
+        "jarvix_admin",
         password,
       ),
       "migrate",
@@ -191,12 +197,8 @@ async function ensureTemplate(
     await schemaAccess.connect();
     try
     {
-      // The access script names the production database; the template receives the same schema-level access.
-      await schemaAccess.query(
-        readFileSync(`${rolesDirectory}/application-access.sql`, "utf8")
-          .replaceAll("current_database() <> 'reminders'", `current_database() <> ${literal(template)}`)
-          .replaceAll("DATABASE reminders", `DATABASE "${template}"`),
-      );
+      // The access script names no database, so the template receives the same schema-level access as production.
+      await schemaAccess.query(readFileSync(`${rolesDirectory}/application-access.sql`, "utf8"));
     }
     finally
     {
@@ -269,7 +271,7 @@ export async function startDatabaseEnvironment(): Promise<DatabaseEnvironment>
     {
       await ensureRoles(admin, passwords);
       await sweepStaleDatabases(admin);
-      await ensureTemplate(admin, administrator, template, passwords.reminders_migrator);
+      await ensureTemplate(admin, administrator, template, passwords.jarvix_admin);
       await admin.query(`CREATE DATABASE "${database}" TEMPLATE "${template}"`);
       await grantDatabase(admin, database);
     }
@@ -288,7 +290,10 @@ export async function startDatabaseEnvironment(): Promise<DatabaseEnvironment>
       const connection = databaseUrl(administrator, database);
       if (role === "reminders_owner")
       {
-        connection.searchParams.set("options", "-c role=reminders_owner");
+        connection.searchParams.set(
+          "options",
+          "-c role=reminders_owner -c search_path=services_reminders,public",
+        );
       }
       else
       {

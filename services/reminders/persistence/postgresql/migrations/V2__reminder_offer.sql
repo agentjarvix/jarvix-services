@@ -7,7 +7,7 @@
 -- still to be delivered, a later input rewrites it instead of offering again; once delivered it never changes and a
 -- later input offers anew; an input already offered offers nothing more. Always true: the application decides whether
 -- the sender can be asked.
-CREATE OR REPLACE FUNCTION public.reminder_offer(sender_id text, offered_group_id text, source_message_id text,
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}.reminder_offer(sender_id text, offered_group_id text, source_message_id text,
   offered_title text, offered_status text, offered_list_name text)
 RETURNS boolean
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -19,12 +19,12 @@ BEGIN
   -- One offer at a time per sender and group, so two inputs of a burst never both find none and offer twice.
   PERFORM pg_advisory_xact_lock(hashtextextended('reminder-offer:' || current_setting('app.application_id', true)
     || ':' || current_setting('app.tenant_id', true) || ':' || sender_id || ':' || offered_group_id, 0));
-  IF EXISTS (SELECT 1 FROM public.reminder_notice WHERE body::jsonb ->> 'event' = 'reminder.offered'
+  IF EXISTS (SELECT 1 FROM ${flyway:defaultSchema}.reminder_notice WHERE body::jsonb ->> 'event' = 'reminder.offered'
     AND body::jsonb -> 'payload' ->> 'sourceMessageId' = source_message_id)
   THEN
     RETURN true;
   END IF;
-  UPDATE public.reminder_notice
+  UPDATE ${flyway:defaultSchema}.reminder_notice
   SET body = jsonb_set(body::jsonb, '{payload}', (body::jsonb -> 'payload') || offered)::text
   WHERE delivered_at IS NULL AND body::jsonb ->> 'event' = 'reminder.offered'
     AND body::jsonb -> 'payload' ->> 'senderId' = sender_id
@@ -32,7 +32,7 @@ BEGIN
   IF FOUND THEN
     RETURN true;
   END IF;
-  INSERT INTO public.reminder_notice (id, body, next_attempt_at)
+  INSERT INTO ${flyway:defaultSchema}.reminder_notice (id, body, next_attempt_at)
   VALUES (event_id, jsonb_build_object(
     'id', event_id, 'event', 'reminder.offered',
     'externalTenantId', current_setting('app.tenant_id', true), 'sequence', NULL,
@@ -45,18 +45,18 @@ $$;
 
 -- The application and the tenant of every unsent alert and every undelivered notice that is due, for a sweep that starts
 -- from nobody. It reads past the isolation of tenants and gives back nothing but their ids.
-CREATE OR REPLACE FUNCTION public.reminder_scopes_due(sweep_at timestamp with time zone)
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}.reminder_scopes_due(sweep_at timestamp with time zone)
 RETURNS TABLE (application_id text, tenant_id text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-  SELECT reminder_alert.application_id, reminder_alert.tenant_id FROM public.reminder_alert
+  SELECT reminder_alert.application_id, reminder_alert.tenant_id FROM ${flyway:defaultSchema}.reminder_alert
   WHERE reminder_alert.notified_at IS NULL AND reminder_alert.due_at <= sweep_at
   UNION
-  SELECT reminder_notice.application_id, reminder_notice.tenant_id FROM public.reminder_notice
+  SELECT reminder_notice.application_id, reminder_notice.tenant_id FROM ${flyway:defaultSchema}.reminder_notice
   WHERE reminder_notice.delivered_at IS NULL AND reminder_notice.next_attempt_at <= sweep_at
 $$;
-REVOKE ALL ON FUNCTION public.reminder_scopes_due(timestamp with time zone) FROM PUBLIC;
+REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.reminder_scopes_due(timestamp with time zone) FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION public.reminder_offer(text, text, text, text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.reminder_scopes_due(timestamp with time zone),
-  public.reminder_offer(text, text, text, text, text, text)
+REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.reminder_offer(text, text, text, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}.reminder_scopes_due(timestamp with time zone),
+  ${flyway:defaultSchema}.reminder_offer(text, text, text, text, text, text)
   TO reminders_runtime;

@@ -310,7 +310,7 @@ async function targetCount(table: string, application = scope.applicationId): Pr
 {
   // The owner role passes the tenant policies, so the application and the tenant are named in the query itself.
   const rows = await targetOwner.query<CountRow>(
-    `SELECT count(*) FROM public.${table} WHERE application_id = $1 AND tenant_id = $2`,
+    `SELECT count(*) FROM ${table} WHERE application_id = $1 AND tenant_id = $2`,
     [application, scope.tenantId],
   );
   return Number(rows.rows[0]?.count);
@@ -360,7 +360,7 @@ it("copies lists and reminders with their ids, owners, assignees, authors, recip
   expect(result).toMatchObject({ dryRun: false, listsWritten: 3, remindersWritten: 5, invalidCount: 0 });
   expect(await targetCount("reminder_list")).toBe(3);
   const lists = await targetRows<ListRow>(
-    "SELECT id, owner_id, owner_kind FROM public.reminder_list ORDER BY name",
+    "SELECT id, owner_id, owner_kind FROM reminder_list ORDER BY name",
   );
   expect(lists).toEqual([
     { id: personalList, owner_id: personId, owner_kind: "PERSON" },
@@ -370,7 +370,7 @@ it("copies lists and reminders with their ids, owners, assignees, authors, recip
   ]);
   const reminders = await targetRows<ReminderRow>(
     `SELECT id, assignee_id, created_by_id, recipient, case_id, case_open, to_char(due_time, 'HH24:MI') AS due_time
-    FROM public.reminder WHERE id IN ('${parentReminder}', '${groupReminder}') ORDER BY title`,
+    FROM reminder WHERE id IN ('${parentReminder}', '${groupReminder}') ORDER BY title`,
   );
   expect(reminders).toEqual([
     {
@@ -393,7 +393,7 @@ it("copies lists and reminders with their ids, owners, assignees, authors, recip
     },
   ]);
   const subtask = await targetRows<ParentRow>(
-    `SELECT parent_reminder_id FROM public.reminder WHERE id = '${childReminder}'`,
+    `SELECT parent_reminder_id FROM reminder WHERE id = '${childReminder}'`,
   );
   expect(subtask[0]?.parent_reminder_id).toBe(parentReminder);
 });
@@ -401,7 +401,7 @@ it("copies lists and reminders with their ids, owners, assignees, authors, recip
 it("computes the alerts still to come as the service does, for each recipient in their zone, and none for past or completed ones", async () =>
 {
   const alerts = await targetRows<ReminderAlertRow>(
-    "SELECT reminder_id, recipient_id, due_at FROM public.reminder_alert ORDER BY reminder_id, recipient_id, due_at",
+    "SELECT reminder_id, recipient_id, due_at FROM reminder_alert ORDER BY reminder_id, recipient_id, due_at",
   );
   const mine = alerts.filter((alert) => alert.reminder_id === parentReminder);
   // Two future alerts for the personal list's only recipient, in the default zone (UTC-3): the past one is not scheduled.
@@ -422,7 +422,7 @@ it("computes the alerts still to come as the service does, for each recipient in
 it("keeps a WHEN_TALKING alert that had fired as fired", async () =>
 {
   const talk = await targetRows<TalkRow>(
-    `SELECT alert_index, fired_at FROM public.reminder_talk_alert WHERE reminder_id = '${talkReminder}' ORDER BY alert_index`,
+    `SELECT alert_index, fired_at FROM reminder_talk_alert WHERE reminder_id = '${talkReminder}' ORDER BY alert_index`,
   );
   expect(talk.map((row) => [row.alert_index, row.fired_at?.toISOString() ?? null])).toEqual([
     [0, "2026-11-10T10:00:00.000Z"],
@@ -472,6 +472,21 @@ it("refuses to write while a reminder cannot be copied, and names it", async () 
   await expect(copyReminders(source, target, other, false)).rejects.toThrow(/cannot be copied/u);
   expect(await targetCount("reminder_list")).toBe(3);
   await source.query("DELETE FROM public.reminder WHERE id = $1", [badId]);
+});
+
+it("refuses a target whose search_path does not name the service schema", async () =>
+{
+  const connection = new URL(environment.connectionUrl("reminders_owner"));
+  connection.searchParams.set("options", "-c role=reminders_owner");
+  const bare = new pg.Pool({ connectionString: connection.href });
+  try
+  {
+    await expect(copyReminders(source, bare, scope, false)).rejects.toThrow(/search_path/u);
+  }
+  finally
+  {
+    await bare.end();
+  }
 });
 
 it("refuses a target that is the source's own database", () =>

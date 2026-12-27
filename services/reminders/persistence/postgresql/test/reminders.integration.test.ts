@@ -163,7 +163,7 @@ it("keeps rows invisible to a transaction that names no tenant", async () =>
   const count = await database.selectFrom("reminder").select(({ fn }) => fn.countAll<string>().as("count"))
     .executeTakeFirstOrThrow();
   expect(Number(count.count)).toBe(0);
-  const forced = await admin.query<CountRow>("SELECT count(*) FROM public.reminder");
+  const forced = await admin.query<CountRow>("SELECT count(*) FROM reminder");
   expect(Number(forced.rows[0]?.count)).toBeGreaterThan(0);
 });
 
@@ -314,7 +314,7 @@ it("refuses a malformed recurrence, a recurrence without a due date and a daily 
   await expect(save(person, { dailySummary: true })).rejects.toThrow();
   await expect(
     admin.query(
-      "SELECT public.reminder_recurrence_is_valid('{\"frequency\":\"DAILY\",\"interval\":1,\"weekdays\":[1]}')",
+      "SELECT reminder_recurrence_is_valid('{\"frequency\":\"DAILY\",\"interval\":1,\"weekdays\":[1]}')",
     ),
   )
     .resolves.toMatchObject({ rows: [{ reminder_recurrence_is_valid: false }] });
@@ -324,7 +324,7 @@ it("computes the next occurrence of each recurrence, from its own day and never 
 {
   const nextDue = async (due: string, recurrence: unknown, earliest: string): Promise<string | null> =>
     (await admin.query<NextDueRow>(
-      "SELECT public.reminder_next_due($1::date, $2::jsonb, $3::date)::text AS next",
+      "SELECT reminder_next_due($1::date, $2::jsonb, $3::date)::text AS next",
       [due, JSON.stringify(recurrence), earliest],
     )).rows[0]?.next ?? null;
   const daily = { frequency: "DAILY", interval: 1 };
@@ -547,7 +547,7 @@ const waitingInsistences = async (
   reminderId: string,
 ): Promise<readonly InsistenceRow[]> =>
   (await admin.query<InsistenceQueryRow>(
-    `SELECT due_at, idempotency_key, notified_at FROM public.reminder_alert
+    `SELECT due_at, idempotency_key, notified_at FROM reminder_alert
      WHERE reminder_id = $1 AND tenant_id = $2 AND idempotency_key LIKE 'reminder-insist:%'
      ORDER BY due_at`,
     [reminderId, own.tenantId],
@@ -1062,19 +1062,19 @@ it("keeps a notice with no next attempt once the attempts are over", async () =>
 it("refuses a subtask or a talk alert that points into another tenant", async () =>
 {
   const parent = await save(person, { title: "De outro inquilino" });
-  const list = await admin.query<IdRow>("SELECT id FROM public.reminder_list WHERE id = $1", [parent.listId]);
+  const list = await admin.query<IdRow>("SELECT id FROM reminder_list WHERE id = $1", [parent.listId]);
   expect(list.rows).toHaveLength(1);
   const foreign = freshScope();
   const foreignList = await admin.query<IdRow>(
-    "INSERT INTO public.reminder_list (application_id, tenant_id, owner_id, owner_kind, name) VALUES ($1, $2, $3, 'PERSON', 'X') RETURNING id",
+    "INSERT INTO reminder_list (application_id, tenant_id, owner_id, owner_kind, name) VALUES ($1, $2, $3, 'PERSON', 'X') RETURNING id",
     [foreign.applicationId, foreign.tenantId, personId],
   );
   await expect(admin.query(
-    "INSERT INTO public.reminder (application_id, tenant_id, list_id, title, parent_reminder_id) VALUES ($1, $2, $3, 'filha', $4)",
+    "INSERT INTO reminder (application_id, tenant_id, list_id, title, parent_reminder_id) VALUES ($1, $2, $3, 'filha', $4)",
     [foreign.applicationId, foreign.tenantId, foreignList.rows[0]?.id, parent.id],
   )).rejects.toThrow();
   await expect(admin.query(
-    "INSERT INTO public.reminder_talk_alert (application_id, tenant_id, reminder_id, alert_index, recipient_id, target_person_id) VALUES ($1, $2, $3, 0, $4, $4)",
+    "INSERT INTO reminder_talk_alert (application_id, tenant_id, reminder_id, alert_index, recipient_id, target_person_id) VALUES ($1, $2, $3, 0, $4, $4)",
     [foreign.applicationId, foreign.tenantId, parent.id, personId],
   )).rejects.toThrow();
 });
@@ -1213,7 +1213,7 @@ it("refuses a recipient larger than the contract allows for opaque JSON, in the 
   const small = await save(person, { recipient: { note: "x".repeat(1024) } });
   expect(small.recipient).toEqual({ note: "x".repeat(1024) });
   await expect(admin.query(
-    "UPDATE public.reminder SET recipient = $1::jsonb WHERE id = $2",
+    "UPDATE reminder SET recipient = $1::jsonb WHERE id = $2",
     [JSON.stringify(big), small.id],
   )).rejects.toThrow(/reminder_recipient_size_check/u);
 });
@@ -1411,7 +1411,7 @@ it("keeps a fired WHEN_TALKING alert fired through an edit, waits anew for a cha
       .map((item) => item.reminderId);
   const reminder = await save(person, { dueDate: null, dueTime: null, alerts: talking(first) }, own);
   expect(await waitingFor(first)).toEqual([reminder.id]);
-  await admin.query("UPDATE public.reminder_talk_alert SET fired_at = now() WHERE reminder_id = $1", [
+  await admin.query("UPDATE reminder_talk_alert SET fired_at = now() WHERE reminder_id = $1", [
     reminder.id,
   ]);
   expect(await waitingFor(first)).toEqual([]);

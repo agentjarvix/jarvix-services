@@ -243,7 +243,7 @@ export class PostgreSqlReminders implements IReminderRepository
     if (trimmed.length === 0) throw new Error("A Reminder list needs a name");
     return inScope(this.database, scope, async (transaction) =>
     {
-      await sql`INSERT INTO public.reminder_list (name, owner_id, owner_kind)
+      await sql`INSERT INTO reminder_list (name, owner_id, owner_kind)
         VALUES (${trimmed}, ${owner.id}, ${owner.kind}) ON CONFLICT DO NOTHING`.execute(transaction);
       const row = await this.listRows(transaction).where("list.ownerId", "=", owner.id)
         .where(sql<boolean>`lower(list.name) = lower(${trimmed})`).executeTakeFirst();
@@ -299,9 +299,8 @@ export class PostgreSqlReminders implements IReminderRepository
       }).onConflict((conflict) => conflict.column("id").doUpdateSet(columns)).execute();
       if (previous === undefined || reminder.alertsDifferFrom(reminderEntry(previous).reminder))
       {
-        await sql`SELECT public.reminder_reschedule_alerts(${reminder.id}, ${
-          JSON.stringify(recipients)
-        }::jsonb)`.execute(transaction);
+        await sql`SELECT reminder_reschedule_alerts(${reminder.id}, ${JSON.stringify(recipients)}::jsonb)`
+          .execute(transaction);
       }
       const saved = await this.readRow(transaction, reminder.id, owners);
       if (saved === undefined) throw new Error("The saved Reminder is not available");
@@ -337,7 +336,7 @@ export class PostgreSqlReminders implements IReminderRepository
         throw new Error("The Reminder is not available to these owners");
       }
       const completion = await sql<NextOccurrenceRow>`SELECT
-        public.reminder_complete_occurrence(${reminderId}, ${completerToday}::date,
+        reminder_complete_occurrence(${reminderId}, ${completerToday}::date,
           ${JSON.stringify(recipients)}::jsonb) AS "nextId"`
         .execute(transaction);
       const nextId = completion.rows[0]?.nextId ?? null;
@@ -420,9 +419,9 @@ export class PostgreSqlReminders implements IReminderRepository
       const { rows } = await sql<AlertRow>`SELECT alert.reminder_id AS "reminderId",
           alert.recipient_id AS "recipientId", alert.due_at AS "dueAt",
           alert.insist_until_confirmed AS "insistUntilConfirmed", alert.idempotency_key AS "idempotencyKey"
-        FROM public.reminder_alert alert
-        JOIN public.reminder ON reminder.id = alert.reminder_id
-        JOIN public.reminder_list list ON list.id = reminder.list_id
+        FROM reminder_alert alert
+        JOIN reminder ON reminder.id = alert.reminder_id
+        JOIN reminder_list list ON list.id = reminder.list_id
         WHERE alert.notified_at IS NULL AND alert.due_at >= ${window.start}::timestamptz
           AND alert.due_at < ${window.end}::timestamptz
           AND list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::text[])
@@ -435,7 +434,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<OfferedRow>`SELECT public.reminder_offer(${offer.senderId}, ${offer.groupId},
+      const { rows } = await sql<OfferedRow>`SELECT reminder_offer(${offer.senderId}, ${offer.groupId},
         ${offer.sourceMessageId}, ${offer.title}, ${offer.status}, ${offer.listName}) AS offered`
         .execute(transaction);
       return rows[0]?.offered === true;
@@ -448,7 +447,7 @@ export class PostgreSqlReminders implements IReminderRepository
     {
       if (facts.timeZone !== undefined)
       {
-        const changed = await sql<ChangedRow>`INSERT INTO public.reminder_person_zone (person_id, time_zone)
+        const changed = await sql<ChangedRow>`INSERT INTO reminder_person_zone (person_id, time_zone)
           VALUES (${facts.personId}, ${facts.timeZone})
           ON CONFLICT (application_id, tenant_id, person_id) DO UPDATE
           SET time_zone = EXCLUDED.time_zone, updated_at = now()
@@ -458,13 +457,13 @@ export class PostgreSqlReminders implements IReminderRepository
         {
           // The unsent alerts of this person were worked out in the zone they had before.
           const groups = await sql<MemberRow>`SELECT group_id AS "groupId", person_id AS "personId"
-            FROM public.reminder_group_member WHERE person_id = ${facts.personId}`.execute(transaction);
+            FROM reminder_group_member WHERE person_id = ${facts.personId}`.execute(transaction);
           const owners: ReminderOwner[] = [
             { id: facts.personId, kind: "PERSON" },
             ...groups.rows.map((row): ReminderOwner => ({ id: row.groupId, kind: "GROUP" })),
           ];
           const recipients = await this.recipientsIn(transaction, owners, facts.personId, defaultZone);
-          await sql`SELECT public.reminder_reschedule_recipient(${facts.personId}, ${
+          await sql`SELECT reminder_reschedule_recipient(${facts.personId}, ${
             JSON.stringify(recipients)
           }::jsonb)`.execute(transaction);
         }
@@ -472,19 +471,19 @@ export class PostgreSqlReminders implements IReminderRepository
       if (facts.groupId !== undefined && facts.groupMemberIds !== undefined)
       {
         const told = new Set(facts.groupMemberIds);
-        const kept = await sql<ChangedRow>`SELECT person_id AS "personId" FROM public.reminder_group_member
+        const kept = await sql<ChangedRow>`SELECT person_id AS "personId" FROM reminder_group_member
           WHERE group_id = ${facts.groupId}`.execute(transaction);
         const keptIds = new Set(kept.rows.map((row) => row.personId));
         const removed = [...keptIds].filter((id) => !told.has(id));
         const added = [...told].filter((id) => !keptIds.has(id));
         if (removed.length > 0)
         {
-          await sql`DELETE FROM public.reminder_group_member
+          await sql`DELETE FROM reminder_group_member
             WHERE group_id = ${facts.groupId} AND person_id = ANY(${removed}::text[])`.execute(transaction);
         }
         if (added.length > 0)
         {
-          await sql`INSERT INTO public.reminder_group_member (group_id, person_id)
+          await sql`INSERT INTO reminder_group_member (group_id, person_id)
             SELECT ${facts.groupId}, member FROM unnest(${added}::text[]) AS member
             ON CONFLICT DO NOTHING`.execute(transaction);
         }
@@ -497,17 +496,16 @@ export class PostgreSqlReminders implements IReminderRepository
             facts.personId,
             defaultZone,
           );
-          const open = await sql<ReminderIdRow>`SELECT reminder.id FROM public.reminder
-            JOIN public.reminder_list list ON list.id = reminder.list_id
+          const open = await sql<ReminderIdRow>`SELECT reminder.id FROM reminder
+            JOIN reminder_list list ON list.id = reminder.list_id
             WHERE list.owner_kind = 'GROUP' AND list.owner_id = ${facts.groupId}
               AND reminder.completed_at IS NULL AND jsonb_array_length(reminder.alerts) > 0`.execute(
             transaction,
           );
           for (const row of open.rows)
           {
-            await sql`SELECT public.reminder_reschedule_alerts(${row.id}, ${
-              JSON.stringify(recipients)
-            }::jsonb)`.execute(transaction);
+            await sql`SELECT reminder_reschedule_alerts(${row.id}, ${JSON.stringify(recipients)}::jsonb)`
+              .execute(transaction);
           }
         }
       }
@@ -538,13 +536,13 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     const groupIds = owners.filter((owner) => owner.kind === "GROUP").map((owner) => owner.id);
     const members = groupIds.length === 0 ? [] : (await sql<MemberRow>`SELECT group_id AS "groupId",
-      person_id AS "personId" FROM public.reminder_group_member
+      person_id AS "personId" FROM reminder_group_member
       WHERE group_id = ANY(${groupIds}::text[])`.execute(transaction)).rows;
     const personIds = [
       ...new Set([actorId, ...owners.map((owner) => owner.id), ...members.map((row) => row.personId)]),
     ];
     const zones = new Map((await sql<ZoneRow>`SELECT person_id AS "personId", time_zone AS "timeZone"
-      FROM public.reminder_person_zone WHERE person_id = ANY(${personIds}::text[])`.execute(transaction)).rows
+      FROM reminder_person_zone WHERE person_id = ANY(${personIds}::text[])`.execute(transaction)).rows
       .map((row) => [row.personId, row.timeZone]));
     const zoneOf = (personId: string): string => zones.get(personId) ?? defaultZone;
     return owners.flatMap((owner): readonly ReminderRecipient[] =>
@@ -567,9 +565,9 @@ export class PostgreSqlReminders implements IReminderRepository
     return inScope(this.database, scope, async (transaction) =>
     {
       const list = (await sql<ListOwnerRow>`SELECT owner_kind AS "ownerKind", owner_id AS "ownerId"
-        FROM public.reminder_list WHERE id = ${listId}`.execute(transaction)).rows[0];
+        FROM reminder_list WHERE id = ${listId}`.execute(transaction)).rows[0];
       if (list === undefined || list.ownerKind !== "GROUP") return false;
-      const members = (await sql<ChangedRow>`SELECT person_id AS "personId" FROM public.reminder_group_member
+      const members = (await sql<ChangedRow>`SELECT person_id AS "personId" FROM reminder_group_member
         WHERE group_id = ${list.ownerId}`.execute(transaction)).rows;
       return members.length === 0 || members.some((member) => member.personId === assigneeId);
     });
@@ -585,7 +583,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<MovedRow>`SELECT public.reminder_insist_again(${reminderId}, ${recipientId},
+      const { rows } = await sql<MovedRow>`SELECT reminder_insist_again(${reminderId}, ${recipientId},
         ${at}::timestamp, ${timeZone}) AS moved`.execute(transaction);
       return (rows[0]?.moved ?? 0) > 0;
     });
@@ -595,7 +593,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<OfferedRow>`SELECT public.reminder_notify_assignee(${reminderId}) AS offered`
+      const { rows } = await sql<OfferedRow>`SELECT reminder_notify_assignee(${reminderId}) AS offered`
         .execute(transaction);
       return rows[0]?.offered === true;
     });
@@ -614,7 +612,7 @@ export class PostgreSqlReminders implements IReminderRepository
         FiredTalkRow
       >`SELECT reminder_id AS "reminderId", alert_index AS "alertIndex", title,
         target_name AS "targetName", notice_id AS "noticeId"
-        FROM public.reminder_fire_talk_alerts(${recipientId}, ${target.personId}, ${target.providerId}, ${groupId})`
+        FROM reminder_fire_talk_alerts(${recipientId}, ${target.personId}, ${target.providerId}, ${groupId})`
         .execute(transaction);
       return rows;
     });
@@ -628,7 +626,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<RescheduledRow>`SELECT public.reminder_reschedule_recipient(${recipientId},
+      const { rows } = await sql<RescheduledRow>`SELECT reminder_reschedule_recipient(${recipientId},
         ${JSON.stringify(recipients)}::jsonb) AS rescheduled`.execute(transaction);
       return rows[0]?.rescheduled ?? 0;
     });
@@ -637,7 +635,7 @@ export class PostgreSqlReminders implements IReminderRepository
   async scopesDue(now: string): Promise<readonly ReminderScope[]>
   {
     const { rows } = await sql<ScopeRow>`SELECT application_id AS "applicationId", tenant_id AS "tenantId"
-      FROM public.reminder_scopes_due(${now}::timestamptz)`.execute(this.database);
+      FROM reminder_scopes_due(${now}::timestamptz)`.execute(this.database);
     return rows;
   }
 
@@ -645,7 +643,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<NotifiedRow>`SELECT public.reminder_notify_due_alerts(${now}::timestamptz,
+      const { rows } = await sql<NotifiedRow>`SELECT reminder_notify_due_alerts(${now}::timestamptz,
         ${limit}) AS notified`.execute(transaction);
       return rows[0]?.notified ?? 0;
     });
@@ -655,7 +653,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<ReminderNotice>`SELECT id, body, attempts FROM public.reminder_notice
+      const { rows } = await sql<ReminderNotice>`SELECT id, body, attempts FROM reminder_notice
         WHERE delivered_at IS NULL AND next_attempt_at <= ${now}::timestamptz
         ORDER BY next_attempt_at, id LIMIT ${limit}`.execute(transaction);
       return rows;
@@ -673,7 +671,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<SummaryNoticeRow>`UPDATE public.reminder_notice
+      const { rows } = await sql<SummaryNoticeRow>`UPDATE reminder_notice
         SET delivered_at = CASE WHEN ${delivered} THEN ${now}::timestamptz END,
           attempts = attempts + CASE WHEN ${delivered} THEN 0 ELSE 1 END,
           next_attempt_at = CASE WHEN ${delivered} THEN NULL ELSE ${retryAt}::timestamptz END
@@ -711,14 +709,14 @@ export class PostgreSqlReminders implements IReminderRepository
   ): Promise<void>
   {
     const list = (await sql<ListOwnerRow>`SELECT list.owner_kind AS "ownerKind", list.owner_id AS "ownerId"
-      FROM public.reminder JOIN public.reminder_list list ON list.id = reminder.list_id
+      FROM reminder JOIN reminder_list list ON list.id = reminder.list_id
       WHERE reminder.id = ${reminderId}`.execute(transaction)).rows[0];
     if (list === undefined) return;
     const owner: ReminderOwner = { id: list.ownerId, kind: list.ownerKind === "GROUP" ? "GROUP" : "PERSON" };
     const recipients = await this.recipientsIn(transaction, [owner], recipientId, defaultZone);
     const zone = recipients.find((recipient) => recipient.recipientId === recipientId)?.timeZone
       ?? defaultZone;
-    await sql`SELECT public.reminder_advance_daily_summary(${reminderId}, ${idempotencyKey},
+    await sql`SELECT reminder_advance_daily_summary(${reminderId}, ${idempotencyKey},
       ${JSON.stringify(recipients)}::jsonb, (${now}::timestamptz AT TIME ZONE ${zone})::date)`.execute(
       transaction,
     );
@@ -735,9 +733,9 @@ export class PostgreSqlReminders implements IReminderRepository
       const { rows } = await sql<TalkAlertRow>`SELECT waiting.reminder_id AS "reminderId",
           waiting.alert_index AS "alertIndex", waiting.recipient_id AS "recipientId",
           waiting.idempotency_key AS "idempotencyKey"
-        FROM public.reminder_talk_alerts_waiting(${target.personId}::text, ${target.providerId}::text) waiting
-        JOIN public.reminder ON reminder.id = waiting.reminder_id
-        JOIN public.reminder_list list ON list.id = reminder.list_id
+        FROM reminder_talk_alerts_waiting(${target.personId}::text, ${target.providerId}::text) waiting
+        JOIN reminder ON reminder.id = waiting.reminder_id
+        JOIN reminder_list list ON list.id = reminder.list_id
         WHERE list.owner_id = ANY(${ownerIds(owners).concat(nobody)}::text[])`.execute(transaction);
       return rows;
     });
@@ -747,7 +745,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<ErasedRow>`SELECT public.reminder_erase_person(${personId}) AS lists`
+      const { rows } = await sql<ErasedRow>`SELECT reminder_erase_person(${personId}) AS lists`
         .execute(transaction);
       return rows[0]?.lists ?? 0;
     });
@@ -757,7 +755,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<ErasedRow>`SELECT public.reminder_erase_group(${groupId}) AS lists`
+      const { rows } = await sql<ErasedRow>`SELECT reminder_erase_group(${groupId}) AS lists`
         .execute(transaction);
       return rows[0]?.lists ?? 0;
     });
