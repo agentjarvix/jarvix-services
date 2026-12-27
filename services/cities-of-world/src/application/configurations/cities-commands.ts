@@ -5,7 +5,11 @@ import pg from "pg";
 import pino from "pino";
 import { createOvertureDivisionsScheduleWorkflow } from "../../infrastructure/mastra/overture-divisions-schedule-workflow.ts";
 import { createCitiesDoor } from "../../infrastructure/mcp/cities-door.ts";
-import { createCitiesMcpServer } from "../../infrastructure/mcp/cities-mcp-server.ts";
+import {
+  type CitiesMcpDependencies,
+  createApplicationCitiesMcpServer,
+  createModelCitiesMcpServer,
+} from "../../infrastructure/mcp/cities-mcp-server.ts";
 import { loadOvertureDivisions } from "../../infrastructure/overture/load-overture-divisions.ts";
 import { OvertureDivisionsSource } from "../../infrastructure/overture/overture-divisions-source.ts";
 import { captureOvertureIbgeBridge } from "../../infrastructure/overture/overture-ibge-bridge.ts";
@@ -48,6 +52,11 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     plugins: [new CamelCasePlugin()],
   });
   const applicationClaim = optionalVariable("CITIES_ACCESS_APPLICATION_CLAIM");
+  const tools: CitiesMcpDependencies = {
+    batches: new PostgreSqlCityBatches(database),
+    regions: new PostgreSqlRegions(database),
+    log: (size) => logger.info(size, "tool result"),
+  };
   const door = createCitiesDoor(
     {
       access: {
@@ -64,12 +73,10 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       ),
     },
     {
-      server: () =>
-        createCitiesMcpServer({
-          batches: new PostgreSqlCityBatches(database),
-          regions: new PostgreSqlRegions(database),
-          log: (size) => logger.info(size, "tool result"),
-        }),
+      servers: {
+        "/mcp": () => createModelCitiesMcpServer(tools),
+        "/mcp/application": () => createApplicationCitiesMcpServer(tools),
+      },
       log: (entry) => logger.info(entry, "call"),
     },
   );

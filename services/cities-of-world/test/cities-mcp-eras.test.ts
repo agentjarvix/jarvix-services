@@ -3,7 +3,11 @@ import { exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createCitiesDoor } from "../src/infrastructure/mcp/cities-door.ts";
-import { createCitiesMcpServer } from "../src/infrastructure/mcp/cities-mcp-server.ts";
+import {
+  type CitiesMcpDependencies,
+  createApplicationCitiesMcpServer,
+  createModelCitiesMcpServer,
+} from "../src/infrastructure/mcp/cities-mcp-server.ts";
 
 const issuer = "https://access.example/realms/jarvix";
 const audience = "cities";
@@ -13,7 +17,8 @@ const city = "01900000-0000-7000-8000-000000000001";
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 let jwksServer: Server;
 let door: Server;
-let doorUrl: URL;
+let modelUrl: URL;
+let applicationUrl: URL;
 
 function listen(server: Server): Promise<URL>
 {
@@ -36,6 +41,28 @@ function close(server: Server): Promise<void>
   });
 }
 
+const tools: CitiesMcpDependencies = {
+  batches: {
+    readRegions: () =>
+      Promise.resolve([{
+        id: city,
+        name: "City",
+        kind: "CITY",
+        municipalityCode: null,
+        countryCode: "BR",
+        deleted: false,
+        boundaryDigest: "a".repeat(64),
+      }]),
+    readBoundaries: () => Promise.resolve([]),
+    classifyPoints: () => Promise.resolve([]),
+  },
+  regions: {
+    searchCities: () => Promise.resolve([]),
+    readNeighboringCities: () => Promise.resolve([]),
+  },
+  log: () => undefined,
+};
+
 beforeAll(async () =>
 {
   keys = await generateKeyPair("RS256");
@@ -51,32 +78,16 @@ beforeAll(async () =>
       trustedApplications: new Set(),
     },
     {
-      server: () =>
-        createCitiesMcpServer({
-          batches: {
-            readRegions: () =>
-              Promise.resolve([{
-                id: city,
-                name: "City",
-                kind: "CITY",
-                municipalityCode: null,
-                countryCode: "BR",
-                deleted: false,
-                boundaryDigest: "a".repeat(64),
-              }]),
-            readBoundaries: () => Promise.resolve([]),
-            classifyPoints: () => Promise.resolve([]),
-          },
-          regions: {
-            searchCities: () => Promise.resolve([]),
-            readNeighboringCities: () => Promise.resolve([]),
-          },
-          log: () => undefined,
-        }),
+      servers: {
+        "/mcp": () => createModelCitiesMcpServer(tools),
+        "/mcp/application": () => createApplicationCitiesMcpServer(tools),
+      },
       log: () => undefined,
     },
   );
-  doorUrl = new URL("/mcp", await listen(door));
+  const doorUrl = await listen(door);
+  modelUrl = new URL("/mcp", doorUrl);
+  applicationUrl = new URL("/mcp/application", doorUrl);
 });
 
 afterAll(async () =>
@@ -95,7 +106,7 @@ function access(): Promise<string>
 }
 
 /** A client of one era, with the access and headers of its caller when it is authenticated. */
-async function connectOf(era: "modern" | "legacy", authenticated = true): Promise<Client>
+async function connectOf(era: "modern" | "legacy", url: URL, authenticated = true): Promise<Client>
 {
   const client = new Client(
     { name: "test", version: "0" },
@@ -104,39 +115,61 @@ async function connectOf(era: "modern" | "legacy", authenticated = true): Promis
   const headers = authenticated
     ? { authorization: `Bearer ${await access()}`, "x-jarvix-tenant": "tenant-1" }
     : {};
-  await client.connect(new StreamableHTTPClientTransport(doorUrl, { requestInit: { headers } }));
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
   expect(client.getProtocolEra()).toBe(era);
   return client;
 }
 
 describe.each(["modern", "legacy"] as const)(
-  "the cities service, for a %s client at the same address",
+  "the cities service, for a %s client at the same addresses",
   (era) =>
   {
-    it("lists the same tools, each input closed to what it does not name", async () =>
+    it("offers the model exactly find_city at /mcp and the applications exactly the batch reads at /mcp/application, each input closed to what it does not name", async () =>
     {
-      const client = await connectOf(era);
+      const model = await connectOf(era, modelUrl);
+      const application = await connectOf(era, applicationUrl);
       try
       {
-        const { tools } = await client.listTools();
-        expect(tools.map((item) => item.name).sort()).toEqual([
+        const modelTools = (await model.listTools()).tools;
+        const applicationTools = (await application.listTools()).tools;
+        expect(modelTools.map((item) => item.name)).toEqual(["find_city"]);
+        expect(applicationTools.map((item) => item.name).sort()).toEqual([
           "classify_points",
-          "find_city",
           "read_boundaries",
           "read_neighboring_cities",
           "read_regions",
         ]);
-        for (const item of tools) expect(item.inputSchema).toMatchObject({ additionalProperties: false });
+        for (const item of [...modelTools, ...applicationTools])
+        {
+          expect(item.inputSchema).toMatchObject({ additionalProperties: false });
+        }
       }
       finally
       {
-        await client.close();
+        await Promise.all([model.close(), application.close()]);
+      }
+    });
+
+    it("refuses on each path the tools of the other", async () =>
+    {
+      const model = await connectOf(era, modelUrl);
+      const application = await connectOf(era, applicationUrl);
+      try
+      {
+        await expect(model.callTool({ name: "read_regions", arguments: { ids: [city] } })).rejects
+          .toMatchObject({ code: -32602 });
+        await expect(application.callTool({ name: "find_city", arguments: { city: "City" } })).rejects
+          .toMatchObject({ code: -32602 });
+      }
+      finally
+      {
+        await Promise.all([model.close(), application.close()]);
       }
     });
 
     it("answers a call with the same result, and keeps the text of an error", async () =>
     {
-      const client = await connectOf(era);
+      const client = await connectOf(era, applicationUrl);
       try
       {
         const read = await client.callTool({ name: "read_regions", arguments: { ids: [city] } });
@@ -153,7 +186,7 @@ describe.each(["modern", "legacy"] as const)(
 
     it("refuses an unknown tool as invalid params", async () =>
     {
-      const client = await connectOf(era);
+      const client = await connectOf(era, applicationUrl);
       try
       {
         await expect(client.callTool({ name: "no_such_tool", arguments: {} })).rejects.toMatchObject({
@@ -168,7 +201,8 @@ describe.each(["modern", "legacy"] as const)(
 
     it("refuses a call without access with 401", async () =>
     {
-      await expect(connectOf(era, false)).rejects.toMatchObject({ status: 401 });
+      await expect(connectOf(era, modelUrl, false)).rejects.toMatchObject({ status: 401 });
+      await expect(connectOf(era, applicationUrl, false)).rejects.toMatchObject({ status: 401 });
     });
   },
 );

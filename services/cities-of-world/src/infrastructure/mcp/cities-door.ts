@@ -33,10 +33,13 @@ export interface CitiesDoorEntry
   readonly run?: ServiceCaller["run"];
 }
 
+/** The tools offered to one call. */
+export type CitiesToolServer = (caller: ServiceCaller) => McpServer;
+
 export interface CitiesDoorDependencies
 {
-  /** The tools offered to one call. */
-  readonly server: (caller: ServiceCaller) => McpServer;
+  /** Each path offers one set of tools, with the same access check and the same reading of the caller. */
+  readonly servers: Readonly<Record<"/mcp" | "/mcp/application", CitiesToolServer>>;
   readonly log: (entry: CitiesDoorEntry) => void;
 }
 
@@ -78,26 +81,28 @@ async function answer(
   request: IncomingMessage,
   response: ServerResponse,
   caller: ServiceCaller,
-  dependencies: CitiesDoorDependencies,
+  server: CitiesToolServer,
 ): Promise<void>
 {
   // Stateless: one server for each call, so nothing from one caller reaches another's call. It serves a client of
   // 2026-07-28 and one of 2025-11-25 at the same address.
-  const handler = createMcpHandler(() => dependencies.server(caller), { maxRequestBodySize });
+  const handler = createMcpHandler(() => server(caller), { maxRequestBodySize });
   response.on("close", () => void handler.close());
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
-/** The HTTP server that the Runtime's client and the applications call, at /mcp. */
+/** The HTTP server the clients call: the run's model at /mcp, the applications' own clients at /mcp/application. */
 export function createCitiesDoor(
   configuration: CitiesDoorConfiguration,
   dependencies: CitiesDoorDependencies,
 ): Server
 {
   const verify = createAccessVerifier(configuration.access);
+  const servers: Readonly<Record<string, CitiesToolServer>> = dependencies.servers;
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void>
   {
-    if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
+    const server = servers[new URL(request.url ?? "/", "http://localhost").pathname];
+    if (server === undefined)
     {
       response.writeHead(404).end();
       return;
@@ -116,7 +121,7 @@ export function createCitiesDoor(
       return;
     }
     dependencies.log({ status: 200, ...(caller.run === undefined ? {} : { run: caller.run }) });
-    await answer(request, response, caller, dependencies);
+    await answer(request, response, caller, server);
   }
   return createServer({ maxHeaderSize }, (request, response) =>
   {

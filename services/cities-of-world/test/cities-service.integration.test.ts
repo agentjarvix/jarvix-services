@@ -11,7 +11,11 @@ import {
   startDatabaseEnvironment,
 } from "../persistence/postgresql/support/database-environment.ts";
 import { createCitiesDoor } from "../src/infrastructure/mcp/cities-door.ts";
-import { createCitiesMcpServer } from "../src/infrastructure/mcp/cities-mcp-server.ts";
+import {
+  type CitiesMcpDependencies,
+  createApplicationCitiesMcpServer,
+  createModelCitiesMcpServer,
+} from "../src/infrastructure/mcp/cities-mcp-server.ts";
 import { PostgreSqlCityBatches } from "../src/infrastructure/postgresql/catalog/postgresql-city-batches.ts";
 import { PostgreSqlRegions } from "../src/infrastructure/postgresql/catalog/postgresql-regions.ts";
 import type { DB } from "../src/infrastructure/postgresql/generated/database.ts";
@@ -106,7 +110,7 @@ async function call(
 {
   const client = new Client({ name: "jarvix-providers", version: "0.1.0" });
   await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${doorUrl}/mcp`), { requestInit: { headers } }),
+    new StreamableHTTPClientTransport(new URL(`${doorUrl}/mcp/application`), { requestInit: { headers } }),
   );
   try
   {
@@ -156,20 +160,22 @@ beforeAll(async () =>
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ keys: [jwk] }));
   });
   const jwksUrl = await listen(jwksServer);
-  const database = runtime;
+  const tools: CitiesMcpDependencies = {
+    batches: new PostgreSqlCityBatches(runtime),
+    regions: new PostgreSqlRegions(runtime),
+    log: () =>
+    {},
+  };
   door = createCitiesDoor(
     {
       access: { issuer, audience, jwksUri: `${jwksUrl}/jwks` },
       trustedApplications: new Set([runtimeClient]),
     },
     {
-      server: () =>
-        createCitiesMcpServer({
-          batches: new PostgreSqlCityBatches(database),
-          regions: new PostgreSqlRegions(database),
-          log: () =>
-          {},
-        }),
+      servers: {
+        "/mcp": () => createModelCitiesMcpServer(tools),
+        "/mcp/application": () => createApplicationCitiesMcpServer(tools),
+      },
       log: () =>
       {},
     },
@@ -257,7 +263,7 @@ it("answers the providers client's calls, directly and through the Runtime, from
 it("refuses a direct call that names another application, and a call without a tenant", async () =>
 {
   const refused = async (headers: Record<string, string>): Promise<number> =>
-    (await fetch(`${doorUrl}/mcp`, {
+    (await fetch(`${doorUrl}/mcp/application`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
