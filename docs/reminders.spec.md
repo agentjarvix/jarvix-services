@@ -121,6 +121,13 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
   the Reminder with that author; a clear no saves nothing. Without an answer
   nothing is saved, as with any unanswered question.
 
+### Erasing
+
+- When a Person is erased, their own lists leave, with the Reminders, the alerts and the
+  notices that were not sent yet. In the lists of others, what they were part of stays, without
+  the link to them.
+- When a Group is deleted, its lists leave in the same way.
+
 ### Implementation constraint
 
 Before this Specification is implemented, "me lembra" creates a `REMINDER`
@@ -157,6 +164,8 @@ path.
 11. A Reminder that needs a provider gets an offer to open a Case; with a yes, the
     Case is linked to it, the lists show it in progress, and resolving the Case
     completes the Reminder.
+12. After a Person is erased, or a Group is deleted, nothing of their own lists is left, no
+    alert of those lists goes out, and the lists of others stay.
 
 ## Scenarios
 

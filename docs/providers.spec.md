@@ -721,8 +721,8 @@ the next decision.
    capability, coverage, WhatsApp, price or availability the evidence does not support.
 4. Against real Elasticsearch: exact-ID reuse, partial source updates and one
    Provider per phone; unknown data follow the contract.
-   Erasure of a Group
-   preserves Provider identities.
+   Erasing a Person or a Group removes the history of their Cases with Providers and their
+   preferences, and preserves the Providers and what belongs to others.
 5. Contact verification sends no message, records registered or unregistered on the
    Provider for its Channel, records nothing when indeterminate, is never reported to
    the user, and an unregistered contact leads to another candidate.

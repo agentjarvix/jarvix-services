@@ -70,6 +70,9 @@ them.
   its notices are the same with or without Runtime. A person to whom the application gave no
   id is known by Runtime's. If the application gives them one later, what the service kept
   before stays under the earlier id.
+- When a person or a group is erased, the application asks each service that it uses to erase
+  them, by every id that the service may know them by. Asking again changes nothing, so the
+  application repeats until each one has done it. What leaves is in the Specification of each service.
 
 ## Repository and how they are offered
 
