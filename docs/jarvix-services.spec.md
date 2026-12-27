@@ -40,8 +40,9 @@ them.
   application with no agent may use one as a module.
 - Each service evolves on its own. It has its own data, tests, version and deploy, and it
   asks another one only through that one's functions. All of them live in one repository.
-  - Its data is in a PostgreSQL schema of its own. Several services may share one database, with
-    any name, and each can also be installed alone. None reads another's schema.
+  - Its data is in a PostgreSQL schema of its own, named after it, such as `services_reminders`.
+    Several services may share one database, with any name, and each can also be installed alone.
+    None reads another's schema.
 - When something happens in a service, such as a reminder that is due or a routine whose
   time has come, it tells the application, and the application asks Runtime to talk to the
   person. The notice is signed and repeated in the same format as Runtime's. So a service
