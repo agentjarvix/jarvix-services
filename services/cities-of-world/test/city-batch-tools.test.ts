@@ -168,6 +168,7 @@ it("finds the cities a place name may mean, without the state or country the cal
       name: "Campinas",
       subdivision: "São Paulo",
     }],
+    choiceOptions: [{ id: "01900000-0000-7000-8000-000000000100", label: "Campinas (São Paulo)" }],
     narrowFirst: false,
   });
   expect(searched).toEqual([{ city: "Campinas", subdivision: "São Paulo" }]);
@@ -177,6 +178,11 @@ it("finds the cities a place name may mean, without the state or country the cal
       regionId: `01900000-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
       name: "Springfield",
       subdivision: null,
+    })),
+    // Ten at most, as many as the cities, and only the name of a city whose state is not known.
+    choiceOptions: Array.from({ length: 10 }, (_, index) => ({
+      id: `01900000-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
+      label: "Springfield",
     })),
     narrowFirst: true,
   });

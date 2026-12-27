@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   type IRegionRepository,
+  type RegionCityCandidate,
   RegionCityCandidateSchema,
   RegionCityQuerySchema,
 } from "../../domain/repositories/catalog/i-region-repository.ts";
@@ -16,12 +17,23 @@ const FindCityInputSchema = z.strictObject({
   subdivision: RegionCityQuerySchema.shape.subdivision.unwrap().nullable().optional(),
   country: RegionCityQuerySchema.shape.country.unwrap().nullable().optional(),
 });
+/** A city as an option of a question: its own id, and the label that the person sees. */
+const CityOptionSchema = z.strictObject({ id: z.uuidv7(), label: z.string().min(1) });
+type CityOption = z.infer<typeof CityOptionSchema>;
+
 const FindCityOutputSchema = z.strictObject({
   cities: z.array(RegionCityCandidateSchema),
+  choiceOptions: z.array(CityOptionSchema).describe("The same cities, as options the person can tap."),
   narrowFirst: z.boolean().describe(
     "More cities match than a question offers: ask something that narrows them.",
   ),
 });
+
+/** The label is made here, as Jarvix made it, so a model never writes it. */
+function cityOption({ regionId, name, subdivision }: RegionCityCandidate): CityOption
+{
+  return { id: regionId, label: subdivision === null ? name : `${name} (${subdivision})` };
+}
 
 /** Jarvix's lookup of the cities a place name may mean, for where a person lives and for a Case's city. */
 export function registerCityLookupTools(
@@ -44,6 +56,11 @@ export function registerCityLookupTools(
         ...(input.subdivision == null ? {} : { subdivision: input.subdivision }),
         ...(input.country == null ? {} : { country: input.country }),
       }));
-      return { cities: found.slice(0, maximumFoundCities), narrowFirst: found.length > maximumFoundCities };
+      const cities = found.slice(0, maximumFoundCities);
+      return {
+        cities,
+        choiceOptions: cities.map(cityOption),
+        narrowFirst: found.length > maximumFoundCities,
+      };
     }));
 }
