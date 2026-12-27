@@ -24,6 +24,7 @@ const event: ReminderEvent = {
     assigneeId: null,
     recipient: null,
     caseId: null,
+    notes: null,
   },
 };
 
@@ -56,4 +57,11 @@ it("never delivers to an address that is not public, and says when to try again"
   expect(first.retryAt).not.toBeNull();
   const last = await deliverReminderEvent({ url: "https://127.0.0.1/hook", secrets: secret }, notice(8), now);
   expect(last.retryAt).toBeNull();
+});
+
+it("reads a notice kept before the notes were told as one with null notes", () =>
+{
+  const { notes: _notes, ...older } = event.payload;
+  const parsed = ReminderEventSchema.parse({ ...event, payload: older });
+  expect(parsed.event === "reminder.due" && parsed.payload.notes).toBeNull();
 });

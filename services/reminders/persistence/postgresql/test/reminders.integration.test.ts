@@ -648,6 +648,7 @@ it("sweeps what is due with no recipients passed, notifying each alert once and 
 {
   const own = freshScope();
   const reminder = await save(person, {
+    notes: "contrato assinado, enviar o PDF",
     alerts: [{ kind: "AT", at: "2999-09-01T09:00", insistUntilConfirmed: true }],
   }, own);
   expect((await reminders.scopesDue("2999-09-01T12:00:01Z")).filter((item) => item.tenantId === own.tenantId))
@@ -668,11 +669,22 @@ it("sweeps what is due with no recipients passed, notifying each alert once and 
     reminderId: reminder.id,
     recipientId: personId,
     insistUntilConfirmed: true,
+    notes: "contrato assinado, enviar o PDF",
   });
   expect(await reminders.noticesDue(otherTenant, "2999-09-01T12:00:01Z", 10)).toEqual([]);
   await reminders.noticeAttempted(own, notice.id, true, "2999-09-01T12:00:02Z", null, defaultZone);
   expect((await reminders.scopesDue("2999-09-01T12:00:03Z")).filter((item) => item.tenantId === own.tenantId))
     .toEqual([]);
+});
+
+it("tells a due alert with null notes when the Reminder has none", async () =>
+{
+  const own = freshScope();
+  await save(person, { alerts: [{ kind: "AT", at: "2999-09-05T09:00", insistUntilConfirmed: false }] }, own);
+  expect(await reminders.sweep(own, "2999-09-05T12:00:01Z", 100)).toBe(1);
+  const [notice] = await reminders.noticesDue(own, "2999-09-05T12:00:01Z", 10);
+  const event = ReminderEventSchema.parse(JSON.parse(notice?.body ?? ""));
+  expect(event.event === "reminder.due" && event.payload.notes).toBeNull();
 });
 
 it("tells a daily summary's alert as its own event", async () =>

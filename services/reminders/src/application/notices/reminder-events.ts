@@ -16,6 +16,8 @@ export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
     assigneeId: ApplicationIdSchema.nullable(),
     recipient: CapabilitySettingsSchema.nullable(),
     caseId: z.uuid().nullable(),
+    // A notice kept before the notes were told has none.
+    notes: z.string().nullable().default(null),
   }),
 });
 
