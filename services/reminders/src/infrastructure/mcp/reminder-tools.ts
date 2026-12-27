@@ -926,7 +926,7 @@ export function registerApplicationReminderTools(
 
   server.registerTool("link_work_reminder", {
     description:
-      "Link the work that was opened for an open Reminder to it, as going on. Repeating the same link changes nothing. A Reminder already linked to another work, a completed one, or one the caller cannot see is refused.",
+      "Link the work that was opened for an open Reminder to it, as going on. Repeating the same link changes nothing. A Reminder linked to another work that is still going on, a completed one, or one the caller cannot see is refused.",
     inputSchema: LinkWorkReminderInputSchema,
     outputSchema: LinkWorkReminderOutputSchema,
   }, (input) =>
@@ -939,7 +939,8 @@ export function registerApplicationReminderTools(
         return { status: "REFUSED" as const, code: "REMINDER_UNAVAILABLE" as const };
       }
       const { reminder } = entry;
-      if (reminder.caseId !== null && reminder.caseId !== input.caseId)
+      // Work that already ended is replaced by the new one, as an update of the Reminder's case does in Jarvix.
+      if (reminder.caseId !== null && reminder.caseId !== input.caseId && reminder.caseOpen)
       {
         return { status: "REFUSED" as const, code: "LINKED_TO_ANOTHER_WORK" as const };
       }

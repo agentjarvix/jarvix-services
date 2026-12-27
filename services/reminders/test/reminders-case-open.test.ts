@@ -139,3 +139,16 @@ it("refuses to link a Reminder that has another work, and one that is completed"
     code: "REMINDER_UNAVAILABLE",
   });
 });
+
+it("links again a Reminder whose earlier work ended, and the earlier work reopening does not take it back", async () =>
+{
+  const first = randomUUID();
+  const second = randomUUID();
+  const id = await save(appAPerson, "Segunda vez");
+  await link(appAPerson, id, first);
+  await setOpen(appAPerson, first, false);
+  expect(await link(appAPerson, id, second)).toEqual({ status: "LINKED" });
+  expect(await titled(appAPerson, "Segunda vez")).toMatchObject({ caseId: second, caseOpen: true });
+  expect(await setOpen(appAPerson, first, true)).toEqual({ changed: [] });
+  expect(await resolve(appAPerson, second)).toEqual({ completed: [id] });
+});
