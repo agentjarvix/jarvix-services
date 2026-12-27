@@ -448,6 +448,21 @@ const LinkWorkReminderOutputSchema = z.discriminatedUnion("status", [
     ),
   }),
 ]);
+export const InsistAgainInputSchema = z.strictObject({
+  reminderId: z.uuid().describe("The id of the Reminder whose insisting alert just went off."),
+  at: z.iso.datetime({ local: true, precision: -1 }).describe(
+    "The local date and time, in the person's timezone, such as 2026-12-25T09:00, when to remind again. It must still be to come.",
+  ),
+});
+const InsistAgainOutputSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("MOVED") }),
+  z.strictObject({
+    status: z.literal("REFUSED"),
+    code: z.enum(["REMINDER_UNAVAILABLE", "NOT_YOURS", "NOT_IN_THE_FUTURE", "NOTHING_WAITING"]).describe(
+      "REMINDER_UNAVAILABLE: no such open Reminder of the caller. NOT_YOURS: it is for someone else. NOT_IN_THE_FUTURE: at is now or past. NOTHING_WAITING: it has no repetition waiting.",
+    ),
+  }),
+]);
 const CompleteWorkRemindersOutputSchema = z.strictObject({
   completed: z.array(z.uuid()).describe(
     "The ids of the Reminders this call completed; none when all were done or unseen.",
@@ -718,6 +733,51 @@ export function registerReminderTools(
         reminder: modelReminder(completed),
         ...(next?.dueDate == null ? {} : { nextDueDate: next.dueDate }),
       };
+    }));
+
+  server.registerTool("insist_again", {
+    description:
+      "Choose when an insisting Reminder is repeated next, when its alert that insists until the person confirms has just gone off. Without this call it repeats at the same time tomorrow. It moves that one waiting repetition and never adds a second. Completing the Reminder stops it.",
+    inputSchema: InsistAgainInputSchema,
+    outputSchema: InsistAgainOutputSchema,
+  }, (input) =>
+    sized(log, "insist_again", async () =>
+    {
+      if (audience === null) return { status: "REFUSED" as const, code: "REMINDER_UNAVAILABLE" as const };
+      const entry = await reminders.read(audience.scope, audience.owners, input.reminderId);
+      if (entry === null || entry.reminder.completedAt !== null)
+      {
+        return { status: "REFUSED" as const, code: "REMINDER_UNAVAILABLE" as const };
+      }
+      const { reminder } = entry;
+      if (
+        reminder.recipient !== null
+        || (reminder.assigneeId !== null && reminder.assigneeId !== audience.actorId)
+      )
+      {
+        return { status: "REFUSED" as const, code: "NOT_YOURS" as const };
+      }
+      const recipients = await reminders.recipients(
+        audience.scope,
+        audience.owners,
+        audience.actorId,
+        timeZone,
+      );
+      const zone = zoneOf(recipients, audience.actorId, timeZone);
+      if (input.at.slice(0, 16) <= localMoment(now(), zone))
+      {
+        return { status: "REFUSED" as const, code: "NOT_IN_THE_FUTURE" as const };
+      }
+      const moved = await reminders.insistAgain(
+        audience.scope,
+        reminder.id,
+        audience.actorId,
+        input.at.slice(0, 16),
+        zone,
+      );
+      return moved
+        ? { status: "MOVED" as const }
+        : { status: "REFUSED" as const, code: "NOTHING_WAITING" as const };
     }));
 
   server.registerTool("delete_reminder", {

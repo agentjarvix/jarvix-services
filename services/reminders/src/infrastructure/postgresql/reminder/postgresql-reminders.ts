@@ -121,6 +121,11 @@ interface FiredTalkRow
   readonly noticeId: string;
 }
 
+interface MovedRow
+{
+  readonly moved: number;
+}
+
 interface OfferedRow
 {
   readonly offered: boolean;
@@ -567,6 +572,22 @@ export class PostgreSqlReminders implements IReminderRepository
       const members = (await sql<ChangedRow>`SELECT person_id AS "personId" FROM public.reminder_group_member
         WHERE group_id = ${list.ownerId}`.execute(transaction)).rows;
       return members.length === 0 || members.some((member) => member.personId === assigneeId);
+    });
+  }
+
+  insistAgain(
+    scope: ReminderScope,
+    reminderId: string,
+    recipientId: string,
+    at: string,
+    timeZone: string,
+  ): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<MovedRow>`SELECT public.reminder_insist_again(${reminderId}, ${recipientId},
+        ${at}::timestamp, ${timeZone}) AS moved`.execute(transaction);
+      return (rows[0]?.moved ?? 0) > 0;
     });
   }
 

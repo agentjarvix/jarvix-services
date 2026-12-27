@@ -2,6 +2,7 @@ import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
 import { ReminderEventSchema } from "../../../src/application/notices/reminder-events.ts";
 import {
   type ReminderNoticeSender,
@@ -522,6 +523,116 @@ it("moves a daily summary whose notice was dropped after its attempts, from toda
   // It is dropped three days late, so the next day counted from its own is the first one on or after today, never one already passed.
   await reminders.noticeAttempted(own, notice.id, false, "2999-08-13T11:00:00Z", null, defaultZone);
   expect((await reminders.read(own, [person], summary.id))?.reminder.dueDate).toBe("2999-08-13");
+});
+
+interface InsistenceRow
+{
+  readonly dueAt: Date;
+  readonly idempotencyKey: string;
+  readonly notifiedAt: Date | null;
+}
+
+interface InsistenceQueryRow
+{
+  readonly due_at: Date;
+  readonly idempotency_key: string;
+  readonly notified_at: Date | null;
+}
+
+const NoticeKeySchema = z.looseObject({ payload: z.looseObject({ idempotencyKey: z.string() }) });
+
+const waitingInsistences = async (
+  own: ReminderScope,
+  reminderId: string,
+): Promise<readonly InsistenceRow[]> =>
+  (await admin.query<InsistenceQueryRow>(
+    `SELECT due_at, idempotency_key, notified_at FROM public.reminder_alert
+     WHERE reminder_id = $1 AND tenant_id = $2 AND idempotency_key LIKE 'reminder-insist:%'
+     ORDER BY due_at`,
+    [reminderId, own.tenantId],
+  )).rows.map((row) => ({
+    dueAt: row.due_at,
+    idempotencyKey: row.idempotency_key,
+    notifiedAt: row.notified_at,
+  }));
+
+it("keeps the next repetition of an insisting alert when it fires, moves it on insist_again, and drops it on completion", async () =>
+{
+  const own = freshScope();
+  const reminder = await save(person, {
+    dueDate: null,
+    dueTime: null,
+    alerts: [{ kind: "AT", at: "2999-09-01T09:00", insistUntilConfirmed: true }],
+  }, own);
+  expect(await waitingInsistences(own, reminder.id)).toEqual([]);
+  // The model never calls insist_again: the alert still leaves a second one, a day later, with a key of its own.
+  expect(await reminders.sweep(own, "2999-09-01T12:00:00Z", 100)).toBe(1);
+  const [original] = (await reminders.noticesDue(own, "2999-09-01T12:00:00Z", 10)).map((notice) =>
+    NoticeKeySchema.parse(JSON.parse(notice.body))
+  );
+  const [repeat, ...others] = await waitingInsistences(own, reminder.id);
+  expect(others).toEqual([]);
+  expect(repeat?.dueAt.toISOString()).toBe("2999-09-02T12:00:00.000Z");
+  expect(repeat?.idempotencyKey).not.toBe(original?.payload.idempotencyKey);
+  // Moving it neither adds a second nor repeats: the same moment again moves nothing.
+  expect(await reminders.insistAgain(own, reminder.id, personId, "2999-09-01T21:30", defaultZone)).toBe(true);
+  expect(await reminders.insistAgain(own, reminder.id, personId, "2999-09-01T21:30", defaultZone)).toBe(true);
+  const moved = await waitingInsistences(own, reminder.id);
+  expect(moved.map((row) => row.dueAt.toISOString())).toEqual(["2999-09-02T00:30:00.000Z"]);
+  // An edit that does not touch it leaves it waiting; it fires as an insisting alert and leaves its own repetition.
+  expect(await reminders.sweep(own, "2999-09-02T01:00:00Z", 100)).toBe(1);
+  const afterFiring = await waitingInsistences(own, reminder.id);
+  expect(afterFiring.filter((row) => row.notifiedAt === null).map((row) => row.dueAt.toISOString())).toEqual([
+    "2999-09-03T00:30:00.000Z",
+  ]);
+  await reminders.complete(own, [person], reminder.id, "2999-09-02", recipients);
+  expect((await waitingInsistences(own, reminder.id)).filter((row) => row.notifiedAt === null)).toEqual([]);
+  expect(await reminders.insistAgain(own, reminder.id, personId, "2999-09-05T09:00", defaultZone)).toBe(
+    false,
+  );
+});
+
+it("keeps one waiting repetition for a Reminder with two insisting alerts, and none for one written to someone outside", async () =>
+{
+  const own = freshScope();
+  const twice = await save(person, {
+    dueDate: null,
+    dueTime: null,
+    alerts: [
+      { kind: "AT", at: "2999-09-01T09:00", insistUntilConfirmed: true },
+      { kind: "AT", at: "2999-09-01T10:00", insistUntilConfirmed: true },
+    ],
+  }, own);
+  expect(await reminders.sweep(own, "2999-09-01T14:00:00Z", 100)).toBe(2);
+  expect(await waitingInsistences(own, twice.id)).toHaveLength(1);
+  expect(await reminders.insistAgain(own, twice.id, personId, "2999-09-02T08:00", defaultZone)).toBe(true);
+  expect(await waitingInsistences(own, twice.id)).toHaveLength(1);
+  // Fired in different sweeps: the repetition that fires leaves its own next one, and still only one waits.
+  expect(await reminders.sweep(own, "2999-09-02T12:00:00Z", 100)).toBe(1);
+  expect((await waitingInsistences(own, twice.id)).filter((row) => row.notifiedAt === null)).toHaveLength(1);
+  const apart = freshScope();
+  const spread = await save(person, {
+    dueDate: null,
+    dueTime: null,
+    alerts: [
+      { kind: "AT", at: "2999-09-10T09:00", insistUntilConfirmed: true },
+      { kind: "AT", at: "2999-09-10T10:00", insistUntilConfirmed: true },
+    ],
+  }, apart);
+  expect(await reminders.sweep(apart, "2999-09-10T12:30:00Z", 1)).toBe(1);
+  expect(await reminders.sweep(apart, "2999-09-10T14:00:00Z", 100)).toBe(1);
+  expect((await waitingInsistences(apart, spread.id)).filter((row) => row.notifiedAt === null)).toHaveLength(
+    1,
+  );
+  const outside = freshScope();
+  const delegated = await save(person, {
+    dueDate: null,
+    dueTime: null,
+    recipient: { phone: "+351900000000" },
+    alerts: [{ kind: "AT", at: "2999-09-03T09:00", insistUntilConfirmed: true }],
+  }, outside);
+  expect(await reminders.sweep(outside, "2999-09-03T14:00:00Z", 100)).toBe(1);
+  expect(await waitingInsistences(outside, delegated.id)).toEqual([]);
 });
 
 it("erases a person: their lists, their assignments and the talk alerts they set or wait for, and no one else's", async () =>

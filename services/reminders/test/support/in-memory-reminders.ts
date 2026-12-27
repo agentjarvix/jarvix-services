@@ -165,6 +165,17 @@ export class InMemoryReminders implements IReminderRepository
 
   readonly assigned: string[] = [];
 
+  /** The moment each Reminder's waiting repetition was moved to, by Reminder id; the fake keeps no others. */
+  readonly insisted = new Map<string, string>();
+  moveInsistence = true;
+
+  insistAgain(_scope: ReminderScope, reminderId: string, _recipientId: string, at: string): Promise<boolean>
+  {
+    if (!this.moveInsistence) return Promise.resolve(false);
+    this.insisted.set(reminderId, at);
+    return Promise.resolve(true);
+  }
+
   notifyAssignee(_scope: ReminderScope, reminderId: string): Promise<boolean>
   {
     this.assigned.push(reminderId);

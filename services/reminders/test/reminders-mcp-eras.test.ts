@@ -47,6 +47,7 @@ describe.each(["modern", "legacy"] as const)(
           "complete_reminder",
           "delete_reminder",
           "find_reminders",
+          "insist_again",
           "offer_reminder",
           "save_reminder",
         ]);

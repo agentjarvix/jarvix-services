@@ -390,6 +390,7 @@ it("offers exactly these five tools on /mcp and fire_talk_alerts alone on /mcp/a
       "complete_reminder",
       "delete_reminder",
       "find_reminders",
+      "insist_again",
       "offer_reminder",
       "save_reminder",
     ]);
