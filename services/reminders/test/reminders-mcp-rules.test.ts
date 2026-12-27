@@ -378,6 +378,7 @@ it("offers exactly these five tools on /mcp and fire_talk_alerts alone on /mcp/a
     expect((await application.listTools()).tools.map((item) => item.name).sort()).toEqual([
       "complete_work_reminders",
       "erase_group",
+      "erase_person",
       "fire_talk_alerts",
     ]);
     expect((await application.listResources().then((listed) => listed.resources, () => [])).length).toBe(0);

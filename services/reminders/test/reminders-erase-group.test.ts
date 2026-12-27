@@ -67,3 +67,40 @@ it("is served to the application's path only, and takes nothing but the group", 
     await application.close();
   }
 });
+
+it("erases a person for the application and tenant of the call, again with no change, and takes nothing but the person", async () =>
+{
+  expect(await tool(harness, onNobodysBehalf, "erase_person", { personId: "person-1" }, ErasedSchema))
+    .toEqual({ erased: true });
+  expect(await tool(harness, onNobodysBehalf, "erase_person", { personId: "person-1" }, ErasedSchema))
+    .toEqual({ erased: true });
+  expect(harness.store.erasedPeople.map((item) => item.personId)).toEqual(["person-1", "person-1"]);
+  expect(harness.store.erasedPeople[0]?.scope.tenantId).toBe("t-1");
+  const model = await connect(harness, appAPerson, "MODEL");
+  try
+  {
+    await expect(model.callTool({ name: "erase_person", arguments: { personId: "p" } })).rejects
+      .toMatchObject({
+        code: -32602,
+      });
+  }
+  finally
+  {
+    await model.close();
+  }
+  const application = await connect(harness, appAPerson, "APPLICATION");
+  try
+  {
+    expect((await application.callTool({ name: "erase_person", arguments: { personId: "" } })).isError).toBe(
+      true,
+    );
+    expect(
+      (await application.callTool({ name: "erase_person", arguments: { personId: "p", groupId: "g" } }))
+        .isError,
+    ).toBe(true);
+  }
+  finally
+  {
+    await application.close();
+  }
+});

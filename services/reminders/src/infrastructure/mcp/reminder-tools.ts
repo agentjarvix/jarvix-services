@@ -367,6 +367,12 @@ const EraseGroupInputSchema = z.strictObject({
 
 const EraseGroupOutputSchema = z.strictObject({ erased: z.literal(true) });
 
+const ErasePersonInputSchema = z.strictObject({
+  personId: z.string().min(1).max(200).describe("The person who was erased, as the application knows them."),
+});
+
+const ErasePersonOutputSchema = z.strictObject({ erased: z.literal(true) });
+
 export const CompleteWorkRemindersInputSchema = z.strictObject({
   reminderId: z.uuid().nullable().describe(
     "The id of the Reminder to complete, when the work that ended was its delegation; null when caseId is given.",
@@ -751,6 +757,18 @@ export function registerApplicationReminderTools(
         audience.owner.kind === "GROUP" ? audience.owner.id : null,
       );
       return { fired };
+    }));
+
+  server.registerTool("erase_person", {
+    description:
+      "A person was erased: their lists, alerts, talk alerts, zone and group memberships leave, and Reminders others made lose only the link to them. Other people's and groups' lists stay. Calling again changes nothing.",
+    inputSchema: ErasePersonInputSchema,
+    outputSchema: ErasePersonOutputSchema,
+  }, (input) =>
+    sized(log, "erase_person", async () =>
+    {
+      await reminders.erasePerson(scope, input.personId);
+      return { erased: true as const };
     }));
 
   server.registerTool("erase_group", {

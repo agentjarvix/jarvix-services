@@ -91,6 +91,7 @@ const applicationTools: ReadonlySet<string> = new Set([
   "fire_talk_alerts",
   "complete_work_reminders",
   "erase_group",
+  "erase_person",
 ]);
 
 /** An MCP client of a caller, connected to the harness: to the model's path, or to the application's. */

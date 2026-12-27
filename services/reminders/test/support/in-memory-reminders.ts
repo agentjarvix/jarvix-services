@@ -24,6 +24,13 @@ interface Tenant
   readonly reminders: Map<string, Reminder>;
 }
 
+/** A person a test erased: the scope and person id the tool gave. */
+export interface ErasedPerson
+{
+  readonly scope: ReminderScope;
+  readonly personId: string;
+}
+
 /** A group a test erased: the scope and group id the tool gave. */
 export interface ErasedGroup
 {
@@ -334,8 +341,12 @@ export class InMemoryReminders implements IReminderRepository
     return Promise.resolve([]);
   }
 
-  erasePerson(): Promise<number>
+  /** The people a test erased, as the scope and person id the tool gave. */
+  readonly erasedPeople: ErasedPerson[] = [];
+
+  erasePerson(scope: ReminderScope, personId: string): Promise<number>
   {
+    this.erasedPeople.push({ scope, personId });
     return Promise.resolve(0);
   }
 
