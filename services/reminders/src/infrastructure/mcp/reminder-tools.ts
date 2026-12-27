@@ -85,6 +85,30 @@ const clearableReminderFields = [
 ] as const;
 type ClearableReminderField = (typeof clearableReminderFields)[number];
 
+/** Whom a Reminder writes to when it is not for the person or their group: exactly one of the two forms. */
+export const ReminderRecipientInputSchema = z.strictObject({
+  address: z.string().regex(/^\+[0-9]{8,15}$/).nullable().optional().describe(
+    "A telephone in international format, such as +5511999990000.",
+  ),
+  personReference: z.string().min(1).max(200).nullable().optional().describe(
+    "The reference of someone the application already knows, as find_contacts gave it.",
+  ),
+}).refine(
+  (recipient) => ((recipient.address ?? null) !== null) !== ((recipient.personReference ?? null) !== null),
+  { error: "Give exactly one of address and personReference, and null for the other." },
+).describe("Whom Jarvix writes to: exactly one of address or personReference, and null for the other.");
+type ReminderRecipientInput = z.infer<typeof ReminderRecipientInputSchema>;
+
+/** What is kept of a recipient the model gave: only the form that was given. */
+function keptRecipient(
+  recipient: ReminderRecipientInput | null | undefined,
+): Reminder["recipient"] | undefined
+{
+  if (recipient === null || recipient === undefined) return undefined;
+  const address = recipient.address ?? null;
+  return address === null ? { personReference: recipient.personReference ?? null } : { address };
+}
+
 export const SaveReminderInputSchema = z.strictObject({
   reminderId: z.uuid().nullable().optional().describe(
     "The id of a Reminder from find_reminders or save_reminder results, to change it; null to create a Reminder.",
@@ -123,8 +147,8 @@ export const SaveReminderInputSchema = z.strictObject({
   assigneeId: z.string().min(1).max(200).nullable().optional().describe(
     "The id of the member of the list's group the Reminder is assigned to, whom alone its alerts then reach; null keeps its assignee.",
   ),
-  recipient: z.record(z.string(), z.json()).nullable().optional().describe(
-    "Whom Jarvix writes to at the Reminder's alert when it is not the person or their group, as the application resolved them; null when the Reminder is for the person or their group.",
+  recipient: ReminderRecipientInputSchema.nullable().optional().describe(
+    "Whom Jarvix writes to at the Reminder's alert when it is not the person or their group; null when the Reminder is for the person or their group.",
   ),
   caseId: z.uuid().nullable().optional().describe("The case this Reminder belongs to; null keeps it."),
   clear: z.array(z.enum(clearableReminderFields)).nullable().optional().describe(
@@ -543,7 +567,7 @@ function reminderContent(
     recurrence,
     dailySummary: recurrence === null ? false : given(input.dailySummary) ?? previous?.dailySummary ?? false,
     assigneeId: cleared.has("assignee") ? null : given(input.assigneeId) ?? previous?.assigneeId ?? null,
-    recipient: given(input.recipient) ?? previous?.recipient ?? null,
+    recipient: keptRecipient(input.recipient) ?? previous?.recipient ?? null,
     caseId: given(input.caseId) ?? previous?.caseId ?? null,
     // Work named in the call is in the conversation, so it is going on.
     caseOpen: given(input.caseId) === undefined ? previous?.caseOpen ?? false : true,

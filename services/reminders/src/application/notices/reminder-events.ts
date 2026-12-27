@@ -18,6 +18,12 @@ export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
     caseId: z.uuid().nullable(),
     // A notice kept before the notes were told has none.
     notes: z.string().nullable().default(null),
+    // A notice kept before these were told has none of them.
+    listName: z.string().min(1).optional(),
+    dueDate: z.iso.date().nullable().optional(),
+    dueTime: z.iso.time({ precision: -1 }).nullable().optional(),
+    /** The Group that owns the Reminder's list; null for a personal list. */
+    groupId: ApplicationIdSchema.nullable().optional(),
   }),
 });
 
@@ -61,6 +67,16 @@ export const ReminderTalkAlertFiredEventSchema = EventEnvelopeSchema.extend({
   }),
 });
 
+/** One open Reminder in a daily summary. */
+export const DailySummaryItemSchema = z.strictObject({
+  title: z.string().min(1),
+  listName: z.string().min(1),
+  groupId: ApplicationIdSchema.nullable(),
+  dueDate: z.iso.date().nullable(),
+  dueTime: z.iso.time({ precision: -1 }).nullable(),
+  caseOpen: z.boolean(),
+});
+
 /** A daily summary, which is itself a recurring reminder, is due for one recipient. */
 export const DailySummaryDueEventSchema = EventEnvelopeSchema.extend({
   event: z.literal("reminder.daily_summary_due"),
@@ -69,6 +85,11 @@ export const DailySummaryDueEventSchema = EventEnvelopeSchema.extend({
     recipientId: ApplicationIdSchema,
     dueAt: z.iso.datetime(),
     idempotencyKey: z.string().min(1),
+    // The person's open Reminders due up to that day or with no date, most urgent first, at most 50; [] when nothing is
+    // due. A notice kept before this was told has none.
+    reminders: z.array(DailySummaryItemSchema).max(50).optional(),
+    // How many more there are beyond those 50, or 0.
+    more: z.int().nonnegative().optional(),
   }),
 });
 

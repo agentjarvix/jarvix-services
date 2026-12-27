@@ -65,3 +65,51 @@ it("reads a notice kept before the notes were told as one with null notes", () =
   const parsed = ReminderEventSchema.parse({ ...event, payload: older });
   expect(parsed.event === "reminder.due" && parsed.payload.notes).toBeNull();
 });
+
+it("reads a notice kept before the list and the due moment were told as one without them", () =>
+{
+  const parsed = ReminderEventSchema.parse(event);
+  expect(parsed.event === "reminder.due" && parsed.payload.listName).toBeUndefined();
+  const told = ReminderEventSchema.parse({
+    ...event,
+    payload: { ...event.payload, listName: "Casa", dueDate: "2026-12-24", dueTime: "09:00", groupId: null },
+  });
+  expect(told.event === "reminder.due" && told.payload.groupId).toBeNull();
+});
+
+it("reads a daily summary with its Reminders, or one kept before they were told, and refuses more than 50", () =>
+{
+  const summary = {
+    id: event.id,
+    event: "reminder.daily_summary_due",
+    externalTenantId: event.externalTenantId,
+    sequence: null,
+    createdAt: event.createdAt,
+    payload: {
+      reminderId: randomUUID(),
+      recipientId: randomUUID(),
+      dueAt: "2026-12-24T12:00:00Z",
+      idempotencyKey: "reminder-alert:x:0:y:2026-12-24T12:00:00Z",
+    },
+  };
+  expect(ReminderEventSchema.safeParse(summary).success).toBe(true);
+  const item = {
+    title: "Pagar a luz",
+    listName: "Casa",
+    groupId: null,
+    dueDate: null,
+    dueTime: null,
+    caseOpen: false,
+  };
+  const withItems = (count: number) => ({
+    ...summary,
+    payload: { ...summary.payload, reminders: Array.from({ length: count }, () => item) },
+  });
+  expect(ReminderEventSchema.safeParse(withItems(0)).success).toBe(true);
+  expect(ReminderEventSchema.safeParse(withItems(50)).success).toBe(true);
+  expect(ReminderEventSchema.safeParse(withItems(51)).success).toBe(false);
+  const counted = (more: number) => ({ ...summary, payload: { ...summary.payload, reminders: [], more } });
+  expect(ReminderEventSchema.safeParse(counted(0)).success).toBe(true);
+  expect(ReminderEventSchema.safeParse(counted(7)).success).toBe(true);
+  expect(ReminderEventSchema.safeParse(counted(-1)).success).toBe(false);
+});

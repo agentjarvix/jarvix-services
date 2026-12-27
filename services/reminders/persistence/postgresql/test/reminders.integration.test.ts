@@ -635,6 +635,130 @@ it("keeps one waiting repetition for a Reminder with two insisting alerts, and n
   expect(await waitingInsistences(outside, delegated.id)).toEqual([]);
 });
 
+it("tells a due alert which list holds its Reminder and its due moment, and the Group when the list is a Group's", async () =>
+{
+  const own = freshScope();
+  await save(
+    group,
+    {
+      title: "Leite",
+      dueDate: "2999-10-06",
+      dueTime: "09:00",
+      alerts: [{ kind: "AT", at: "2999-10-06T07:00", insistUntilConfirmed: false }],
+    },
+    own,
+    "Compras",
+  );
+  await save(
+    person,
+    {
+      title: "Dentista",
+      dueDate: null,
+      dueTime: null,
+      alerts: [{ kind: "AT", at: "2999-10-06T07:00", insistUntilConfirmed: false }],
+    },
+    own,
+    "Saude",
+  );
+  await reminders.sweep(own, "2999-10-06T12:00:00Z", 100);
+  const events = (await reminders.noticesDue(own, "2999-10-06T12:00:00Z", 10)).map((notice) =>
+    ReminderEventSchema.parse(JSON.parse(notice.body))
+  );
+  const payloads = events.flatMap((event) => event.event === "reminder.due" ? [event.payload] : []);
+  expect(payloads.find((payload) => payload.title === "Leite")).toMatchObject({
+    listName: "Compras",
+    dueDate: "2999-10-06",
+    dueTime: "09:00",
+    groupId,
+  });
+  expect(payloads.find((payload) => payload.title === "Dentista")).toMatchObject({
+    listName: "Saude",
+    dueDate: null,
+    dueTime: null,
+    groupId: null,
+  });
+});
+
+it("tells a daily summary the person's open Reminders due by that day or undated, from their Groups too, cut and ordered", async () =>
+{
+  const own = freshScope();
+  const otherGroup: ReminderOwner = { id: randomUUID(), kind: "GROUP" };
+  await reminders.noteCaller(own, { personId, groupId, groupMemberIds: [personId] }, defaultZone);
+  const open = { alerts: [] };
+  await save(person, { ...open, title: "Hoje", dueDate: "2999-10-05", dueTime: "09:00" }, own, "Casa");
+  await save(person, { ...open, title: "Sem data", dueDate: null, dueTime: null }, own, "Casa");
+  await save(person, { ...open, title: "x".repeat(300), dueDate: null, dueTime: null }, own, "Casa");
+  await save(person, { ...open, title: "Depois", dueDate: "2999-10-09", dueTime: null }, own, "Casa");
+  await save(
+    group,
+    { ...open, title: "Do grupo", dueDate: "2999-10-04", dueTime: null, caseOpen: true },
+    own,
+    "Compras",
+  );
+  await save(
+    otherGroup,
+    { ...open, title: "De outro grupo", dueDate: "2999-10-05", dueTime: null },
+    own,
+    "Outra",
+  );
+  await save(
+    person,
+    {
+      title: "Resumo",
+      dueDate: "2999-10-05",
+      dueTime: null,
+      alerts: [{ kind: "AT", at: "2999-10-05T07:00", insistUntilConfirmed: false }],
+      recurrence: { frequency: "DAILY", interval: 1 },
+      dailySummary: true,
+    },
+    own,
+    "Resumo",
+  );
+  expect(await reminders.sweep(own, "2999-10-05T11:00:00Z", 100)).toBe(1);
+  const [notice] = await reminders.noticesDue(own, "2999-10-05T11:00:00Z", 10);
+  const event = ReminderEventSchema.parse(JSON.parse(notice?.body ?? ""));
+  if (event.event !== "reminder.daily_summary_due") throw new Error("The notice is not a daily summary");
+  expect(
+    event.payload.reminders?.map((
+      item,
+    ) => [item.title.length > 20 ? item.title.length : item.title, item.groupId]),
+  ).toEqual([
+    ["Do grupo", groupId],
+    ["Hoje", null],
+    ["Sem data", null],
+    [200, null],
+  ]);
+  expect(event.payload.reminders?.[0]).toMatchObject({
+    listName: "Compras",
+    dueDate: "2999-10-04",
+    caseOpen: true,
+  });
+  expect(event.payload.more).toBe(0);
+});
+
+it("tells a daily summary with nothing due as an empty list", async () =>
+{
+  const own = freshScope();
+  await save(
+    person,
+    {
+      title: "Resumo",
+      dueDate: "2999-10-05",
+      dueTime: null,
+      alerts: [{ kind: "AT", at: "2999-10-05T07:00", insistUntilConfirmed: false }],
+      recurrence: { frequency: "DAILY", interval: 1 },
+      dailySummary: true,
+    },
+    own,
+    "Resumo",
+  );
+  expect(await reminders.sweep(own, "2999-10-05T11:00:00Z", 100)).toBe(1);
+  const [notice] = await reminders.noticesDue(own, "2999-10-05T11:00:00Z", 10);
+  const event = ReminderEventSchema.parse(JSON.parse(notice?.body ?? ""));
+  expect(event.event === "reminder.daily_summary_due" && event.payload.reminders).toEqual([]);
+  expect(event.event === "reminder.daily_summary_due" && event.payload.more).toBe(0);
+});
+
 it("erases a person: their lists, their assignments and the talk alerts they set or wait for, and no one else's", async () =>
 {
   const erased = randomUUID();
