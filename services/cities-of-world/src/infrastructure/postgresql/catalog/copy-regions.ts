@@ -4,6 +4,11 @@ const batchSize = 2000;
 /** A parent is copied before its children, because a region references its parent. */
 const kindsInOrder = ["COUNTRY", "STATE", "CITY", "NEIGHBORHOOD"] as const;
 
+interface SchemaRow
+{
+  readonly schema: string | null;
+}
+
 interface RegionIdRow
 {
   readonly id: string;
@@ -49,6 +54,11 @@ export async function copyRegions(
   signal?: AbortSignal,
 ): Promise<RegionCopyResult>
 {
+  const schema = (await target.query<SchemaRow>("SELECT current_schema() AS schema")).rows[0]?.schema;
+  if (schema === undefined || schema === null || schema === "public")
+  {
+    throw new Error("The copy target must be the service login, whose search_path names the service schema");
+  }
   let regions = 0;
   for (const kind of kindsInOrder)
   {
@@ -70,9 +80,9 @@ export async function copyRegions(
         [ids],
       );
       await target.query(
-        `INSERT INTO public.region (id, parent_id, kind, name, municipality_code, country_code, overture,
+        `INSERT INTO region (id, parent_id, kind, name, municipality_code, country_code, overture,
           overture_boundary_wkb, created_at, deleted_at)
-        SELECT item.id, item.parent_id, item.kind::public.region_kind, item.name, item.municipality_code,
+        SELECT item.id, item.parent_id, item.kind::region_kind, item.name, item.municipality_code,
           item.country_code, item.overture, decode(item.boundary, 'hex'), item.created_at, item.deleted_at
         FROM jsonb_to_recordset($1::jsonb) AS item(id uuid, parent_id uuid, kind text, name text,
           municipality_code text, country_code text, overture jsonb, boundary text,
@@ -102,7 +112,7 @@ export async function copyRegions(
   for (const row of releases.rows)
   {
     await target.query(
-      `INSERT INTO public.overture_divisions_publication
+      `INSERT INTO overture_divisions_publication
         (release, producer_version, completed_at, record_count, result_digest, source_refusals)
       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (release) DO NOTHING`,
       [

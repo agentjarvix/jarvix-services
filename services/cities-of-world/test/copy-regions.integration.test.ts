@@ -25,8 +25,8 @@ it(
     try
     {
       await source.query(`
-      CREATE TYPE public.region_kind AS ENUM ('COUNTRY', 'STATE', 'CITY', 'NEIGHBORHOOD');
-      CREATE TABLE public.region (id uuid PRIMARY KEY, parent_id uuid, kind public.region_kind NOT NULL,
+      CREATE TYPE region_kind AS ENUM ('COUNTRY', 'STATE', 'CITY', 'NEIGHBORHOOD');
+      CREATE TABLE region (id uuid PRIMARY KEY, parent_id uuid, kind region_kind NOT NULL,
         name text NOT NULL, municipality_code text, country_code text, overture jsonb,
         overture_boundary_wkb bytea, created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz);
       CREATE SCHEMA ingestion;
@@ -34,7 +34,7 @@ it(
         input_fingerprint text NOT NULL, producer_version integer NOT NULL,
         completed_at timestamptz NOT NULL DEFAULT now(), record_count bigint, result_digest text,
         source_refusals jsonb NOT NULL DEFAULT '[]');
-      INSERT INTO public.region (id, parent_id, kind, name, country_code) VALUES
+      INSERT INTO region (id, parent_id, kind, name, country_code) VALUES
         ('01900000-0000-7000-8000-000000000003', '01900000-0000-7000-8000-000000000002', 'CITY', 'Foz', NULL),
         ('01900000-0000-7000-8000-000000000001', NULL, 'COUNTRY', 'Brasil', 'BR'),
         ('01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000001', 'STATE', 'Paraná', NULL);
@@ -43,12 +43,12 @@ it(
         (NULL, 'overture-divisions', '2026-11-18.0', 1, 3, 'digest'),
         ('01900000-0000-7000-8000-000000000003', 'overture-import', 'other', 1, 1, 'other')`);
       expect(await copyRegions(source, target)).toEqual({ regions: 3, releases: 1 });
-      await source.query(`INSERT INTO public.region (id, parent_id, kind, name) VALUES
+      await source.query(`INSERT INTO region (id, parent_id, kind, name) VALUES
       ('01900000-0000-7000-8000-000000000004', '01900000-0000-7000-8000-000000000002', 'CITY', 'Londrina')`);
-      await source.query(`UPDATE public.region SET name = 'Foz do Iguaçu' WHERE name = 'Foz'`);
+      await source.query(`UPDATE region SET name = 'Foz do Iguaçu' WHERE name = 'Foz'`);
       expect(await copyRegions(source, target)).toEqual({ regions: 4, releases: 1 });
       const copied = await target.query<CopiedRow>(
-        "SELECT id, name, parent_id FROM public.region ORDER BY id",
+        "SELECT id, name, parent_id FROM region ORDER BY id",
       );
       expect(copied.rows.map((row) => [row.id.slice(-1), row.name, row.parent_id?.slice(-1) ?? null]))
         .toEqual([
@@ -57,7 +57,7 @@ it(
           ["3", "Foz do Iguaçu", "2"],
           ["4", "Londrina", "2"],
         ]);
-      const releases = await target.query("SELECT release FROM public.overture_divisions_publication");
+      const releases = await target.query("SELECT release FROM overture_divisions_publication");
       expect(releases.rows).toEqual([{ release: "2026-11-18.0" }]);
     }
     finally

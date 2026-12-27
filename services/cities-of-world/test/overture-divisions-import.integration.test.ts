@@ -166,10 +166,10 @@ it.each([
   const loaderUrl = environment.connectionUrl("cities_loader_login");
   const storage = new PostgresStoreVNext({
     id: "divisions-test",
-    schemaName: "mastra",
+    schemaName: "services_cities",
     disableInit: true,
     connectionString: loaderUrl,
-    observability: { connectionString: loaderUrl, schemaName: "mastra" },
+    observability: { connectionString: loaderUrl, schemaName: "services_cities" },
   });
   const regions = new PostgreSqlRegions(database);
   let wikidataQueries = 0;

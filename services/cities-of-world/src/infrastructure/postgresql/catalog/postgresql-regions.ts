@@ -128,7 +128,7 @@ function regionBoundarySql(regionId: string, revision?: RegionBoundaryRevision)
     SELECT city.id, city.parent_id, public.ST_GeomFromWKB(city.overture_boundary_wkb, 4326) AS geometry,
       jsonb_build_object('divisionId', city.overture->>'divisionId', 'release', city.overture->>'release',
         'boundaryDigest', city.overture->>'boundaryDigest') AS revision
-    FROM public.region city
+    FROM region city
     WHERE city.id = ${Region.schema.shape.id.parse(regionId)}::uuid AND city.kind = 'CITY'
       AND city.deleted_at IS NULL AND city.overture_boundary_wkb IS NOT NULL
       ${matchesRevision}
@@ -237,8 +237,8 @@ export class PostgreSqlRegions implements IRegionRepository
       SELECT boundary.id, boundary.geometry,
         CASE WHEN parent.kind = 'COUNTRY' THEN parent.id ELSE country.id END AS country_id
       FROM valid_boundary boundary
-      JOIN public.region parent ON parent.id = boundary.parent_id
-      LEFT JOIN public.region country ON country.id = parent.parent_id
+      JOIN region parent ON parent.id = boundary.parent_id
+      LEFT JOIN region country ON country.id = parent.parent_id
         AND parent.kind = 'STATE' AND country.kind = 'COUNTRY'
     ), nearby_cities AS MATERIALIZED (
       SELECT city.id, city.name, city.kind, city.parent_id, city.municipality_code,
@@ -246,7 +246,7 @@ export class PostgreSqlRegions implements IRegionRepository
         public.ST_GeomFromWKB(city.overture_boundary_wkb, 4326) AS geometry,
         origin.geometry AS origin_geometry, origin.country_id
       FROM origins origin
-      JOIN public.region city ON city.id <> origin.id AND city.kind = 'CITY'
+      JOIN region city ON city.id <> origin.id AND city.kind = 'CITY'
         AND city.deleted_at IS NULL AND city.overture_boundary_wkb IS NOT NULL
         AND public.ST_GeomFromWKB(city.overture_boundary_wkb, 4326) OPERATOR(public.&&) origin.geometry
     )
@@ -254,8 +254,8 @@ export class PostgreSqlRegions implements IRegionRepository
       city.municipality_code AS "municipalityCode", NULL::text AS "countryCode", city.overture,
       city.created_at AS "createdAt", city.deleted_at AS "deletedAt"
     FROM nearby_cities city
-    JOIN public.region parent ON parent.id = city.parent_id
-    LEFT JOIN public.region country ON country.id = parent.parent_id
+    JOIN region parent ON parent.id = city.parent_id
+    LEFT JOIN region country ON country.id = parent.parent_id
       AND parent.kind = 'STATE' AND country.kind = 'COUNTRY'
     WHERE city.country_id = CASE WHEN parent.kind = 'COUNTRY' THEN parent.id ELSE country.id END
       AND CASE WHEN public.ST_GeometryType(city.geometry) IN ('ST_Polygon', 'ST_MultiPolygon')
@@ -300,7 +300,7 @@ export class PostgreSqlRegions implements IRegionRepository
         throw new Error("Invalid Overture Divisions publication");
       }
       const { rows } = await sql<OvertureReleaseRecord>`SELECT release
-        FROM public.overture_divisions_publication
+        FROM overture_divisions_publication
         WHERE (split_part(release, '.', 1), split_part(release, '.', 2)::integer)
           >= (split_part(${release}, '.', 1), split_part(${release}, '.', 2)::integer)
         LIMIT 1`.execute(transaction);
@@ -403,10 +403,10 @@ export class PostgreSqlRegions implements IRegionRepository
       await sql`ANALYZE pg_temp.overture_municipality_claims`.execute(transaction);
       await sql`CREATE TEMP TABLE overture_city_candidates ON COMMIT DROP AS
         SELECT source.division_id, city.id AS region_id FROM pg_temp.overture_city_load source
-          JOIN public.region city ON city.overture->>'divisionId' = source.division_id
+          JOIN region city ON city.overture->>'divisionId' = source.division_id
         UNION
         SELECT claim.division_id, city.id AS region_id FROM pg_temp.overture_municipality_claims claim
-          JOIN public.region city ON city.kind = 'CITY' AND city.municipality_code = claim.municipality_code
+          JOIN region city ON city.kind = 'CITY' AND city.municipality_code = claim.municipality_code
         `.execute(transaction);
       await sql`CREATE TEMP TABLE overture_city_conflicts ON COMMIT DROP AS
         SELECT source.division_id FROM pg_temp.overture_city_load source
@@ -425,7 +425,7 @@ export class PostgreSqlRegions implements IRegionRepository
         UNION
         SELECT candidate.division_id FROM pg_temp.overture_city_candidates candidate
           JOIN pg_temp.overture_city_load source USING (division_id)
-          JOIN public.region city ON city.id = candidate.region_id
+          JOIN region city ON city.id = candidate.region_id
           WHERE city.kind <> 'CITY' OR (source.municipality_codes[1] IS NOT NULL AND (
             city.parent_id IS DISTINCT FROM source.parent_id
             OR (city.municipality_code IS NOT NULL AND city.municipality_code <> source.municipality_codes[1])
@@ -465,13 +465,13 @@ export class PostgreSqlRegions implements IRegionRepository
         FROM pg_temp.overture_land_area area
         JOIN (SELECT division_id FROM pg_temp.overture_land_area GROUP BY division_id HAVING count(*) = 1) unique_area
           ON unique_area.division_id = area.division_id
-        WHERE source.division_id = area.division_id AND public.is_valid_region_boundary(area.wkb)`
+        WHERE source.division_id = area.division_id AND is_valid_region_boundary(area.wkb)`
         .execute(transaction);
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${REGION_RECONCILIATION_LOCK}, 0))`
         .execute(transaction);
       publication.signal?.throwIfAborted();
       const conflicts = bindingConflicts;
-      await sql`UPDATE public.region city
+      await sql`UPDATE region city
         SET name = source.name, parent_id = source.parent_id, deleted_at = NULL,
           municipality_code = source.municipality_codes[1],
           overture = source.overture, overture_boundary_wkb = source.boundary_wkb
@@ -487,13 +487,13 @@ export class PostgreSqlRegions implements IRegionRepository
           OR (city.overture - 'release') IS DISTINCT FROM (source.overture - 'release')
           OR city.overture_boundary_wkb IS DISTINCT FROM source.boundary_wkb
         )`.execute(transaction);
-      await sql`INSERT INTO public.region (kind, name, parent_id, municipality_code, overture, overture_boundary_wkb)
+      await sql`INSERT INTO region (kind, name, parent_id, municipality_code, overture, overture_boundary_wkb)
         SELECT 'CITY', source.name, source.parent_id, source.municipality_codes[1], source.overture, source.boundary_wkb
         FROM pg_temp.overture_city_load source
         WHERE NOT EXISTS (SELECT 1 FROM pg_temp.overture_city_candidates candidate WHERE candidate.division_id = source.division_id)
           AND NOT EXISTS (SELECT 1 FROM pg_temp.overture_city_conflicts conflict WHERE conflict.division_id = source.division_id)`
         .execute(transaction);
-      await sql`UPDATE public.region city SET deleted_at = transaction_timestamp()
+      await sql`UPDATE region city SET deleted_at = transaction_timestamp()
         WHERE city.overture IS NOT NULL AND city.deleted_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM pg_temp.overture_city_load source WHERE source.division_id = city.overture->>'divisionId')
           AND NOT EXISTS (
@@ -505,7 +505,7 @@ export class PostgreSqlRegions implements IRegionRepository
         WHERE NOT EXISTS (SELECT 1 FROM pg_temp.overture_city_conflicts conflict WHERE conflict.division_id = source.division_id)`
         .execute(transaction);
       const loaded = counts[0]?.loaded ?? 0;
-      await sql`INSERT INTO public.overture_divisions_publication
+      await sql`INSERT INTO overture_divisions_publication
         (release, producer_version, record_count, result_digest, source_refusals)
         VALUES (${release}, 1, ${loaded}, ${bridgeDigest}, ${JSON.stringify(conflicts)}::jsonb)`.execute(
         transaction,
@@ -518,7 +518,7 @@ export class PostgreSqlRegions implements IRegionRepository
   async readOvertureRelease(): Promise<string | null>
   {
     const { rows } = await sql<OvertureReleaseRecord>`SELECT release
-      FROM public.overture_divisions_publication
+      FROM overture_divisions_publication
       ORDER BY split_part(release, '.', 1) DESC, split_part(release, '.', 2)::integer DESC
       LIMIT 1`.execute(this.database);
     return rows[0]?.release ?? null;

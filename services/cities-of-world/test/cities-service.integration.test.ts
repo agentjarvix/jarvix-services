@@ -93,7 +93,7 @@ async function insertBoundary(divisionId: string, polygon: string, parentId: str
   const { rows: [row] } = await sql<InsertedRegion>`WITH boundary AS (
       SELECT public.ST_AsBinary(public.ST_GeomFromText(${polygon}, 4326)) AS wkb
     )
-    INSERT INTO public.region (kind, name, parent_id, overture, overture_boundary_wkb)
+    INSERT INTO region (kind, name, parent_id, overture, overture_boundary_wkb)
     SELECT 'CITY', ${divisionId}, ${parentId}::uuid, jsonb_build_object('divisionId', ${divisionId}::text,
       'release', ${release}::text, 'sourceName', ${divisionId}::text, 'aliases', '[]'::jsonb,
       'boundaryDigest', encode(sha256(wkb), 'hex')), wkb FROM boundary RETURNING id`.execute(ownerDatabase());
@@ -207,7 +207,7 @@ it("answers the providers client's calls, directly and through the Runtime, from
   const neighbor = await insertBoundary("neighbor", "POLYGON((20 30,30 30,30 40,20 40,20 30))", state.id);
   const unknown = "01900000-0000-7000-8000-000000000000";
   const { rows: [stored] } = await sql<StoredBoundary>`SELECT overture_boundary_wkb AS wkb,
-      overture->>'boundaryDigest' AS digest FROM public.region WHERE id = ${city}::uuid`.execute(database);
+      overture->>'boundaryDigest' AS digest FROM region WHERE id = ${city}::uuid`.execute(database);
   if (stored === undefined) throw new Error("Expected the stored boundary");
   const direct = {
     authorization: `Bearer ${await access(providersClient)}`,

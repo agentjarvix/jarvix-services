@@ -64,7 +64,7 @@ function liveCities(database: Kysely<DB>, query: Omit<RegionCityQuery, "city">)
 function namedExactly(name: string)
 {
   return sql<boolean>`(${normalizedRegionColumn("city.name")} = ${name}
-    OR public.normalized_region_aliases(city.overture) @> ARRAY[${name}]::text[])`;
+    OR normalized_region_aliases(city.overture) @> ARRAY[${name}]::text[])`;
 }
 
 /** One more than the most options a question offers: a full page means the person narrows the city first. */
@@ -86,7 +86,7 @@ export async function searchCityRegions(
     .where((expression) =>
       expression.or([
         sql<boolean>`${normalizedRegionColumn("city.name")} LIKE ${prefix} ESCAPE '\\'`,
-        sql<boolean>`public.normalized_region_aliases(city.overture) @> ARRAY[${name}]::text[]`,
+        sql<boolean>`normalized_region_aliases(city.overture) @> ARRAY[${name}]::text[]`,
       ])
     )
     .orderBy(sql`${namedExactly(name)} DESC`)

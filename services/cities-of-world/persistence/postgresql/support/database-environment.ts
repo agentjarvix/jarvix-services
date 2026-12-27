@@ -38,7 +38,7 @@ interface TestRolePasswords
 {
   readonly cities: string;
   readonly cities_loader_login: string;
-  readonly cities_migrator: string;
+  readonly jarvix_admin: string;
 }
 
 interface DatabaseNameRow
@@ -60,7 +60,9 @@ export function flywayArguments(jdbcUrl: string, user: string, password: string)
     `-url=jdbc:${connection.href}`,
     `-user=${user}`,
     `-password=${password}`,
-    "-defaultSchema=public",
+    "-schemas=services_cities",
+    "-defaultSchema=services_cities",
+    "-createSchemas=false",
     "-locations=filesystem:/flyway/migrations",
     "-failOnMissingLocations=true",
     "-validateMigrationNaming=true",
@@ -85,7 +87,7 @@ function rolePasswords(): TestRolePasswords
   return {
     cities: process.env["CITIES_TEST_POSTGRES_CITIES_PASSWORD"] ?? "cities",
     cities_loader_login: process.env["CITIES_TEST_POSTGRES_LOADER_PASSWORD"] ?? "cities_loader_login",
-    cities_migrator: process.env["CITIES_TEST_POSTGRES_MIGRATOR_PASSWORD"] ?? "cities_migrator",
+    jarvix_admin: process.env["CITIES_TEST_POSTGRES_MIGRATOR_PASSWORD"] ?? "jarvix_admin",
   };
 }
 
@@ -132,10 +134,17 @@ async function ensureRoles(admin: pg.Client, passwords: TestRolePasswords): Prom
 /** Database-level grants are not copied from a template, so every Cities database receives them. */
 async function grantDatabase(admin: pg.Client, database: string): Promise<void>
 {
-  await admin.query(`ALTER DATABASE "${database}" OWNER TO cities_owner`);
-  const logins = "cities, cities_loader_login, cities_migrator";
+  await admin.query(`ALTER DATABASE "${database}" OWNER TO jarvix_admin`);
+  const logins = "cities, cities_loader_login, jarvix_admin";
   await admin.query(`REVOKE CREATE ON DATABASE "${database}" FROM PUBLIC, ${logins}`);
   await admin.query(`GRANT CONNECT ON DATABASE "${database}" TO ${logins}`);
+  // A login's search_path for one database is a database-level setting, so a copy of the template has to receive it.
+  for (const login of ["cities", "cities_loader_login"])
+  {
+    await admin.query(
+      `ALTER ROLE ${login} IN DATABASE "${database}" SET search_path = services_cities, public`,
+    );
+  }
   // Disposable test databases need no commit durability; waiting on a shared host's WAL fsync slows the tests.
   await admin.query(`ALTER DATABASE "${database}" SET synchronous_commit = off`);
 }
@@ -157,7 +166,7 @@ async function migrate(administrator: URL, database: string, password: string): 
     .withCommand([
       ...flywayArguments(
         `jdbc:postgresql://${target.host}${target.pathname}`,
-        "cities_migrator",
+        "jarvix_admin",
         password,
       ),
       "migrate",
@@ -193,12 +202,8 @@ async function ensureTemplate(
     await schemaAccess.connect();
     try
     {
-      // The access script names the production database; the template receives the same schema-level access.
-      await schemaAccess.query(
-        readFileSync(`${rolesDirectory}/application-access.sql`, "utf8")
-          .replaceAll("current_database() <> 'cities'", `current_database() <> ${literal(template)}`)
-          .replaceAll("DATABASE cities", `DATABASE "${template}"`),
-      );
+      // The access script names no database, so the template receives the same schema-level access as production.
+      await schemaAccess.query(readFileSync(`${rolesDirectory}/application-access.sql`, "utf8"));
     }
     finally
     {
@@ -271,7 +276,7 @@ export async function startDatabaseEnvironment(): Promise<DatabaseEnvironment>
     {
       await ensureRoles(admin, passwords);
       await sweepStaleDatabases(admin);
-      await ensureTemplate(admin, administrator, template, passwords.cities_migrator);
+      await ensureTemplate(admin, administrator, template, passwords.jarvix_admin);
       await admin.query(`CREATE DATABASE "${database}" TEMPLATE "${template}"`);
       await grantDatabase(admin, database);
     }
@@ -290,7 +295,7 @@ export async function startDatabaseEnvironment(): Promise<DatabaseEnvironment>
       const connection = databaseUrl(administrator, database);
       if (role === "cities_owner")
       {
-        connection.searchParams.set("options", "-c role=cities_owner");
+        connection.searchParams.set("options", "-c role=cities_owner -c search_path=services_cities,public");
       }
       else
       {

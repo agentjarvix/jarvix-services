@@ -19,6 +19,11 @@ import { PostgreSqlRegions } from "../../infrastructure/postgresql/catalog/postg
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { createOvertureDivisionsWorkflow } from "../overture/overture-divisions-workflow.ts";
 
+interface SchemaRow
+{
+  readonly schema: string | null;
+}
+
 function requiredVariable(name: string): string
 {
   const value = process.env[name]?.trim();
@@ -132,12 +137,18 @@ export async function runLoad(shutdown: AbortSignal): Promise<void>
     dialect: new PostgresDialect({ pool }),
     plugins: [new CamelCasePlugin()],
   });
+  // The login's search_path names the service schema, and Mastra keeps its tables there beside the service's own.
+  const databaseSchema = (await pool.query<SchemaRow>("SELECT current_schema() AS schema")).rows[0]?.schema;
+  if (databaseSchema === undefined || databaseSchema === null)
+  {
+    throw new Error("The loader login has no schema");
+  }
   const storage = new PostgresStoreVNext({
     id: "cities-of-world",
-    schemaName: "mastra",
+    schemaName: databaseSchema,
     disableInit: true,
     connectionString,
-    observability: { connectionString, schemaName: "mastra" },
+    observability: { connectionString, schemaName: databaseSchema },
   });
   const regions = new PostgreSqlRegions(database);
   const source = new OvertureDivisionsSource();

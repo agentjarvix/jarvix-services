@@ -51,7 +51,7 @@ async function aliasedCity(name: string, alias: string, parentId: string): Promi
 {
   const { rows: [row] } = await sql<
     InsertedRegion
-  >`INSERT INTO public.region (kind, name, parent_id, overture)
+  >`INSERT INTO region (kind, name, parent_id, overture)
     VALUES ('CITY', ${name}, ${parentId}::uuid, jsonb_build_object('divisionId', ${name}::text,
       'release', '2026-11-18.0', 'sourceName', ${name}::text, 'aliases', jsonb_build_array(${alias}::text)))
     RETURNING id`.execute(database());
@@ -137,11 +137,11 @@ it("searches typed city names through the prefix index", async () =>
   try
   {
     // A catalog of a realistic size, so the planner's choice is the one it makes in production.
-    await sql`INSERT INTO public.region (kind, name, parent_id)
-      SELECT 'CITY', 'Cidade ' || position, state.id FROM public.region state,
+    await sql`INSERT INTO region (kind, name, parent_id)
+      SELECT 'CITY', 'Cidade ' || position, state.id FROM region state,
         generate_series(1, 20000) AS position WHERE state.kind = 'STATE' AND state.name = 'Bahia'`
       .execute(database());
-    await sql`ANALYZE public.region`.execute(database());
+    await sql`ANALYZE region`.execute(database());
     await new PostgreSqlRegions(logged).searchCities({ city: "Foz" });
     if (searchQuery === undefined) throw new Error("The city search query was not captured");
     const plan = await client.query<PlanRow>(`EXPLAIN ${searchQuery.sql}`, [...searchQuery.parameters]);
@@ -176,7 +176,7 @@ it("leaves a city that left the release out of the search, and still reads it wh
   expect((await regions.searchCities({ city: "Cidade Retirada" })).map((city) => city.regionId)).toEqual([
     retired,
   ]);
-  await sql`UPDATE public.region SET deleted_at = now() WHERE id = ${retired}::uuid`.execute(database());
+  await sql`UPDATE region SET deleted_at = now() WHERE id = ${retired}::uuid`.execute(database());
   expect(await regions.searchCities({ city: "Cidade Retirada" })).toEqual([]);
   expect(await regions.searchCities({ city: "Cidade" })).not.toContainEqual(
     expect.objectContaining({ regionId: retired }),

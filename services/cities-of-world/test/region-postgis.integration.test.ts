@@ -53,7 +53,7 @@ it(
         const { rows: [row] } = await sql<InsertedRegion>`WITH boundary AS (
         SELECT public.ST_AsBinary(public.ST_GeomFromText(${polygon}, 4326)) AS wkb
       )
-      INSERT INTO public.region (kind, name, parent_id, overture, overture_boundary_wkb)
+      INSERT INTO region (kind, name, parent_id, overture, overture_boundary_wkb)
       SELECT 'CITY', ${divisionId}, ${parentId}::uuid, jsonb_build_object('divisionId', ${divisionId}::text,
         'release', ${release}::text, 'sourceName', ${divisionId}::text, 'aliases', '[]'::jsonb,
         'boundaryDigest', encode(sha256(wkb), 'hex')), wkb FROM boundary RETURNING id`.execute(database);
@@ -92,10 +92,10 @@ it(
       await expect(repository.classifyRegionPoints(multiPolygon, boundary.revision, [[181, 0]])).rejects
         .toThrow();
 
-      await sql`UPDATE public.region SET overture = jsonb_set(overture, '{release}', '"2026-11-18.1"')
+      await sql`UPDATE region SET overture = jsonb_set(overture, '{release}', '"2026-11-18.1"')
       WHERE id = ${multiPolygon}::uuid`.execute(database);
       await expect(repository.classifyRegionPoints(multiPolygon, boundary.revision, [])).resolves.toBeNull();
-      await sql`UPDATE public.region SET deleted_at = now() WHERE id = ${polygon}::uuid`.execute(database);
+      await sql`UPDATE region SET deleted_at = now() WHERE id = ${polygon}::uuid`.execute(database);
       await expect(repository.readRegionBoundary(polygon)).resolves.toBeNull();
 
       const invalid = await insertBoundary("invalid", "POLYGON((10 30,20 40,10 40,20 30,10 30))");
@@ -107,7 +107,7 @@ it(
       await insertBoundary("overlap", "POLYGON((1 0,3 0,3 2,1 2,1 0))");
       await insertBoundary("other country", "POLYGON((-1 0,0 0,0 2,-1 2,-1 0))", otherCountry.id);
       const retired = await insertBoundary("retired", "POLYGON((0 -1,2 -1,2 0,0 0,0 -1))");
-      await sql`UPDATE public.region SET deleted_at = now() WHERE id = ${retired}::uuid`.execute(database);
+      await sql`UPDATE region SET deleted_at = now() WHERE id = ${retired}::uuid`.execute(database);
       const missing = await database.insertInto("region").values({
         kind: "CITY",
         name: "Missing",
@@ -126,11 +126,11 @@ it(
         30 + (number % 100) * 0.01, 30 + (number / 100) * 0.01,
         30.005 + (number % 100) * 0.01, 30.005 + (number / 100) * 0.01, 4326
       )) AS wkb FROM generate_series(1, 10000) number
-    ) INSERT INTO public.region (kind, name, parent_id, overture, overture_boundary_wkb)
+    ) INSERT INTO region (kind, name, parent_id, overture, overture_boundary_wkb)
     SELECT 'CITY', name, ${state.id}::uuid, jsonb_build_object('divisionId', name,
       'release', ${release}::text, 'sourceName', name, 'aliases', '[]'::jsonb,
       'boundaryDigest', encode(sha256(wkb), 'hex')), wkb FROM fixtures`.execute(database);
-      await sql`ANALYZE public.region`.execute(database);
+      await sql`ANALYZE region`.execute(database);
       expect((await repository.readNeighboringCities(origin)).map((region) => region.id)).toEqual([neighbor]);
       if (neighborQuery === undefined) throw new Error("Expected an executed neighboring-cities query");
       const plan = await database.executeQuery(CompiledQuery.raw(

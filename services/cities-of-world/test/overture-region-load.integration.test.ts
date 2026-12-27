@@ -206,14 +206,14 @@ it(
         });
       }
 
-      await sql`INSERT INTO public.region (kind, parent_id, name)
+      await sql`INSERT INTO region (kind, parent_id, name)
       SELECT 'CITY', ${state.id}::uuid, 'Synthetic city ' || generate_series FROM generate_series(1, 10000)`
         .execute(database);
-      await sql`ANALYZE public.region`.execute(database);
-      const plan = await sql`EXPLAIN SELECT id FROM public.region
+      await sql`ANALYZE region`.execute(database);
+      const plan = await sql`EXPLAIN SELECT id FROM region
       WHERE kind = 'CITY' AND deleted_at IS NULL
         AND (lower(btrim(regexp_replace(normalize(name, NFD), U&'[\\0300-\\036F]', '', 'g'))) = 'springfield'
-          OR public.normalized_region_aliases(overture) @> ARRAY['historic springfield']::text[])`.execute(
+          OR normalized_region_aliases(overture) @> ARRAY['historic springfield']::text[])`.execute(
         database,
       );
       expect(JSON.stringify(plan.rows)).toContain("region_city_normalized_name_parent_index");
@@ -291,7 +291,7 @@ it(
       ) => repository.reconcileOvertureCities({ release, bridgeDigest: "0".repeat(64) }, input, areas(land));
       const versions = async () =>
         new Map(
-          (await sql<RegionRowVersion>`SELECT id::text AS id, xmin::text AS version FROM public.region
+          (await sql<RegionRowVersion>`SELECT id::text AS id, xmin::text AS version FROM region
             WHERE kind = 'CITY' ORDER BY id`.execute(database)).rows.map((row) => [row.id, row.version]),
         );
       const cityId = async (divisionId: string) =>

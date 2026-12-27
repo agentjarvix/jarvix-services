@@ -1,10 +1,10 @@
 -- The world's regions: countries, states and cities, and the Overture Divisions release they were loaded from.
-CREATE TYPE public.region_kind AS ENUM ('COUNTRY', 'STATE', 'CITY', 'NEIGHBORHOOD');
+CREATE TYPE ${flyway:defaultSchema}.region_kind AS ENUM ('COUNTRY', 'STATE', 'CITY', 'NEIGHBORHOOD');
 
-CREATE TABLE public.region (
+CREATE TABLE ${flyway:defaultSchema}.region (
   id uuid DEFAULT uuidv7() PRIMARY KEY,
-  parent_id uuid REFERENCES public.region (id),
-  kind public.region_kind NOT NULL,
+  parent_id uuid REFERENCES ${flyway:defaultSchema}.region (id),
+  kind ${flyway:defaultSchema}.region_kind NOT NULL,
   name text NOT NULL,
   municipality_code text,
   country_code text CHECK (country_code IS NULL OR (kind = 'COUNTRY' AND country_code ~ '^[A-Z]{2}$')),
@@ -23,29 +23,29 @@ CREATE TABLE public.region (
         AND overture->>'boundaryDigest' = encode(sha256(overture_boundary_wkb), 'hex')))
 );
 
-CREATE INDEX region_parent_id_index ON public.region USING btree (parent_id);
-CREATE UNIQUE INDEX region_overture_division_unique ON public.region ((overture->>'divisionId'))
+CREATE INDEX region_parent_id_index ON ${flyway:defaultSchema}.region USING btree (parent_id);
+CREATE UNIQUE INDEX region_overture_division_unique ON ${flyway:defaultSchema}.region ((overture->>'divisionId'))
   WHERE overture IS NOT NULL;
 
 -- One index serves a city's exact normalized name, with or without its parent, and a typed name's prefix:
 -- text_pattern_ops answers both = and LIKE 'prefix%'.
-CREATE INDEX region_city_normalized_name_parent_index ON public.region
+CREATE INDEX region_city_normalized_name_parent_index ON ${flyway:defaultSchema}.region
   ((lower(btrim(regexp_replace(normalize(name, NFD), U&'[\0300-\036F]', '', 'g')))) text_pattern_ops, parent_id)
   WHERE kind = 'CITY' AND deleted_at IS NULL;
 
-CREATE FUNCTION public.normalized_region_aliases(jsonb) RETURNS text[]
+CREATE FUNCTION ${flyway:defaultSchema}.normalized_region_aliases(jsonb) RETURNS text[]
   LANGUAGE sql IMMUTABLE PARALLEL SAFE
   AS $$ SELECT ARRAY(SELECT lower(btrim(regexp_replace(normalize(alias, NFD), U&'[\0300-\036F]', '', 'g')))
     FROM jsonb_array_elements_text($1->'aliases') AS item(alias)) $$;
 
-CREATE INDEX region_city_normalized_aliases_index ON public.region
-  USING gin (public.normalized_region_aliases(overture)) WHERE kind = 'CITY' AND deleted_at IS NULL;
+CREATE INDEX region_city_normalized_aliases_index ON ${flyway:defaultSchema}.region
+  USING gin (${flyway:defaultSchema}.normalized_region_aliases(overture)) WHERE kind = 'CITY' AND deleted_at IS NULL;
 
-CREATE INDEX region_city_boundary_gist_index ON public.region
+CREATE INDEX region_city_boundary_gist_index ON ${flyway:defaultSchema}.region
   USING gist (public.ST_GeomFromWKB(overture_boundary_wkb, 4326))
   WHERE kind = 'CITY' AND deleted_at IS NULL AND overture_boundary_wkb IS NOT NULL;
 
-CREATE FUNCTION public.is_valid_region_boundary(boundary_wkb bytea) RETURNS boolean
+CREATE FUNCTION ${flyway:defaultSchema}.is_valid_region_boundary(boundary_wkb bytea) RETURNS boolean
   LANGUAGE plpgsql IMMUTABLE STRICT
   SET search_path = pg_catalog, pg_temp
   AS $$
@@ -65,7 +65,7 @@ END;
 $$;
 
 -- The Overture Divisions releases that were loaded, one row each.
-CREATE TABLE public.overture_divisions_publication (
+CREATE TABLE ${flyway:defaultSchema}.overture_divisions_publication (
   release text PRIMARY KEY CHECK (release ~ '^\d{4}-\d{2}-\d{2}\.\d+$'),
   producer_version integer NOT NULL CHECK (producer_version > 0),
   completed_at timestamp with time zone DEFAULT now() NOT NULL CHECK (isfinite(completed_at)),
@@ -86,8 +86,8 @@ BEGIN
   END LOOP;
 END;
 $$;
-GRANT SELECT ON public.region, public.overture_divisions_publication TO cities_reader, cities_loader;
-GRANT INSERT, UPDATE, DELETE ON public.region TO cities_loader;
-GRANT INSERT ON public.overture_divisions_publication TO cities_loader;
-GRANT EXECUTE ON FUNCTION public.normalized_region_aliases(jsonb), public.is_valid_region_boundary(bytea)
+GRANT SELECT ON ${flyway:defaultSchema}.region, ${flyway:defaultSchema}.overture_divisions_publication TO cities_reader, cities_loader;
+GRANT INSERT, UPDATE, DELETE ON ${flyway:defaultSchema}.region TO cities_loader;
+GRANT INSERT ON ${flyway:defaultSchema}.overture_divisions_publication TO cities_loader;
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}.normalized_region_aliases(jsonb), ${flyway:defaultSchema}.is_valid_region_boundary(bytea)
   TO cities_reader, cities_loader;

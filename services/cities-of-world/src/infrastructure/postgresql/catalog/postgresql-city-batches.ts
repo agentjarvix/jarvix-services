@@ -45,7 +45,7 @@ function validBoundariesSql(requested: RawBuilder<unknown>)
   return sql`boundary AS MATERIALIZED (
     SELECT city.id, city.overture_boundary_wkb AS wkb, city.overture AS overture,
       public.ST_GeomFromWKB(city.overture_boundary_wkb, 4326) AS geometry
-    FROM ${requested} city_request JOIN public.region city ON city.id = city_request.id
+    FROM ${requested} city_request JOIN region city ON city.id = city_request.id
     WHERE city.kind = 'CITY' AND city.deleted_at IS NULL AND city.overture_boundary_wkb IS NOT NULL
   ), valid_boundary AS MATERIALIZED (
     SELECT id, wkb, overture, geometry FROM boundary
@@ -70,19 +70,19 @@ export class PostgreSqlCityBatches implements ICityBatches
     if (ids.length === 0) return [];
     // The hierarchy is at most four levels, and the union stops at a cycle a bad parent link would make.
     const result = await sql<RegionViewRow>`WITH RECURSIVE requested AS (
-        SELECT region.id, region.parent_id, region.kind, region.country_code FROM public.region region
+        SELECT region.id, region.parent_id, region.kind, region.country_code FROM region region
         JOIN ${requestedIds(ids)} region_request ON region_request.id = region.id
       ), ancestry AS (
         SELECT id AS origin, id, parent_id, kind, country_code FROM requested
         UNION
         SELECT ancestry.origin, parent.id, parent.parent_id, parent.kind, parent.country_code
-        FROM ancestry JOIN public.region parent ON parent.id = ancestry.parent_id
+        FROM ancestry JOIN region parent ON parent.id = ancestry.parent_id
       )
       SELECT region.id, region.name, region.kind, region.municipality_code AS "municipalityCode",
         (SELECT ancestor.country_code FROM ancestry ancestor
           WHERE ancestor.origin = region.id AND ancestor.kind = 'COUNTRY' LIMIT 1) AS "countryCode",
         region.deleted_at IS NOT NULL AS deleted, region.overture->>'boundaryDigest' AS "boundaryDigest"
-      FROM public.region region JOIN requested ON requested.id = region.id`.execute(this.database);
+      FROM region region JOIN requested ON requested.id = region.id`.execute(this.database);
     return result.rows;
   }
 

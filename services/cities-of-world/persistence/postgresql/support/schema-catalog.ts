@@ -12,7 +12,7 @@ interface CatalogRow
 const catalogQuery = `
   WITH tables AS (
     SELECT oid, relname, relkind FROM pg_class
-    WHERE relnamespace = 'mastra'::regnamespace AND relkind IN ('r', 'p') AND NOT relispartition
+    WHERE relnamespace = 'services_cities'::regnamespace AND starts_with(relname, 'mastra_') AND relkind IN ('r', 'p') AND NOT relispartition
   ), parts AS (
     SELECT oid, CASE relkind WHEN 'p' THEN 'partitioned by ' || pg_get_partkeydef(oid) ELSE 'table' END AS part
       FROM tables
@@ -34,7 +34,7 @@ const catalogQuery = `
   )
   SELECT relname AS name, part FROM parts JOIN tables USING (oid) ORDER BY relname, part`;
 
-/** The tables of the schema mastra, without the partitions. */
+/** The Mastra tables of the service's schema, without the partitions. */
 export async function readMastraCatalog(client: pg.Client): Promise<TableCatalog>
 {
   const catalog = new Map<string, string[]>();
