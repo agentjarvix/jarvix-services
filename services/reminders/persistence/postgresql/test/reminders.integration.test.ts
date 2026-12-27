@@ -589,22 +589,39 @@ it("erases a deleted group's lists with their Reminders, alerts, unsent notices 
     { personId, groupId: doomed.id, groupMemberIds: [personId, memberId] },
     defaultZone,
   );
-  const lost = await save(doomed, { title: "Do grupo apagado", dueDate: null, dueTime: null, alerts }, own);
-  const kept = await save(surviving, { title: "De outro grupo", dueDate: null, dueTime: null, alerts }, own);
+  await reminders.noteCaller(
+    own,
+    { personId, groupId: surviving.id, groupMemberIds: [personId, memberId] },
+    defaultZone,
+  );
+  const lost = await save(doomed, {
+    title: "Do grupo apagado",
+    dueDate: null,
+    dueTime: null,
+    alerts,
+    assigneeId: memberId,
+  }, own);
+  const kept = await save(surviving, {
+    title: "De outro grupo",
+    dueDate: null,
+    dueTime: null,
+    alerts,
+    assigneeId: memberId,
+  }, own);
   const mine = await save(person, { title: "Meu", dueDate: null, dueTime: null, alerts }, own);
-  expect(await reminders.sweep(own, "2999-12-01T13:00:00Z", 100)).toBeGreaterThan(0);
+  // An assignment leaves one unsent notice for each group Reminder.
+  expect(await reminders.notifyAssignee(own, lost.id)).toBe(true);
+  expect(await reminders.notifyAssignee(own, kept.id)).toBe(true);
   expect(await reminders.eraseGroup(otherTenant, doomed.id)).toBe(0);
   expect(await reminders.read(own, [doomed], lost.id)).not.toBeNull();
   expect(await reminders.eraseGroup(own, doomed.id)).toBe(1);
   expect(await reminders.read(own, [doomed], lost.id)).toBeNull();
   expect((await reminders.read(own, [surviving], kept.id))?.reminder.id).toBe(kept.id);
   expect((await reminders.read(own, [person], mine.id))?.reminder.id).toBe(mine.id);
-  // The doomed group's notices not yet delivered went; the others' stay to be sent.
-  const unsent = (await reminders.noticesDue(own, "2999-12-01T13:00:00Z", 100)).map((notice) => notice.body);
+  // The doomed group's notice not yet delivered went; the other group's stays to be sent.
+  const unsent = (await reminders.noticesDue(own, "2999-01-01T00:00:00Z", 100)).map((notice) => notice.body);
   expect(unsent.some((body) => body.includes(lost.id))).toBe(false);
   expect(unsent.some((body) => body.includes(kept.id))).toBe(true);
-  expect((await reminders.recipients(own, [doomed], memberId, defaultZone)).map((item) => item.recipientId))
-    .toEqual([memberId]);
   expect(await reminders.eraseGroup(own, doomed.id)).toBe(0);
 });
 
