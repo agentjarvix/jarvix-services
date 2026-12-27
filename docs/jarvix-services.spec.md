@@ -98,8 +98,8 @@ them.
 - The current Jarvix's ingester ends when production changes. Each of its loads becomes
   part of the service that owns the data, and still runs apart from the process that
   answers requests.
-- The current Jarvix serves people until Runtime's proofs pass. Then production changes all
-  at once.
+- The current Jarvix serves people until the new one is ready. Then production changes all at once,
+  without waiting for Runtime's proofs, as the user decided on 2026-12-27.
 - What we run stays on the same server as Runtime, with each service apart from the others and in an
   image of its own, so that one is updated or restarted without touching the rest. A service starts
   when an application uses it: cities, providers and reminders on the day production changes, and
