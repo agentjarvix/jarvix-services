@@ -89,13 +89,14 @@ async function save(
   overrides: Partial<ReminderContent> = {},
   where: ReminderScope = scope,
   name = "Lembretes",
+  createdAt = created,
 ): Promise<ReminderType>
 {
   const list = await reminders.listNamed(where, owner, name);
   return reminders.save(
     where,
     [owner],
-    Reminder.create(list.id, content(overrides), personId, created),
+    Reminder.create(list.id, content(overrides), personId, createdAt),
     recipients,
   );
 }
@@ -686,8 +687,21 @@ it("tells a daily summary the person's open Reminders due by that day or undated
   await reminders.noteCaller(own, { personId, groupId, groupMemberIds: [personId] }, defaultZone);
   const open = { alerts: [] };
   await save(person, { ...open, title: "Hoje", dueDate: "2999-10-05", dueTime: "09:00" }, own, "Casa");
-  await save(person, { ...open, title: "Sem data", dueDate: null, dueTime: null }, own, "Casa");
-  await save(person, { ...open, title: "x".repeat(300), dueDate: null, dueTime: null }, own, "Casa");
+  // The undated ones tie on everything but when they were made: the older comes first.
+  await save(
+    person,
+    { ...open, title: "Sem data", dueDate: null, dueTime: null },
+    own,
+    "Casa",
+    "2026-12-19T12:00:01.000Z",
+  );
+  await save(
+    person,
+    { ...open, title: "x".repeat(300), dueDate: null, dueTime: null },
+    own,
+    "Casa",
+    "2026-12-19T12:00:02.000Z",
+  );
   await save(person, { ...open, title: "Depois", dueDate: "2999-10-09", dueTime: null }, own, "Casa");
   await save(
     group,
