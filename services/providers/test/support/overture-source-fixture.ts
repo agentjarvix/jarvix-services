@@ -1,6 +1,5 @@
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { OvertureBoundary } from "../../src/application/overture/overture-source-contract.ts";
 
@@ -44,12 +43,13 @@ export const overtureFixtureCatalogUrl = "https://stac.overture.fixture/catalog.
 
 export const overtureFixtureRoots = ["home_service", "electronics_repair_shop", "architect", "welder"];
 
-/** The official explorer page, recorded from its real response. */
-const explorerPage = readFileSync(new URL("./overture-taxonomy-explorer.html", import.meta.url), "utf8");
-
-/** The taxonomy version the recorded page links. */
+/** The taxonomy version the explorer page links. */
 export const overtureFixtureTaxonomyVersion = "2026-10-21.0";
 const taxonomyVersion = overtureFixtureTaxonomyVersion;
+
+/** A minimal page written for the tests: it links the versioned CSV absolutely, on the labs host, as the real one does. */
+const explorerPage =
+  `<!doctype html><html><body><ul><li><a href=https://labs.overturemaps.org/web-tools/taxonomy-explorer/taxonomy/${taxonomyVersion}/taxonomy.csv>Taxonomy</a></li></ul></body></html>`;
 
 const taxonomyCsv =
   "taxonomy,primary,displayName,level,isBasic,basicCategory\nhome_service,home_service,Home Service,0,true,home_service\nhome_service > electrician,electrician,Electrician,1,true,electrician\nelectronics_repair_shop,electronics_repair_shop,Electronics repair,0,true,electronics_repair_shop\narchitect,architect,Architect,0,true,architect\nwelder,welder,Welder,0,true,welder\n";
@@ -185,7 +185,7 @@ export async function startOvertureSourceFixture(): Promise<OvertureSourceFixtur
     }
     if (path === "/guides/places/taxonomy-explorer/")
     {
-      // The page as the official site served it: its CSV is linked absolutely, on the labs host.
+      // The CSV is linked absolutely, on the labs host.
       response.end(explorerPage);
       return;
     }
