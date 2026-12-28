@@ -13,7 +13,6 @@ import {
 import { loadOvertureDivisions } from "../../infrastructure/overture/load-overture-divisions.ts";
 import { OvertureDivisionsSource } from "../../infrastructure/overture/overture-divisions-source.ts";
 import { captureOvertureIbgeBridge } from "../../infrastructure/overture/overture-ibge-bridge.ts";
-import { copyRegions, type RegionCopyResult } from "../../infrastructure/postgresql/catalog/copy-regions.ts";
 import { PostgreSqlCityBatches } from "../../infrastructure/postgresql/catalog/postgresql-city-batches.ts";
 import { PostgreSqlRegions } from "../../infrastructure/postgresql/catalog/postgresql-regions.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
@@ -106,21 +105,6 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       door.closeAllConnections();
     });
     await database.destroy();
-  }
-}
-
-/** Copies the regions from a previous catalog into this service's database. */
-export async function runCopyRegions(): Promise<RegionCopyResult>
-{
-  const source = new pg.Pool({ connectionString: requiredVariable("CITIES_COPY_SOURCE_DATABASE_URL") });
-  const target = new pg.Pool({ connectionString: requiredVariable("CITIES_DATABASE_URL") });
-  try
-  {
-    return await copyRegions(source, target);
-  }
-  finally
-  {
-    await Promise.all([source.end(), target.end()]);
   }
 }
 

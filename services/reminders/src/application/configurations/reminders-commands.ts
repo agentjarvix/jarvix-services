@@ -6,8 +6,6 @@ import pino from "pino";
 import { remindersMcpHttpServer } from "../../infrastructure/mcp/reminders-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlReminders } from "../../infrastructure/postgresql/reminder/postgresql-reminders.ts";
-import { copyReminders, type ReminderCopyResult } from "../../infrastructure/reminder-copy/copy-reminders.ts";
-import { assertCopyTargetDiffersFromSource } from "../../infrastructure/reminder-copy/copy-target-guard.ts";
 import {
   readReminderNoticeTargets,
   readWebhookInternalUrls,
@@ -124,34 +122,4 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
     await sleep(interval, undefined, { signal: shutdown }).catch(() => undefined);
   }
   await pool.end();
-}
-
-/**
- * Copies the Reminders and lists of a Jarvix that is still running into this service, for the application and the
- * tenant it is given. The source is only read. It never runs against production without its owner's approval; it can
- * run again, and then writes nothing that is already there. Run it with `dryRun` first: it counts and writes nothing.
- *
- * It refuses to start when the source and the target are the same database.
- */
-export async function runCopyReminders(dryRun: boolean): Promise<ReminderCopyResult>
-{
-  const sourceUrl = requiredVariable("REMINDERS_COPY_SOURCE_DATABASE_URL");
-  const targetUrl = requiredVariable("REMINDERS_DATABASE_URL");
-  assertCopyTargetDiffersFromSource(sourceUrl, targetUrl);
-  const logger = pino({ name: "reminders-copy", level: optionalVariable("LOG_LEVEL") ?? "info" });
-  const source = new pg.Pool({ connectionString: sourceUrl, max: 1 });
-  const target = new pg.Pool({ connectionString: targetUrl, max: 1 });
-  try
-  {
-    const result = await copyReminders(source, target, {
-      applicationId: requiredVariable("REMINDERS_COPY_APPLICATION_ID"),
-      tenantId: requiredVariable("REMINDERS_COPY_TENANT_ID"),
-    }, dryRun);
-    logger.info({ event: "reminders_copy_completed", ...result });
-    return result;
-  }
-  finally
-  {
-    await Promise.all([source.end(), target.end()]);
-  }
 }
