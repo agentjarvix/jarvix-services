@@ -21,7 +21,7 @@ The rules that all the services share, such as access and tenants, are in
 ## What it answers
 
 Copied from the current Jarvix. The number is the one of the
-[Parity list](../../jarvix-runtime/docs/parity.md).
+Parity list.
 
 - The cities that a name may mean: none, one or several. It never picks one by itself. The
   state and the country may be given to narrow it. (PROV-011)

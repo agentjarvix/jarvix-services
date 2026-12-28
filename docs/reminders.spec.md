@@ -24,7 +24,7 @@ The rules that all the services share, such as access and tenants, are in
 
 Everything below describes the current Jarvix, and is copied with its tests. Where it
 differs from what is decided above, what is above wins. The
-[Parity list](../../jarvix-runtime/docs/parity.md) has each rule and the test that proves it
+Parity list has each rule and the test that proves it
 here.
 
 Jarvix keeps the reminders and tasks of a Person and of their Groups: things to do,
@@ -32,7 +32,7 @@ buy, pick up or remember, with or without a date, once or recurring. A Person
 creates and manages them in conversation, by text, audio or photo. The model
 follows Apple Reminders, adapted to a conversation.
 
-[Follow-up](../../jarvix-capabilities/docs/follow-up.spec.md) owns delivering alerts. [Agent Assistance](../../jarvix-assistant/docs/product/agent-assistance.spec.md)
+[Follow-up](https://github.com/agentjarvix/jarvix-capabilities/blob/main/docs/follow-up.spec.md) owns delivering alerts. Agent Assistance
 owns conversation, groups and the Temporal context. A Reminder is not a Case; when a
 Reminder needs a provider or a resolution, Jarvix offers to open a Case for it. With
 the Person's yes, the Case is linked to the Reminder: the lists show the Reminder
@@ -58,7 +58,7 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
   tags, a priority (low, medium, high), a flag, subtasks, an assignee, a due date
   (a day, or a day and time), alerts and a recurrence.
 - **Alerts:** one or more, at a time or relative to the due date ("1 dia antes").
-  Each alert is a requested [Follow-up](../../jarvix-capabilities/docs/follow-up.spec.md). An alert fires in the
+  Each alert is a requested [Follow-up](https://github.com/agentjarvix/jarvix-capabilities/blob/main/docs/follow-up.spec.md). An alert fires in the
   timezone of the Person it reaches, so a Group Reminder fires in each member's
   timezone. An alert relative to a due date with no time fires at 9:00 on the
   computed day, unless the Person asks for another time.
@@ -90,7 +90,7 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
   for someone outside the Group, as in "lembra o Heitor de mandar o contrato
   sexta", stays on the requester's list, and at its time Jarvix writes to that
   person on the requester's behalf, as a
-  [Delegated Conversation](../../jarvix-capabilities/docs/delegated-conversations.spec.md). The requester is not told
+  [Delegated Conversation](https://github.com/agentjarvix/jarvix-capabilities/blob/main/docs/delegated-conversations.spec.md). The requester is not told
   beforehand; only the result is sent, to the Group for a Group list and
   privately otherwise. It doesn't insist, and the other person doesn't
   see the name of the list. It is for someone that the application already knows, or for a telephone

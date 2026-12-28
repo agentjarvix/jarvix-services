@@ -41,7 +41,7 @@ Which city a name refers to, and the borders of each city, come from
 
 Everything below describes the current Jarvix, and is copied with its tests. Where it
 differs from what is decided above, what is above wins. The
-[Parity list](../../jarvix-runtime/docs/parity.md) has each rule and the test that proves it
+Parity list has each rule and the test that proves it
 here.
 
 Given a problem, a relevant region, explicit constraints and authorized
@@ -50,8 +50,8 @@ catalog, inspects the source-backed information returned and explains material
 uncertainty. Informal wording and symptoms work without the person knowing a
 classification code or exact service label.
 
-[VISION](../../jarvix-assistant/docs/VISION.md) §6 and §9 own the Provider idea, and the
-[Foundation](../../jarvix-assistant/docs/engineering/jarvix-foundation.spec.md) owns the
+VISION §6 and §9 own the Provider idea, and the
+Foundation owns the
 runtime of the current Jarvix. The contract is implemented there in `sdks/typescript/ts-sdk`
 (`ProviderSearchCriteria`, `ProviderSearchRequest`, `ProviderSearchHit`,
 `ProviderSearchResult` and the Provider repository).
@@ -97,7 +97,7 @@ runtime of the current Jarvix. The contract is implemented there in `sdks/typesc
 - Every source runs to completion; none is cut short to make the search faster.
   A technical timeout only protects against a source that hangs or is down. Its
   value is technical, owned by the
-  [Foundation](../../jarvix-assistant/docs/engineering/jarvix-foundation.spec.md), and generous enough not
+  Foundation, and generous enough not
   to cut a normal read. A source that times out is a failure of that source, never
   a report that it has no Provider, and the search continues with the others.
 
@@ -211,7 +211,7 @@ Hits are ordered by:
   aggregated signal: counts for and against, never who made them.
 - A short history weighs little. A bad history lowers a Provider but never
   excludes it; only avoidance and a business recorded as closed or a number
-  recorded as not the Provider's ([Provider Contact](../../jarvix-assistant/docs/product/provider-contact.spec.md))
+  recorded as not the Provider's (Provider Contact)
   do. A company whose registration in the Receita is not active stays in the catalog and out of
   the search, as in the current Jarvix.
 - This order ranks the catalog. Candidates from live sources, Google Places and
@@ -219,7 +219,7 @@ Hits are ordered by:
   stars; there is no single numeric scale across sources. A candidate found in
   more than one source appears once, by phone. The Agent weighs the whole set
   when choosing whom to contact.
-- The [Foundation](../../jarvix-assistant/docs/engineering/jarvix-foundation.spec.md) owns the canonical
+- The Foundation owns the canonical
   sources of these signals and their authorized reads.
 
 ### What the user sees
@@ -228,7 +228,7 @@ Hits are ordered by:
   show the person a Provider's number when useful, without an explicit request.
   The model selects the contact by reference and code inserts the exact value
   from the source, under the
-  [Foundation AI contract rules](../../jarvix-assistant/docs/engineering/jarvix-foundation.spec.md#ai).
+  Foundation AI contract rules.
 - Everything Jarvix says about the search, including progress notices, results,
   contact labels and the neighboring-cities question, is in the conversation's
   language. Contact values still come from the source.
@@ -236,7 +236,7 @@ Hits are ordered by:
 ### Progress
 
 The search itself is not reported while it runs
-([Agent Assistance](../../jarvix-assistant/docs/product/agent-assistance.spec.md#feedback-and-progress)). The person
+(Agent Assistance). The person
 hears only what is a milestone or a decision point: the result when it matters to
 the Case, or the question about searching the neighboring cities, sent at once.
 Messages go where the Case's answer goes: the Group when the request came from the
@@ -359,7 +359,7 @@ contacted. Places is not ingested. It is searched on demand.
 
 Every search also consults the web, with Tavily, within its own free monthly usage. How a
 page is searched and opened is the same as in
-[Web Search](../../jarvix-capabilities/docs/web-search.spec.md).
+[Web Search](https://github.com/agentjarvix/jarvix-capabilities/blob/main/docs/web-search.spec.md).
 
 - **What a candidate needs:** for each Provider candidate, its name, phone, the page URL
   where it was found and a short description of the service that page shows. The
@@ -566,7 +566,7 @@ base never join records.
   from `YYYY-MM`. The content hash covers normalized mapped facts, excluding Jarvix
   identity and execution timestamps.
 - Promotion to an operational `contact` requires an address established as WhatsApp and is
-  owned by the [Foundation channel contract](../../jarvix-assistant/docs/engineering/jarvix-foundation.spec.md#channels);
+  owned by the Foundation channel contract;
   this import creates neither WhatsApp candidates nor Contacts.
 
 ### Pipeline contract
@@ -664,7 +664,7 @@ idempotently retryable.
   refusals. Raw rows, phone or email values, credentials and full Elasticsearch
   bodies are never logged.
 
-[Provider Data Sources Research](../../jarvix-assistant/docs/research/provider-data-sources.research.md#5-cnpj-sources)
+Provider Data Sources Research
 holds the evidence about the external source.
 
 ## Search scenarios
@@ -840,7 +840,7 @@ the next decision.
 ## Non-goals
 
 Contacting, reserving or resolving, owned by
-[Provider Contact](../../jarvix-assistant/docs/product/provider-contact.spec.md); new
+Provider Contact; new
 ingestion sources; Staff routing; new tables, indexes, taxonomy or embeddings; a geocoder or
 postal-code lookup; exhaustive-absence claims.
 
@@ -860,5 +860,5 @@ postal-code lookup; exhaustive-absence claims.
 - [Changelog](https://docs.overturemaps.org/gers/changelog/)
 - [Mutable GERS registry](https://docs.overturemaps.org/gers/registry/)
 
-[Provider Data Sources Research](../../jarvix-assistant/docs/research/provider-data-sources.research.md)
+Provider Data Sources Research
 records source samples and the entity-resolution investigation.
