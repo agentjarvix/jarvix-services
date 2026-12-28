@@ -24,11 +24,14 @@ const SavedSchema = z.looseObject({
   reminder: z.looseObject({ id: z.uuid() }).optional(),
 });
 const FoundSchema = z.looseObject({ reminders: z.array(z.looseObject({ id: z.uuid(), title: z.string() })) });
+const LinkedSchema = z.looseObject({ status: z.string() });
+const WorkCompletedSchema = z.looseObject({ completed: z.array(z.uuid()) });
 const CompletedSchema = z.looseObject({ completed: z.boolean() });
 
 let environment: DatabaseEnvironment;
 let database: Kysely<DB>;
 let store: PostgreSqlReminders;
+let owner: pg.Pool;
 let url: URL;
 let close: () => Promise<void>;
 
@@ -46,6 +49,7 @@ beforeAll(async () =>
     }),
     plugins: [new CamelCasePlugin()],
   });
+  owner = new pg.Pool({ connectionString: environment.connectionUrl("reminders_owner") });
   store = new PostgreSqlReminders(database);
   const server = remindersMcpHttpServer({
     verify,
@@ -65,6 +69,7 @@ beforeAll(async () =>
 afterAll(async () =>
 {
   await close();
+  await owner.end();
   await database.destroy();
   await environment.stop();
 }, 300000);
@@ -74,11 +79,12 @@ async function tool<Schema extends z.ZodType>(
   name: string,
   input: Record<string, unknown>,
   schema: Schema,
+  surface: "MODEL" | "APPLICATION" = "MODEL",
 ): Promise<z.infer<Schema>>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
-    new StreamableHTTPClientTransport(url, {
+    new StreamableHTTPClientTransport(surface === "APPLICATION" ? new URL("/mcp/application", url) : url, {
       requestInit: {
         headers: {
           authorization: "Bearer access-of-app",
@@ -135,4 +141,59 @@ it("keeps what save_reminder wrote, shows it to its tenant only, notifies it onc
     completed: true,
   });
   expect((await tool(tenant, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders).toEqual([]);
+});
+
+interface TotalRow
+{
+  readonly total: string;
+}
+
+it("completes the Reminder linked to the work that resolved, with its alert row, and leaves one saved in a conversation open with its row, for this work and for another", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const alerts = [{ kind: "AT", at: "2999-01-05T09:00" }];
+  const linked = await tool(
+    tenant,
+    "save_reminder",
+    { newListName: "Casa", title: "Do the work", alerts },
+    SavedSchema,
+  );
+  const plain = await tool(
+    tenant,
+    "save_reminder",
+    { newListName: "Casa", title: "Beber água", alerts },
+    SavedSchema,
+  );
+  const linkedId = linked.reminder?.id ?? "";
+  const plainId = plain.reminder?.id ?? "";
+  const work = randomUUID();
+  await tool(
+    tenant,
+    "link_work_reminder",
+    { reminderId: linkedId, caseId: work },
+    LinkedSchema,
+    "APPLICATION",
+  );
+  const rows = async (reminderId: string): Promise<number> =>
+    Number(
+      (await owner.query<TotalRow>("SELECT count(*) AS total FROM reminder_alert WHERE reminder_id = $1", [
+        reminderId,
+      ])).rows[0]?.total,
+    );
+  const open = async (): Promise<readonly string[]> =>
+    (await tool(tenant, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders.map((item) => item.id)
+      .sort();
+  const resolve = (caseId: string) =>
+    tool(tenant, "complete_work_reminders", { reminderId: null, caseId }, WorkCompletedSchema, "APPLICATION");
+  expect([await rows(linkedId), await rows(plainId)]).toEqual([1, 1]);
+
+  // A work that is neither Reminder's changes nothing.
+  expect((await resolve(randomUUID())).completed).toEqual([]);
+  expect(await open()).toEqual([linkedId, plainId].sort());
+  expect([await rows(linkedId), await rows(plainId)]).toEqual([1, 1]);
+
+  // The work the one Reminder was linked to completes it and its row, and only it.
+  expect((await resolve(work)).completed).toEqual([linkedId]);
+  expect(await open()).toEqual([plainId]);
+  expect([await rows(linkedId), await rows(plainId)]).toEqual([0, 1]);
 });

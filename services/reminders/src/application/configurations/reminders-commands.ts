@@ -116,7 +116,7 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
         );
       },
     );
-    logger.debug({ scopes: result.scopes }, "sweep pass");
+    logger.info({ scopes: result.scopes }, "sweep pass");
     if (result.notified > 0 || result.sent > 0)
     {
       logger.info({ notified: result.notified, sent: result.sent }, "swept");
