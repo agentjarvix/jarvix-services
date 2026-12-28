@@ -116,7 +116,11 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
         );
       },
     );
-    if (result.scopes > 0) logger.info(result, "swept");
+    logger.debug({ scopes: result.scopes }, "sweep pass");
+    if (result.notified > 0 || result.sent > 0)
+    {
+      logger.info({ notified: result.notified, sent: result.sent }, "swept");
+    }
     await sleep(interval, undefined, { signal: shutdown }).catch(() => undefined);
   }
   await pool.end();
