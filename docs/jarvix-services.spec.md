@@ -47,8 +47,8 @@ them.
   time has come, it tells the application, and the application asks Runtime to talk to the
   person. The notice is signed and repeated in the same format as Runtime's, and goes only to
   the addresses that Runtime's may go to: public ones through HTTPS, and the exact internal ones
-  that whoever runs the server listed. So a service works for any application, even one that does not use Runtime, and never speaks on behalf
-  of a customer by itself.
+  that whoever runs the server listed. So a service works for any application, even one that
+  does not use Runtime, and never speaks on behalf of a customer by itself.
 - A file, such as a receipt or a spreadsheet, goes between Runtime and a service without its
   content passing through the model, in both directions. For now, only in a conversation.
 - For now, services have no screens, only MCP. One may have screens later, and an
