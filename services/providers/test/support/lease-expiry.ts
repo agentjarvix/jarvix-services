@@ -9,7 +9,7 @@ interface DatabaseClock
 
 /**
  * Waits until a run lease has lapsed. The lease expires by the database clock, which the test host's clock only
- * approximates (a devbox database runs about a tenth of a second behind this host), so the wait asks the database.
+ * approximates (a remote test database runs about a tenth of a second behind this host), so the wait asks the database.
  */
 export async function waitForLeaseExpiry(databaseUrl: string, leaseExpiresAt: number): Promise<void>
 {

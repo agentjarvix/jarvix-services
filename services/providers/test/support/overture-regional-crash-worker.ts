@@ -1,7 +1,7 @@
 import { PostgresStore } from "@mastra/pg";
 import { crashAdmission, createOvertureCrashFixture } from "./overture-regional-crash-fixture.ts";
 
-/** The parent test's database on the shared devbox PostgreSQL. */
+/** The parent test's database on the shared test PostgreSQL. */
 const connectionString = process.argv[2];
 const hold = process.argv[3];
 if (connectionString === undefined || (hold !== "before-confirmation" && hold !== "after-confirmation"))

@@ -1,4 +1,4 @@
-/** The suites share the devbox Elasticsearch; one helper serves the agent, the ingester and the SDK. */
+/** The suites share the test Elasticsearch; one helper serves the agent, the ingester and the SDK. */
 export {
   type ElasticsearchEnvironment,
   isElasticsearchReady,

@@ -1,17 +1,34 @@
-# Jarvix services
-
-<p>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-111110"></a>
-  <a href="https://agentjarvix.com/en/docs/"><img alt="Docs" src="https://img.shields.io/badge/docs-agentjarvix.com-111110"></a>
-  <a href="https://github.com/agentjarvix/community"><img alt="Community" src="https://img.shields.io/badge/community-GitHub-111110"></a>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentjarvix/jarvix-services/main/assets/jarvix-logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/agentjarvix/jarvix-services/main/assets/jarvix-logo-light.svg" alt="jarvix" height="56">
+  </picture>
 </p>
 
-**The functional services of Jarvix, the AI agent runtime that gets things done with people** on WhatsApp, Telegram,
-Teams, Slack and Discord. Reminders, providers, the cities of the world and finances: each one a small service with its
-own data, tests, version and deploy, that the agent calls over MCP.
+<h1 align="center">Jarvix Services</h1>
 
-[Docs](https://agentjarvix.com/en/docs/) · [Quickstart](https://agentjarvix.com/en/docs/quickstart/) ·
-[Jarvix for developers](https://agentjarvix.com/en/developers/) · [Community](https://github.com/agentjarvix/community)
+<p align="center">
+  <strong>What an AI agent remembers, finds and counts</strong><br>
+  Reminders, service providers, the cities of the world and finances, as MCP services for Jarvix on WhatsApp, Telegram, Teams, Slack and Discord.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111110" alt="License: Apache-2.0"></a>
+  <a href="https://agentjarvix.com/en/docs/services-overview/"><img src="https://img.shields.io/badge/docs-agentjarvix.com-111110" alt="Docs"></a>
+  <a href="https://github.com/agentjarvix/community"><img src="https://img.shields.io/badge/community-GitHub-111110" alt="Community"></a>
+</p>
+
+<p align="center">
+  <a href="https://agentjarvix.com/en/docs/services-overview/">How services work</a> ·
+  <a href="https://agentjarvix.com/en/docs/mcp/">MCP</a> ·
+  <a href="https://agentjarvix.com/en/services/">Jarvix Services</a> ·
+  <a href="https://github.com/agentjarvix/community">Community</a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentjarvix/jarvix-services/main/assets/diagram-dark.png">
+  <img src="https://raw.githubusercontent.com/agentjarvix/jarvix-services/main/assets/diagram-light.png" alt="Four services, one MCP server each, each keeping its own data apart for every tenant: Reminders keeps lists and reminders of people and groups, with due dates, alerts, recurrence, subtasks and assignees (PostgreSQL); Providers finds service providers by service and place, with each one's contact and the community's recommendations (PostgreSQL and Elasticsearch); Cities of the world looks up countries, states and cities by name, border and point (PostgreSQL); Finances keeps cashbooks, accounts, transactions, installments, bills, receipts and the month's summary (PostgreSQL and S3)." width="100%">
+</picture>
 
 ---
 
@@ -56,8 +73,6 @@ they need a running Docker. The unit projects (`reminders-unit`, `finances-unit`
 
 - **Overture Maps.** `providers` and `cities-of-world` load Overture Maps data, under the license Overture publishes for
   each theme. Check it before you redistribute what you load.
-- **Google Places.** `providers` can search Google Places with **your own** API key. Using it is under Google's terms for
-  that API, and it is off when no key is set. Stay within what those terms allow for storing and showing place data.
 - **IBGE.** `cities-of-world` uses the public IBGE municipality tables for Brazil.
 
 ## Get help and contribute

@@ -173,7 +173,7 @@ async function migrate(administrator: URL, database: string, password: string): 
         cause: error,
       });
     });
-  // The exited one-shot container would otherwise stay on the devbox until the shared Ryuk session ends.
+  // The exited one-shot container would otherwise stay on the Docker host until the shared Ryuk session ends.
   await migration.stop();
 }
 

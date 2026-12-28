@@ -128,7 +128,7 @@ export async function startElasticsearchEnvironment(): Promise<ElasticsearchEnvi
   const indexPrefix = `jxt-${randomBytes(4).toString("hex")}-`;
   const secure = elasticsearch.url.protocol === "https:";
   const forward = secure ? https.request : http.request;
-  // A reused keep-alive socket the devbox closed resets the request in flight ("socket hang up" on a reused
+  // A reused keep-alive socket the Docker host closed resets the request in flight ("socket hang up" on a reused
   // socket), which the client sees as "other side closed": every forwarded request gets its own connection.
   const agent = secure ? new https.Agent({ keepAlive: false }) : new http.Agent({ keepAlive: false });
   const server = http.createServer((incoming, outgoing) =>

@@ -2,11 +2,11 @@ import pg from "pg";
 import { createOvertureRealWriterFixture } from "./overture-real-writer-fixture.ts";
 import { crashInput } from "./overture-regional-crash-fixture.ts";
 
-/** The parent test's database on the shared devbox PostgreSQL. */
+/** The parent test's database on the shared test PostgreSQL. */
 const connectionString = process.argv[2];
 const schema = process.argv[3];
 const phase = process.argv[4];
-/** The parent test's endpoint and index prefix on the shared devbox Elasticsearch. */
+/** The parent test's endpoint and index prefix on the shared test Elasticsearch. */
 const node = process.argv[5];
 const indexPrefix = process.argv[6];
 if (
