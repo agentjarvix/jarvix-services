@@ -1,0 +1,259 @@
+import { type Kysely, sql } from "kysely";
+import type {
+  PassageHit,
+  PassageNeighbour,
+  PassageParent,
+  PassageRead,
+} from "../../../domain/entities/passage.ts";
+import { sourceLanguages } from "../../../domain/entities/passage.ts";
+import type {
+  IKnowledgeRepository,
+  KnowledgeScope,
+  SavedVersion,
+  SourceToAdd,
+  VersionToSave,
+} from "../../../domain/repositories/i-knowledge-repository.ts";
+import { parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
+import type { DB } from "../generated/database.ts";
+import { inScope } from "../tenant-transaction.ts";
+
+/** The most a passage's text carries in a search or beside another passage: the rest is read by its key. */
+export const searchTextLimit = 2400;
+/** The most a passage's text carries when it is read by its key. */
+export const readTextLimit = 12000;
+/** How many headings above a passage a read follows. */
+const maximumParentDepth = 12;
+
+/** The text configuration of each language: the same ones the generated column of a passage is built with. */
+const configurations: Readonly<Record<string, string>> = {
+  portuguese: "portuguese_unaccent",
+  english: "english_unaccent",
+  simple: "simple_unaccent",
+};
+
+interface PassageRow
+{
+  readonly documentId: string;
+  readonly path: string;
+  readonly parentPath: string | null;
+  readonly ordinal: number;
+  readonly versionId: string;
+  readonly heading: string | null;
+  readonly text: string;
+  readonly scanned: boolean;
+  readonly address: string;
+  readonly version: number;
+}
+
+/** A text cut to a limit, and whether it was cut. */
+interface CutText
+{
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+/** A row with the rank the search gave it. */
+interface RankedRow extends PassageRow
+{
+  readonly rank: number;
+}
+
+interface RankedPassage
+{
+  readonly rank: number;
+  readonly row: PassageRow;
+}
+
+interface ParentRow
+{
+  readonly heading: string | null;
+  readonly parentPath: string | null;
+}
+
+function cut(text: string, limit: number): CutText
+{
+  if (text.length <= limit) return { text, truncated: false };
+  const end = text.lastIndexOf(" ", limit);
+  return { text: text.slice(0, end > limit / 2 ? end : limit).trimEnd(), truncated: true };
+}
+
+function hitOf(row: PassageRow, limit: number): PassageHit
+{
+  const { text, truncated } = cut(row.text, limit);
+  return {
+    key: passageKey(row.documentId, row.path),
+    address: row.address,
+    version: row.version,
+    heading: row.heading,
+    text,
+    truncated,
+    scanned: row.scanned,
+  };
+}
+
+function neighbourOf(row: PassageRow | undefined): PassageNeighbour | null
+{
+  if (row === undefined) return null;
+  const { text, truncated } = cut(row.text, searchTextLimit);
+  return { key: passageKey(row.documentId, row.path), heading: row.heading, text, truncated };
+}
+
+/** The Knowledge Base in PostgreSQL: every call runs in one transaction that names its tenant, so row-level security holds. */
+export class PostgreSqlKnowledge implements IKnowledgeRepository
+{
+  constructor(private readonly database: Kysely<DB>)
+  {}
+
+  public search(scope: KnowledgeScope, question: string, limit: number): Promise<readonly PassageHit[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const present = await transaction.selectFrom("source").select("language").distinct().execute();
+      const hits: RankedPassage[] = [];
+      for (const { language } of present)
+      {
+        const configuration = configurations[language];
+        if (configuration === undefined || !sourceLanguages.some((known) => known === language)) continue;
+        // A question is words, and a passage that has some of them answers it: the words are joined by "or", and the
+        // rank puts first the passages that have the most of them. Stop words fall away in the language's configuration.
+        const query = sql`replace(plainto_tsquery(${
+          sql.lit("services_knowledge." + configuration)
+        }::regconfig, ${question})::text, '&', '|')::tsquery`;
+        const rows = await sql<RankedRow>`
+          SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
+            d.address, v.number AS version, ts_rank_cd(p.tsv, ${query}) AS rank
+          FROM passage p
+          JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
+          JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
+          WHERE p.language = ${language} AND p.tsv @@ ${query}
+          ORDER BY rank DESC, p.document_id, p.ordinal
+          LIMIT ${limit}`.execute(transaction);
+        for (const row of rows.rows) hits.push({ rank: row.rank, row });
+      }
+      hits.sort((first, second) => second.rank - first.rank);
+      return hits.slice(0, limit).map(({ row }) => hitOf(row, searchTextLimit));
+    });
+  }
+
+  public read(scope: KnowledgeScope, key: string): Promise<PassageRead | null>
+  {
+    const parsed = parsePassageKey(key);
+    if (parsed === null) return Promise.resolve(null);
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const found = await sql<PassageRow>`
+        SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
+          d.address, v.number AS version
+        FROM passage p
+        JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
+        JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
+        WHERE p.document_id = ${parsed.documentId} AND p.path = ${parsed.path}`.execute(transaction);
+      const row = found.rows[0];
+      if (row === undefined) return null;
+      const parents: PassageParent[] = [];
+      let parentPath = row.parentPath;
+      while (parentPath !== null && parents.length < maximumParentDepth)
+      {
+        const parent = await sql<ParentRow>`
+          SELECT heading, parent_path FROM passage WHERE version_id = ${row.versionId} AND path = ${parentPath}`
+          .execute(transaction);
+        const above = parent.rows[0];
+        if (above === undefined) break;
+        parents.unshift({ key: passageKey(row.documentId, parentPath), heading: above.heading });
+        parentPath = above.parentPath;
+      }
+      const around = await sql<PassageRow>`
+        SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
+          d.address, v.number AS version
+        FROM passage p
+        JOIN document_version v ON v.id = p.version_id
+        JOIN document d ON d.id = p.document_id
+        WHERE p.version_id = ${row.versionId} AND p.ordinal IN (${row.ordinal - 1}, ${row.ordinal + 1})`
+        .execute(transaction);
+      return {
+        ...hitOf(row, readTextLimit),
+        parents,
+        previous: neighbourOf(around.rows.find((neighbour) => neighbour.ordinal === row.ordinal - 1)),
+        next: neighbourOf(around.rows.find((neighbour) => neighbour.ordinal === row.ordinal + 1)),
+      };
+    });
+  }
+
+  public addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const inserted = await transaction.insertInto("source").values({
+        kind: source.kind,
+        address: source.address,
+        language: source.language,
+        ...(source.checkIntervalSeconds === undefined
+          ? {}
+          : { checkIntervalSeconds: source.checkIntervalSeconds }),
+        saidById: source.saidById ?? null,
+      }).returning("id").executeTakeFirstOrThrow();
+      return inserted.id;
+    });
+  }
+
+  public saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const source = await transaction.selectFrom("source").select("language").where(
+        "id",
+        "=",
+        version.sourceId,
+      )
+        .executeTakeFirstOrThrow();
+      const existing = await transaction.selectFrom("document").select("id")
+        .where("sourceId", "=", version.sourceId).where("address", "=", version.address).executeTakeFirst();
+      const documentId = existing?.id ?? (await transaction.insertInto("document").values({
+        sourceId: version.sourceId,
+        address: version.address,
+        title: version.title,
+      }).returning("id").executeTakeFirstOrThrow()).id;
+      await transaction.updateTable("document").set({ removedAt: null, title: version.title })
+        .where("id", "=", documentId).execute();
+      const open = await transaction.selectFrom("documentVersion").select(["id", "number", "textHash"])
+        .where("documentId", "=", documentId).where("closedAt", "is", null).executeTakeFirst();
+      if (open?.textHash === version.textHash)
+      {
+        return { documentId, versionId: open.id, version: open.number, changed: false };
+      }
+      if (open !== undefined)
+      {
+        await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where(
+          "id",
+          "=",
+          open.id,
+        )
+          .execute();
+      }
+      const number = (open?.number ?? 0) + 1;
+      const saved = await transaction.insertInto("documentVersion").values({
+        documentId,
+        number,
+        textHash: version.textHash,
+        scanned: version.scanned,
+      }).returning("id").executeTakeFirstOrThrow();
+      let ordinal = 0;
+      for (const passage of version.passages)
+      {
+        await transaction.insertInto("passage").values({
+          versionId: saved.id,
+          documentId,
+          path: passage.path,
+          parentPath: passage.parentPath,
+          ordinal,
+          heading: passage.heading,
+          language: source.language,
+          text: passage.text,
+          scanned: passage.scanned,
+        }).execute();
+        ordinal += 1;
+      }
+      return { documentId, versionId: saved.id, version: number, changed: true };
+    });
+  }
+}

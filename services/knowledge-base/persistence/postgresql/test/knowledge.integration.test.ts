@@ -1,0 +1,316 @@
+import { AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
+import type {
+  KnowledgeScope,
+  PassageToSave,
+  SavedVersion,
+} from "../../../src/domain/repositories/i-knowledge-repository.ts";
+import { knowledgeMcpHttpServer } from "../../../src/infrastructure/mcp/knowledge-mcp-server.ts";
+import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
+import {
+  PostgreSqlKnowledge,
+  searchTextLimit,
+} from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
+
+/** The Knowledge Base on its real store: what it keeps, what a search finds, and who sees it. Every document is made up. */
+const applicationId = `app-${randomUUID()}`;
+const PassageSchema = z.looseObject({
+  key: z.string(),
+  text: z.string(),
+  version: z.int(),
+  truncated: z.boolean(),
+});
+const SearchSchema = z.looseObject({ passages: z.array(PassageSchema) });
+const ReadSchema = z.looseObject({
+  found: z.boolean(),
+  passage: PassageSchema.nullable(),
+  parents: z.array(z.looseObject({ heading: z.string().nullable() })),
+  previous: z.looseObject({ key: z.string() }).nullable(),
+  next: z.looseObject({ key: z.string() }).nullable(),
+});
+
+interface SourceRow
+{
+  readonly source_id: string;
+}
+
+interface VersionRow
+{
+  readonly number: number;
+  readonly closed: boolean;
+}
+
+let environment: DatabaseEnvironment;
+let database: Kysely<DB>;
+let store: PostgreSqlKnowledge;
+let url: URL;
+let close: () => Promise<void>;
+let application: pg.Pool;
+let owner: pg.Pool;
+
+const verify: AccessVerifier = (access) =>
+  access === "access-of-app"
+    ? Promise.resolve(applicationId)
+    : Promise.reject(new AccessRefused("signature"));
+
+beforeAll(async () =>
+{
+  environment = await startDatabaseEnvironment();
+  application = new pg.Pool({ connectionString: environment.connectionUrl("knowledge") });
+  owner = new pg.Pool({ connectionString: environment.connectionUrl("knowledge_owner") });
+  database = new Kysely<DB>({
+    dialect: new PostgresDialect({ pool: application }),
+    plugins: [new CamelCasePlugin()],
+  });
+  store = new PostgreSqlKnowledge(database);
+  const server = knowledgeMcpHttpServer({
+    verify,
+    trustedClients: new Set(),
+    log: () => undefined,
+    knowledge: store,
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  url = new URL(`http://127.0.0.1:${String(address.port)}/mcp`);
+  close = () => new Promise((resolve) => server.close(() => resolve()));
+}, 300000);
+
+afterAll(async () =>
+{
+  await close();
+  await database.destroy();
+  await owner.end();
+  await environment.stop();
+}, 300000);
+
+function scopeOf(tenantId: string): KnowledgeScope
+{
+  return { applicationId, tenantId };
+}
+
+async function tool<Schema extends z.ZodType>(
+  tenant: string,
+  name: string,
+  input: Record<string, unknown>,
+  schema: Schema,
+): Promise<z.infer<Schema>>
+{
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": tenant } },
+    }),
+  );
+  try
+  {
+    return schema.parse((await client.callTool({ name, arguments: input })).structuredContent);
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+const municipalCode: readonly PassageToSave[] = [
+  {
+    path: "cap-1",
+    parentPath: null,
+    heading: "Capítulo I: dos serviços",
+    text: "Dos serviços ao cidadão.",
+    scanned: false,
+  },
+  {
+    path: "cap-1/art-1",
+    parentPath: "cap-1",
+    heading: "Art. 1º",
+    text: "A certidão de nascimento é emitida pelo cartório, mediante apresentação de documento com foto.",
+    scanned: false,
+  },
+  {
+    path: "cap-1/art-2",
+    parentPath: "cap-1",
+    heading: "Art. 2º",
+    text: "A coleta de lixo reciclável acontece às terças e quintas, em todos os bairros.",
+    scanned: false,
+  },
+  {
+    path: "cap-1/art-3",
+    parentPath: "cap-1",
+    heading: "Art. 3º",
+    text: "O alvará de funcionamento deve ser renovado todos os anos.",
+    scanned: true,
+  },
+];
+
+async function keep(
+  scope: KnowledgeScope,
+  language: "portuguese" | "english",
+  address: string,
+  textHash: string,
+  passages: readonly PassageToSave[],
+): Promise<SavedVersion>
+{
+  const sourceId = await store.addSource(scope, { kind: "SITE", address, language });
+  return store.saveVersion(scope, { sourceId, address, title: null, textHash, scanned: false, passages });
+}
+
+it("finds a text with accents by a question without them, and the other way round", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  await keep(scopeOf(tenant), "portuguese", "https://example.test/codigo", "h1", municipalCode);
+  const withoutAccents = await tool(tenant, "search", { question: "certidao de nascimento" }, SearchSchema);
+  expect(withoutAccents.passages[0]?.text).toContain("certidão de nascimento");
+  const withAccents = await tool(
+    tenant,
+    "search",
+    { question: "Quando é a coleta de lixo reciclável?" },
+    SearchSchema,
+  );
+  expect(withAccents.passages[0]?.text).toContain("coleta de lixo");
+  // The text without accents is found by a question with them as well.
+  await keep(scopeOf(tenant), "portuguese", "https://example.test/avisos", "h2", [
+    {
+      path: "aviso",
+      parentPath: null,
+      heading: null,
+      text: "Matricula escolar aberta ate sexta.",
+      scanned: false,
+    },
+  ]);
+  const accentedQuestion = await tool(tenant, "search", { question: "matrícula escolar" }, SearchSchema);
+  expect(accentedQuestion.passages[0]?.text).toContain("Matricula escolar");
+});
+
+it("finds a text by the language of its source", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  await keep(scopeOf(tenant), "english", "https://example.test/shop", "h1", [
+    {
+      path: "returns",
+      parentPath: null,
+      heading: "Returns",
+      text: "Items may be returned within thirty days.",
+      scanned: false,
+    },
+  ]);
+  const found = await tool(tenant, "search", { question: "can I return an item" }, SearchSchema);
+  expect(found.passages[0]?.text).toContain("returned within thirty days");
+});
+
+it("shows a tenant its own documents only, in a search and in a read", async () =>
+{
+  const mine = `tenant-${randomUUID()}`;
+  const other = `tenant-${randomUUID()}`;
+  const saved = await keep(scopeOf(mine), "portuguese", "https://example.test/codigo", "h1", municipalCode);
+  const key = `d_${saved.documentId}/cap-1/art-2`;
+  expect((await tool(mine, "search", { question: "coleta de lixo" }, SearchSchema)).passages).toHaveLength(1);
+  expect((await tool(other, "search", { question: "coleta de lixo" }, SearchSchema)).passages).toHaveLength(
+    0,
+  );
+  expect((await tool(other, "read", { key }, ReadSchema)).found).toBe(false);
+  expect((await tool(mine, "read", { key }, ReadSchema)).found).toBe(true);
+  // The login of the service sees nothing when a call names no tenant.
+  const unscoped = await application.query("SELECT count(*)::int AS count FROM passage");
+  expect(unscoped.rows[0]).toEqual({ count: 0 });
+});
+
+it("answers with the version in force only, keeps the key through a new version and never makes one from the same text", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const first = await keep(scopeOf(tenant), "portuguese", "https://example.test/codigo", "h1", municipalCode);
+  expect(first).toMatchObject({ version: 1, changed: true });
+  const source = await owner.query<SourceRow>("SELECT source_id FROM document WHERE id = $1", [
+    first.documentId,
+  ]);
+  const sourceId = source.rows[0]?.source_id;
+  if (sourceId === undefined) throw new Error("The document has no source");
+  const same = await store.saveVersion(scopeOf(tenant), {
+    sourceId,
+    address: "https://example.test/codigo",
+    title: null,
+    textHash: "h1",
+    scanned: false,
+    passages: municipalCode,
+  });
+  expect(same).toMatchObject({ version: 1, changed: false });
+  const changedPassages = municipalCode.map((passage) =>
+    passage.path === "cap-1/art-2"
+      ? { ...passage, text: "A coleta de lixo reciclável acontece às segundas e sextas." }
+      : passage
+  );
+  const second = await store.saveVersion(scopeOf(tenant), {
+    sourceId,
+    address: "https://example.test/codigo",
+    title: null,
+    textHash: "h2",
+    scanned: false,
+    passages: changedPassages,
+  });
+  expect(second).toMatchObject({ documentId: first.documentId, version: 2, changed: true });
+  const found = await tool(tenant, "search", { question: "coleta de lixo reciclavel" }, SearchSchema);
+  expect(found.passages).toHaveLength(1);
+  expect(found.passages[0]).toMatchObject({ version: 2, key: `d_${first.documentId}/cap-1/art-2` });
+  expect(found.passages[0]?.text).toContain("segundas e sextas");
+  // The old version is kept, and no longer answers.
+  const versions = await owner.query<VersionRow>(
+    "SELECT number, closed_at IS NOT NULL AS closed FROM document_version WHERE document_id = $1 ORDER BY number",
+    [first.documentId],
+  );
+  expect(versions.rows).toEqual([{ number: 1, closed: true }, { number: 2, closed: false }]);
+});
+
+it("reads a passage with the headings above it and one neighbour on each side", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const saved = await keep(scopeOf(tenant), "portuguese", "https://example.test/codigo", "h1", municipalCode);
+  const read = await tool(tenant, "read", { key: `d_${saved.documentId}/cap-1/art-2` }, ReadSchema);
+  expect(read.passage?.text).toContain("coleta de lixo");
+  expect(read.parents.map((parent) => parent.heading)).toEqual(["Capítulo I: dos serviços"]);
+  expect(read.previous?.key).toBe(`d_${saved.documentId}/cap-1/art-1`);
+  expect(read.next?.key).toBe(`d_${saved.documentId}/cap-1/art-3`);
+  const missing = await tool(tenant, "read", { key: `d_${saved.documentId}/cap-9` }, ReadSchema);
+  expect(missing).toMatchObject({ found: false, passage: null });
+});
+
+it("keeps a search to eight passages and cuts a long text, which a read gives whole", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const many: PassageToSave[] = Array.from({ length: 12 }, (_unused, index) => ({
+    path: `item-${String(index)}`,
+    parentPath: null,
+    heading: null,
+    text: `Horário do posto de saúde número ${String(index)}. ${
+      "Atendimento geral. ".repeat(index === 0 ? 400 : 1)
+    }`,
+    scanned: false,
+  }));
+  const saved = await keep(scopeOf(tenant), "portuguese", "https://example.test/postos", "h1", many);
+  const found = await tool(tenant, "search", { question: "horario do posto de saude" }, SearchSchema);
+  expect(found.passages).toHaveLength(8);
+  const long = found.passages.find((passage) => passage.key === `d_${saved.documentId}/item-0`);
+  if (long !== undefined)
+  {
+    expect(long.truncated).toBe(true);
+    expect(long.text.length).toBeLessThanOrEqual(searchTextLimit);
+  }
+  const whole = await tool(tenant, "read", { key: `d_${saved.documentId}/item-0` }, ReadSchema);
+  expect(whole.passage?.text.length).toBeGreaterThan(searchTextLimit);
+});
+
+it("refuses a call with no access", async () =>
+{
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: "{}",
+  });
+  await response.arrayBuffer();
+  expect(response.status).toBe(401);
+});
