@@ -1,3 +1,81 @@
-# jarvix-services
+# Jarvix services
 
-The functional services of Jarvix, each with its own data, tests, version and deploy. Anyone can run a service with their own configuration.
+<p>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-111110"></a>
+  <a href="https://agentjarvix.com/en/docs/"><img alt="Docs" src="https://img.shields.io/badge/docs-agentjarvix.com-111110"></a>
+  <a href="https://github.com/agentjarvix/community"><img alt="Community" src="https://img.shields.io/badge/community-GitHub-111110"></a>
+</p>
+
+**The functional services of Jarvix, the AI agent runtime that gets things done with people** on WhatsApp, Telegram,
+Teams, Slack and Discord. Reminders, providers, the cities of the world and finances: each one a small service with its
+own data, tests, version and deploy, that the agent calls over MCP.
+
+[Docs](https://agentjarvix.com/en/docs/) · [Quickstart](https://agentjarvix.com/en/docs/quickstart/) ·
+[Jarvix for developers](https://agentjarvix.com/en/developers/) · [Community](https://github.com/agentjarvix/community)
+
+---
+
+Jarvix Runtime gives an application an agent that talks with people. When the agent needs something that must be
+remembered, found or counted, it asks a service. These four are the ones Jarvix ships, and anyone can run them with their
+own configuration, next to a Runtime or on their own.
+
+| Service | What it keeps | Storage |
+|---|---|---|
+| [`reminders`](services/reminders) | Lists and reminders of people and groups: due dates, alerts, recurrence, subtasks and assignees. It says which alerts are due; it does not deliver them. | PostgreSQL |
+| [`providers`](services/providers) | A catalog of service providers (a plumber, an architect, a welder) built from open data and live search, searched by service and place, with each one's contact and the recommendations of the community. | PostgreSQL and Elasticsearch |
+| [`cities-of-world`](services/cities-of-world) | The world's countries, states and cities, with lookups by name, border and point. | PostgreSQL |
+| [`finances`](services/finances) | Cashbooks, accounts, transactions, installments, bills, receipts and the month's summary. Balances are always computed from the transactions. | PostgreSQL and S3-compatible storage |
+
+Every service is one program with commands (`serve` answers over MCP, and some have a `load` or a `sweep` for background
+work), checks the access of each call against the issuer you configure, and keeps one tenant's data apart from another's.
+
+## Run a service
+
+You need Node.js 26.15 or newer, [pnpm](https://pnpm.io) and the database of the service.
+
+```sh
+pnpm install
+cp .env.example .env     # fill in the variables of the service you run
+cd services/reminders
+pnpm start serve
+```
+
+`.env.example` lists every variable, grouped by service. Each service also builds as a container image from the
+`Dockerfile` in its folder, with the repository root as the build context.
+
+## Develop
+
+```sh
+pnpm check               # format, typecheck, lint and tests
+```
+
+The integration tests start their own PostgreSQL and Elasticsearch with [Testcontainers](https://testcontainers.com), so
+they need a running Docker. The unit projects (`reminders-unit`, `finances-unit`) need nothing.
+
+## Data and terms
+
+- **Overture Maps.** `providers` and `cities-of-world` load Overture Maps data, under the license Overture publishes for
+  each theme. Check it before you redistribute what you load.
+- **Google Places.** `providers` can search Google Places with **your own** API key. Using it is under Google's terms for
+  that API, and it is off when no key is set. Stay within what those terms allow for storing and showing place data.
+- **IBGE.** `cities-of-world` uses the public IBGE municipality tables for Brazil.
+
+## Get help and contribute
+
+Questions, bugs and ideas all go to [`agentjarvix/community`](https://github.com/agentjarvix/community). Pull requests
+are welcome here, and by sending one you license it under Apache-2.0. Report a vulnerability privately, in the Security
+tab of this repository.
+
+## Jarvix
+
+[agentjarvix.com](https://agentjarvix.com) · [Docs](https://agentjarvix.com/en/docs/) ·
+[Community](https://github.com/agentjarvix/community) ·
+[`jarvix-sdk`](https://github.com/agentjarvix/jarvix-sdk) ·
+[`jarvix-capabilities`](https://github.com/agentjarvix/jarvix-capabilities)
+
+The specifications in [`docs/`](docs) are the source of truth for each service. A document cited by name without a link
+belongs to Jarvix Runtime or Jarvix Assistant, whose code is closed.
+
+## License
+
+[Apache-2.0](LICENSE).
