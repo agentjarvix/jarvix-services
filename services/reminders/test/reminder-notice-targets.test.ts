@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   readReminderNoticeTargets,
+  readWebhookInternalUrls,
   reminderNoticeSenderFor,
 } from "../src/application/notices/reminder-notice-targets.ts";
 
@@ -71,4 +72,48 @@ it("refuses a target file that holds a secret value in place of a file, or a url
   const file = join(directory, "bad.json");
   await writeFile(file, JSON.stringify({ app: { url: "not a url", secretsFile: "x" } }));
   await expect(readReminderNoticeTargets(file)).rejects.toThrow();
+});
+
+it("reads the internal URLs from a comma-separated list, none when it is empty, and stops on an entry that is not a URL", () =>
+{
+  expect(readWebhookInternalUrls(undefined)).toEqual([]);
+  expect(readWebhookInternalUrls("  ")).toEqual([]);
+  expect(readWebhookInternalUrls("http://assistant.internal:3001/notices/services, http://other.internal/x,"))
+    .toEqual([
+      "http://assistant.internal:3001/notices/services",
+      "http://other.internal/x",
+    ]);
+  expect(() => readWebhookInternalUrls("http://ok.internal/a,not a url")).toThrow("not a URL");
+});
+
+it("hands the internal URLs to the SDK, which still refuses a loopback address even when it is listed", async () =>
+{
+  const secretsFile = join(directory, "secret-internal");
+  await writeFile(secretsFile, `${secret}\n`);
+  const targetsFile = join(directory, "targets-internal.json");
+  const application = randomUUID();
+  await writeFile(targetsFile, JSON.stringify({ [application]: { url, secretsFile } }));
+  const targets = await readReminderNoticeTargets(targetsFile);
+  const send = reminderNoticeSenderFor(targets, application, readWebhookInternalUrls(url));
+  if (send === null) throw new Error("The target has no sender");
+  const body = JSON.stringify({
+    id: uuidV7(),
+    event: "reminder.offered",
+    externalTenantId: "t-1",
+    sequence: null,
+    createdAt: "2026-12-24T12:00:00Z",
+    payload: {
+      title: "Voltar ao lead",
+      status: null,
+      listName: "Pendências",
+      senderId: "s",
+      groupId: "g",
+      sourceMessageId: "m",
+    },
+  });
+  const attempt = await send({ id: "n", body, attempts: 0 }, new Date("2026-12-24T12:00:00Z"));
+  // Delivery to a listed private address is the SDK's own test; here the listed address is loopback, which the SDK
+  // refuses whatever the list says, so the notice is kept to be sent again.
+  expect(attempt.delivery.failure).not.toBeNull();
+  expect(attempt.retryAt).not.toBeNull();
 });

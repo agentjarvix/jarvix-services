@@ -8,7 +8,11 @@ import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlReminders } from "../../infrastructure/postgresql/reminder/postgresql-reminders.ts";
 import { copyReminders, type ReminderCopyResult } from "../../infrastructure/reminder-copy/copy-reminders.ts";
 import { assertCopyTargetDiffersFromSource } from "../../infrastructure/reminder-copy/copy-target-guard.ts";
-import { readReminderNoticeTargets, reminderNoticeSenderFor } from "../notices/reminder-notice-targets.ts";
+import {
+  readReminderNoticeTargets,
+  readWebhookInternalUrls,
+  reminderNoticeSenderFor,
+} from "../notices/reminder-notice-targets.ts";
 import { sweepDueReminders } from "../notices/reminder-sweep.ts";
 
 function requiredVariable(name: string): string
@@ -87,6 +91,7 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
   const logger = pino({ name: "reminders-sweep", level: optionalVariable("LOG_LEVEL") ?? "info" });
   const { store, pool } = reminderStore();
   const targets = await readReminderNoticeTargets(requiredVariable("REMINDERS_NOTICE_TARGETS_FILE"));
+  const internalUrls = readWebhookInternalUrls(process.env["WEBHOOK_INTERNAL_URLS"]);
   // An application without a target is reported once, not at every pass.
   const reported = new Set<string>();
   const interval = positiveInteger("REMINDERS_SWEEP_INTERVAL_SECONDS", 30) * 1000;
@@ -95,7 +100,7 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
   {
     const result = await sweepDueReminders(
       store,
-      (applicationId) => reminderNoticeSenderFor(targets, applicationId),
+      (applicationId) => reminderNoticeSenderFor(targets, applicationId, internalUrls),
       new Date(),
       limit,
       optionalVariable("REMINDERS_TIME_ZONE") ?? "America/Sao_Paulo",

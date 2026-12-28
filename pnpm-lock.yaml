@@ -399,8 +399,8 @@ importers:
   services/reminders:
     dependencies:
       '@agentjarvix/sdk':
-        specifier: file:../../vendor/agentjarvix-sdk-0.1.0-2c64e0e.tgz
-        version: file:vendor/agentjarvix-sdk-0.1.0-2c64e0e.tgz(@mastra/core@1.91.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/node@2.1.3(@modelcontextprotocol/server@2.6.0))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
+        specifier: file:../../vendor/agentjarvix-sdk-0.1.0-0e66820.tgz
+        version: file:vendor/agentjarvix-sdk-0.1.0-0e66820.tgz(@mastra/core@1.91.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/node@2.1.3(@modelcontextprotocol/server@2.6.0))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
       '@modelcontextprotocol/node':
         specifier: 2.1.3
         version: 2.1.3(@modelcontextprotocol/server@2.6.0)
@@ -457,6 +457,34 @@ packages:
       '@grpc/grpc-js':
         optional: true
       express:
+        optional: true
+
+  '@agentjarvix/sdk@file:vendor/agentjarvix-sdk-0.1.0-0e66820.tgz':
+    resolution: {integrity: sha512-deeODa+59qp2LgJlwuMuFp1EoiY8SdM4nm9Q1hAVfHmfhF9Y5/Osx1RRmpwotD1XWR3a6HKi6D2/r+DxPSJ7EA==, tarball: file:vendor/agentjarvix-sdk-0.1.0-0e66820.tgz}
+    version: 0.1.0
+    engines: {node: '>=26.15.1'}
+    peerDependencies:
+      '@ai-sdk/provider': 4.0.39
+      '@mastra/core': 1.91.0
+      '@modelcontextprotocol/core': ^2.4.0
+      '@modelcontextprotocol/node': ^2.1.2
+      '@types/pg': ^8.23.1
+      hyparquet: ^1.33.1
+      pg: ^8.23.1
+    peerDependenciesMeta:
+      '@ai-sdk/provider':
+        optional: true
+      '@mastra/core':
+        optional: true
+      '@modelcontextprotocol/core':
+        optional: true
+      '@modelcontextprotocol/node':
+        optional: true
+      '@types/pg':
+        optional: true
+      hyparquet:
+        optional: true
+      pg:
         optional: true
 
   '@agentjarvix/sdk@file:vendor/agentjarvix-sdk-0.1.0-2c64e0e.tgz':
@@ -3329,6 +3357,26 @@ snapshots:
       uuid: 11.1.1
     optionalDependencies:
       '@grpc/grpc-js': 1.14.7
+
+  '@agentjarvix/sdk@file:vendor/agentjarvix-sdk-0.1.0-0e66820.tgz(@mastra/core@1.91.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/node@2.1.3(@modelcontextprotocol/server@2.6.0))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)':
+    dependencies:
+      '@formatjs/intl-localematcher': 0.10.4
+      '@sentry/node': 11.29.0
+      intl-messageformat: 13.0.0
+      ipaddr.js: 2.5.0
+      jose: 6.3.1
+      standardwebhooks: 1.4.2
+      zod: 4.6.7
+    optionalDependencies:
+      '@mastra/core': 1.91.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(supports-color@7.2.0)(zod@4.6.7)
+      '@modelcontextprotocol/core': 2.6.0
+      '@modelcontextprotocol/node': 2.1.3(@modelcontextprotocol/server@2.6.0)
+      '@types/pg': 8.23.1
+      hyparquet: 1.33.1
+      pg: 8.23.1
+    transitivePeerDependencies:
+      - rollup
+      - webpack
 
   '@agentjarvix/sdk@file:vendor/agentjarvix-sdk-0.1.0-2c64e0e.tgz(@mastra/core@1.91.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/node@2.1.3(@modelcontextprotocol/server@2.6.0))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)':
     dependencies:

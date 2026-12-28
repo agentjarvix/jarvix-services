@@ -17,6 +17,8 @@ export interface ReminderNoticeTarget
   readonly url: string;
   /** One secret, or two separated by a space, newest first, as `readWebhookSecrets` reads them. */
   readonly secrets: string;
+  /** Exact URLs, the target's among them, that may be reached over http at a private address. */
+  readonly internalUrls?: readonly string[];
 }
 
 /** What one attempt left behind: whether it was delivered and when to try again, if it is to be tried again. */
@@ -43,6 +45,7 @@ export async function deliverReminderEvent(
     id: parsed.id,
     body: notice.body,
     secrets: readWebhookSecrets(target.secrets),
+    ...(target.internalUrls === undefined ? {} : { internalUrls: target.internalUrls }),
   });
   return {
     delivery,
