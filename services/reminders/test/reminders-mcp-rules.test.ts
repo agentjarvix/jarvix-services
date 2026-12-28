@@ -117,11 +117,10 @@ it("refuses a list by its id and a new list in the same call, a list that is not
   });
 });
 
-it("keeps a subtask only under a Reminder of the caller, and a case and an assignee as given (REM-004, REM-043)", async () =>
+it("keeps a subtask only under a Reminder of the caller, and an assignee as given (REM-004, REM-043)", async () =>
 {
   const caller = person({ "x-jarvix-group": "group-1" });
   const parent = await save(caller, { title: "Mudança" });
-  const caseId = randomUUID();
   const sub = await call(
     caller,
     "save_reminder",
@@ -130,11 +129,11 @@ it("keeps a subtask only under a Reminder of the caller, and a case and an assig
       title: "Caixas",
       parentId: parent.reminder?.id,
       assigneeId: "person-2",
-      caseId,
     },
     SavedSchema,
   );
-  expect(sub.reminder).toMatchObject({ assigneeId: "person-2", caseId });
+  expect(sub.reminder).toMatchObject({ assigneeId: "person-2" });
+  expect(sub.reminder?.caseId).toBeUndefined();
   expect(
     await call(caller, "save_reminder", {
       listId: parent.reminder?.listId,

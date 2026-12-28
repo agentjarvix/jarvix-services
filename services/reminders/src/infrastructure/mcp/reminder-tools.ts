@@ -150,7 +150,6 @@ export const SaveReminderInputSchema = z.strictObject({
   recipient: ReminderRecipientInputSchema.nullable().optional().describe(
     "Whom Jarvix writes to at the Reminder's alert when it is not the person or their group; null when the Reminder is for the person or their group.",
   ),
-  caseId: z.uuid().nullable().optional().describe("The case this Reminder belongs to; null keeps it."),
   clear: z.array(z.enum(clearableReminderFields)).nullable().optional().describe(
     "Fields the person asked to remove from the Reminder, such as dueDate for \"esse não tem mais data\", or recurrence with alerts together when they ask to stop being reminded of a recurring one; null removes nothing.",
   ),
@@ -568,9 +567,9 @@ function reminderContent(
     dailySummary: recurrence === null ? false : given(input.dailySummary) ?? previous?.dailySummary ?? false,
     assigneeId: cleared.has("assignee") ? null : given(input.assigneeId) ?? previous?.assigneeId ?? null,
     recipient: keptRecipient(input.recipient) ?? previous?.recipient ?? null,
-    caseId: given(input.caseId) ?? previous?.caseId ?? null,
-    // Work named in the call is in the conversation, so it is going on.
-    caseOpen: given(input.caseId) === undefined ? previous?.caseOpen ?? false : true,
+    // The work a Reminder is linked to is never the model's to name: only link_work_reminder sets it.
+    caseId: previous?.caseId ?? null,
+    caseOpen: previous?.caseOpen ?? false,
   };
 }
 
@@ -952,32 +951,40 @@ export function registerApplicationReminderTools(
     inputSchema: CompleteWorkRemindersInputSchema,
     outputSchema: CompleteWorkRemindersOutputSchema,
   }, (input) =>
-    sized(log, "complete_work_reminders", async () =>
-    {
-      if (audience === null) return { completed: [], refused: noPersonRefusal };
-      const open = input.reminderId === null
-        ? await reminders.find(audience.scope, audience.owners, {
-          status: "OPEN",
-          caseId: input.caseId ?? "",
-        }, maximumFoundReminders)
-        : [await reminders.read(audience.scope, audience.owners, input.reminderId)];
-      // With no one acting (a group's work that ended), a group without members has no recipient and the service's zone counts.
-      const actorId = audience.actorId ?? "";
-      const recipients = (await reminders.recipients(audience.scope, audience.owners, actorId, timeZone))
-        .filter((recipient) => recipient.recipientId !== "");
-      const today = localMoment(now(), zoneOf(recipients, actorId, timeZone)).slice(0, 10);
-      const completed: string[] = [];
-      for (const entry of open)
+  {
+    const completed: string[] = [];
+    return sized(
+      log,
+      "complete_work_reminders",
+      async () =>
       {
-        if (entry === null || entry.reminder.completedAt !== null)
+        if (audience === null) return { completed: [], refused: noPersonRefusal };
+        const open = input.reminderId === null
+          ? await reminders.find(audience.scope, audience.owners, {
+            status: "OPEN",
+            caseId: input.caseId ?? "",
+          }, maximumFoundReminders)
+          : [await reminders.read(audience.scope, audience.owners, input.reminderId)];
+        // With no one acting (a group's work that ended), a group without members has no recipient and the service's zone counts.
+        const actorId = audience.actorId ?? "";
+        const recipients = (await reminders.recipients(audience.scope, audience.owners, actorId, timeZone))
+          .filter((recipient) => recipient.recipientId !== "");
+        const today = localMoment(now(), zoneOf(recipients, actorId, timeZone)).slice(0, 10);
+        for (const entry of open)
         {
-          continue;
+          if (entry === null || entry.reminder.completedAt !== null)
+          {
+            continue;
+          }
+          await reminders.complete(audience.scope, audience.owners, entry.reminder.id, today, recipients);
+          completed.push(entry.reminder.id);
         }
-        await reminders.complete(audience.scope, audience.owners, entry.reminder.id, today, recipients);
-        completed.push(entry.reminder.id);
-      }
-      return { completed };
-    }));
+        return { completed };
+      },
+      () => undefined,
+      () => completed,
+    );
+  });
 
   server.registerTool("set_work_reminders_open", {
     description:

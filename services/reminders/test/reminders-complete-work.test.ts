@@ -4,6 +4,7 @@ import { z } from "zod";
 import { appAPerson, type Caller, type McpHarness, startHarness, tool } from "./support/mcp-harness.ts";
 
 const SavedSchema = z.object({ saved: z.boolean(), reminder: z.object({ id: z.uuid() }).optional() });
+const LinkedSchema = z.object({ status: z.string() });
 const WorkSchema = z.object({ completed: z.array(z.uuid()), refused: z.string().optional() });
 const FindSchema = z.object({
   reminders: z.array(
@@ -29,6 +30,14 @@ const otherPerson: Caller = {
 const save = (caller: Caller, content: Record<string, unknown>) =>
   tool(harness, caller, "save_reminder", { newListName: "Casa", ...content }, SavedSchema);
 type WorkEnded = { readonly reminderId: string | null; readonly caseId: string | null; };
+const linkTo = async (caller: Caller, reminderId: string | undefined, caseId: string) =>
+  tool(
+    harness,
+    caller,
+    "link_work_reminder",
+    { reminderId: reminderId ?? "", caseId },
+    LinkedSchema,
+  );
 const complete = (caller: Caller, input: WorkEnded) =>
   tool(harness, caller, "complete_work_reminders", input, WorkSchema);
 const all = async (caller: Caller) =>
@@ -56,9 +65,12 @@ it("completes the one Reminder of a delegation that ended, once, and only the oc
 it("completes every open Reminder of a case that ended, and none of another case or of no case", async () =>
 {
   const caseId = randomUUID();
-  const first = await save(appAPerson, { title: "Do the first", caseId });
-  const second = await save(appAPerson, { title: "Do the second", caseId });
-  await save(appAPerson, { title: "Another case", caseId: randomUUID() });
+  const first = await save(appAPerson, { title: "Do the first" });
+  const second = await save(appAPerson, { title: "Do the second" });
+  const another = await save(appAPerson, { title: "Another case" });
+  await linkTo(appAPerson, first.reminder?.id, caseId);
+  await linkTo(appAPerson, second.reminder?.id, caseId);
+  await linkTo(appAPerson, another.reminder?.id, randomUUID());
   await save(appAPerson, { title: "No case" });
   const result = await complete(appAPerson, { reminderId: null, caseId });
   expect([...result.completed].sort()).toEqual([first.reminder?.id ?? "", second.reminder?.id ?? ""].sort());
@@ -71,12 +83,42 @@ it("completes every open Reminder of a case that ended, and none of another case
 it("skips a Reminder of another person, by id and by case, and completes it for no one", async () =>
 {
   const caseId = randomUUID();
-  const theirs = await save(otherPerson, { title: "Theirs", caseId });
+  const theirs = await save(otherPerson, { title: "Theirs" });
+  await linkTo(otherPerson, theirs.reminder?.id, caseId);
   expect(await complete(appAPerson, { reminderId: theirs.reminder?.id ?? "", caseId: null })).toEqual({
     completed: [],
   });
   expect(await complete(appAPerson, { reminderId: null, caseId })).toEqual({ completed: [] });
   expect((await all(otherPerson)).find((item) => item.title === "Theirs")?.completedAt).toBeUndefined();
+});
+
+it("logs the ids a work's end completed, and nothing of their content", async () =>
+{
+  const caseId = randomUUID();
+  const linked = await save(appAPerson, { title: "Secret title" });
+  await linkTo(appAPerson, linked.reminder?.id, caseId);
+  await complete(appAPerson, { reminderId: null, caseId });
+  const line = harness.logged.filter((entry) => entry.tool === "complete_work_reminders").at(-1);
+  expect(line?.completed).toEqual([linked.reminder?.id]);
+  expect(JSON.stringify(line)).not.toContain("Secret title");
+});
+
+it("never lets a save name the work of a Reminder: the model's caseId is refused, and a link already there stays", async () =>
+{
+  await expect(save(appAPerson, { title: "Own case", caseId: randomUUID() })).rejects.toThrow();
+  const caseId = randomUUID();
+  const saved = await save(appAPerson, { title: "Linked later" });
+  await linkTo(appAPerson, saved.reminder?.id, caseId);
+  await tool(
+    harness,
+    appAPerson,
+    "save_reminder",
+    { reminderId: saved.reminder?.id, notes: "changed" },
+    SavedSchema,
+  );
+  expect(await complete(appAPerson, { reminderId: null, caseId })).toEqual({
+    completed: [saved.reminder?.id],
+  });
 });
 
 it("refuses both ids given and neither given, as the schema does", async () =>
@@ -113,7 +155,8 @@ it("completes the open Reminders of a group's case for a call that names only th
   const caseId = randomUUID();
   const member = inGroup(tenant, true);
   const groupOnly = inGroup(tenant, false);
-  const first = await save(member, { title: "Of the group", caseId });
+  const first = await save(member, { title: "Of the group" });
+  await linkTo(member, first.reminder?.id, caseId);
   expect(await complete(groupOnly, { reminderId: null, caseId })).toEqual({
     completed: [first.reminder?.id ?? ""],
   });
