@@ -84,8 +84,8 @@ them.
   anyone runs on their own server. Both are the same, and nothing exists only in what we
   run.
 - Their code lives in a repository of its own, `jarvix-services`. It is open to pull
-  requests, as `jarvix-capabilities` is. It starts private and opens together with
-  `jarvix-sdk` and `jarvix-capabilities`, under Apache-2.0.
+  requests, as `jarvix-capabilities` is. It starts private and opens after `jarvix-sdk` and
+  `jarvix-capabilities`, under Apache-2.0.
 - Code that two services share, such as the reader of Overture's files, goes into
   `jarvix-sdk`. This repository has no library of its own.
 
