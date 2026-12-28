@@ -1,6 +1,7 @@
 {
   "name": "services-workspace",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "format": "dprint fmt --config config/format/dprint.json --config-discovery=false",

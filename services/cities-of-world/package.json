@@ -2,13 +2,14 @@
   "name": "@agentjarvix/cities-of-world",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "start": "node --import tsx src/main.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p persistence/postgresql/tsconfig.json"
   },
   "dependencies": {
-    "@agentjarvix/sdk": "file:../../vendor/agentjarvix-sdk-0.1.0-2c64e0e.tgz",
+    "@agentjarvix/sdk": "0.2.0",
     "@hono/node-server": "2.1.13",
     "@mastra/core": "1.91.0",
     "@mastra/pg": "1.41.1",

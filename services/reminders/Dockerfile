@@ -8,7 +8,6 @@ ENV PATH="/opt/pnpm:${PATH}"
 WORKDIR /workspace
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY services/reminders/package.json ./services/reminders/package.json
-COPY vendor ./vendor
 RUN --mount=type=cache,id=jarvix-services-pnpm12-linux-${TARGETARCH},target=/var/cache/pnpm \
     pnpm --filter @agentjarvix/reminders... install --frozen-lockfile --store-dir /var/cache/pnpm
 

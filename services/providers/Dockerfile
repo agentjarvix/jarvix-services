@@ -8,7 +8,6 @@ ENV PATH="/opt/pnpm:${PATH}"
 WORKDIR /workspace
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY services/providers/package.json ./services/providers/package.json
-COPY vendor ./vendor
 RUN --mount=type=cache,id=jarvix-services-pnpm12-linux-${TARGETARCH},target=/var/cache/pnpm \
     pnpm --filter @agentjarvix/providers... install --frozen-lockfile --store-dir /var/cache/pnpm
 
