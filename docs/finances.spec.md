@@ -1,7 +1,7 @@
 ---
 id: e3dc3875-3aba-4bd7-84ed-3aaabba111a3
 title: Finances
-status: in_progress
+status: done
 ---
 # Finances
 
@@ -22,9 +22,7 @@ Runtime may use the service too.
 access, tenants and notices. [Reminders](reminders.spec.md) owns bill reminders and
 routines.
 
-The first version only keeps control of the money. It is built after the services' MCP
-door, the access check and the move of Reminders, and production does not wait for it to
-change from the current Jarvix to Runtime.
+The first version only keeps control of the money.
 
 ## Decided
 

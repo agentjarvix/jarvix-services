@@ -1,7 +1,7 @@
 ---
 id: 0ffcc9ef-83f6-4565-9473-bdf5309f38fd
 title: Reminders
-status: in_progress
+status: done
 ---
 # Reminders
 

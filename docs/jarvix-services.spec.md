@@ -1,7 +1,7 @@
 ---
 id: b1aa5084-7fe7-40ab-85f5-9a9eb2456c69
 title: Jarvix Services
-status: in_progress
+status: done
 ---
 # Jarvix Services
 
@@ -26,7 +26,7 @@ them.
 | [Cities of World](cities-of-world.spec.md) | The cities of the world, their borders, and which one a name refers to. |
 | [Providers](providers.spec.md) | The catalog of providers, its loads, the search and the history with each one. |
 | [Reminders](reminders.spec.md) | Lists, tasks, reminders and routines of a person or a group. |
-| [Finances](finances.spec.md) | Income and expenses in cashbooks. Not built yet. |
+| [Finances](finances.spec.md) | Income and expenses in cashbooks. |
 
 ## What a service is
 
@@ -95,8 +95,7 @@ them.
   providers and reminders moves before Runtime's proofs.
 - What works in the current Jarvix is copied, with its tests. Services that do not depend
   on each other are built at the same time.
-- The finances service comes after the MCP door, the access check and the move of
-  reminders. Its first version only keeps control of the money, as in
+- The first version of the finances service only keeps control of the money, as in
   `docs/finances.spec.md`. Production does not wait for it to change.
 - The cities and the provider catalog of today are copied, not loaded again, because the
   index changes. The current Jarvix keeps its own until production changes. The copy is
