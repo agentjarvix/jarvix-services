@@ -11,7 +11,7 @@ if (connectionString === undefined || (hold !== "before-confirmation" && hold !=
 const storage = new PostgresStore({
   id: "overture-crash",
   connectionString,
-  schemaName: "overture_regional_crash",
+  schemaName: "services_providers",
   max: 4,
 });
 await storage.init();

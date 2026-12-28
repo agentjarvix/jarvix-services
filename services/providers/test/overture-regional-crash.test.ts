@@ -19,7 +19,7 @@ beforeAll(async () =>
   storage = new PostgresStore({
     id: "overture-crash-test",
     connectionString,
-    schemaName: "overture_regional_crash",
+    schemaName: "services_providers",
     max: 6,
   });
   await storage.init();
@@ -40,7 +40,7 @@ describe("Overture regional native recovery through the scan loop", () =>
       const fixtureStorage = new PostgresStore({
         id: `overture-crash-${hold}`,
         connectionString,
-        schemaName: "overture_regional_crash",
+        schemaName: "services_providers",
         max: 4,
       });
       await fixtureStorage.init();
