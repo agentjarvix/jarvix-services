@@ -588,3 +588,137 @@ it("erases the question with its message when its person is erased, so the messa
   expect(await manage(tenant, "erase_tenant", {}, ErasedSchema)).toEqual({ erased: 1 });
   expect(await rowsOf(tenant)).toBe(0);
 });
+
+interface UntouchedRow
+{
+  readonly lastError: string | null;
+  readonly removed: number;
+  readonly problems: number;
+}
+
+interface DueRow
+{
+  readonly next: Date;
+}
+
+interface OwnerCheckRow
+{
+  readonly tenantId: string;
+  readonly count: number;
+}
+
+it("keeps two tenants apart in the statements of the answer and of the check, as the owner, whom row level security does not bind", async () =>
+{
+  const first = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const second = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const bypassing = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("knowledge_owner") }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  try
+  {
+    const asOwner = new PostgreSqlKnowledge(bypassing);
+    const sites = new Map<string, string>();
+    for (const scope of [first, second])
+    {
+      await asOwner.addNote(scope, { text: "A feira abre aos sábados.", language: "portuguese" });
+      sites.set(
+        scope.tenantId,
+        await asOwner.addSource(scope, {
+          kind: "SITE",
+          address: "https://exemplo.test/",
+          language: "portuguese",
+          checkIntervalSeconds: 3600,
+        }),
+      );
+      await asOwner.saveVersion(scope, {
+        sourceId: sites.get(scope.tenantId) ?? "",
+        address: "https://exemplo.test/horarios",
+        title: "Horários",
+        textHash: "hash-1",
+        scanned: false,
+        passages: [{
+          path: "p-1",
+          parentPath: null,
+          heading: null,
+          text: "Abrimos de terça a domingo.",
+          scanned: false,
+        }],
+      });
+    }
+    const firstSite = sites.get(first.tenantId) ?? "";
+    const secondSite = sites.get(second.tenantId) ?? "";
+    // The same message and the same turn told by two tenants: each keeps its own, and a repeat in one changes only it.
+    const key = (await asOwner.search(first, "feira abre sábados", 5))[0]?.key ?? "";
+    expect(key).not.toBe("");
+    for (const scope of [first, first, second])
+    {
+      await asOwner.recordUnanswered(scope, {
+        question: "Abre domingo?",
+        messageId: "message-1",
+        kind: "NOT_FOUND",
+      });
+    }
+    await asOwner.recordUnanswered(first, {
+      question: "Qual vale?",
+      messageId: "message-2",
+      kind: "DISAGREEMENT",
+      disagreeing: [{ key, version: 1 }, { key, version: 1 }],
+    });
+    expect(await asOwner.recordUse(first, "message-1", [{ key, version: 1 }])).toBe(1);
+    expect(await asOwner.recordUse(first, "message-1", [{ key, version: 1 }])).toBe(1);
+    const counts = async (table: string): Promise<Map<string, number>> =>
+    {
+      const rows = await owner.query<OwnerCheckRow>(
+        `SELECT tenant_id AS "tenantId", count(*)::int AS count FROM ${table} WHERE tenant_id = ANY($1) GROUP BY tenant_id`,
+        [[first.tenantId, second.tenantId]],
+      );
+      return new Map(rows.rows.map((row) => [row.tenantId, row.count]));
+    };
+    expect(await counts("unanswered_question")).toEqual(
+      new Map([[first.tenantId, 2], [second.tenantId, 1]]),
+    );
+    expect(await counts("answer_use")).toEqual(new Map([[first.tenantId, 1]]));
+    // A source of the other tenant, named in this tenant's scope, is not touched by any statement of the check.
+    // The composite foreign key of the problem refuses a source of another tenant, even for the owner.
+    await expect(asOwner.recordProblem(first, secondSite, "https://exemplo.test/horarios", "falhou")).rejects
+      .toThrow(/source_problem_source_fkey/u);
+    await asOwner.resolveProblem(first, secondSite, "https://exemplo.test/horarios");
+    expect(await asOwner.removeUnseen(first, secondSite, [], "https://exemplo.test#footer")).toBe(0);
+    await asOwner.finishCheck(first, secondSite, { at: new Date(), error: "falhou", dueInSeconds: 60 });
+    const untouched = await owner.query<UntouchedRow>(
+      `SELECT s.last_error AS "lastError",
+              (SELECT count(*)::int FROM document d WHERE d.source_id = s.id AND d.removed_at IS NOT NULL) AS removed,
+              (SELECT count(*)::int FROM source_problem p WHERE p.source_id = s.id) AS problems
+         FROM source s WHERE s.id = $1`,
+      [secondSite],
+    );
+    expect(untouched.rows[0]).toEqual({ lastError: null, removed: 0, problems: 0 });
+    // The claim of one tenant leaves the other's due time alone.
+    const before = await owner.query<DueRow>(
+      "SELECT next_check_at AS next FROM source WHERE id = $1",
+      [
+        secondSite,
+      ],
+    );
+    const claimed = await asOwner.claimDue(first, new Date(Date.now() + 1000), 5, 1800);
+    expect(claimed.map((source) => source.id)).toEqual([firstSite]);
+    const after = await owner.query<DueRow>(
+      "SELECT next_check_at AS next FROM source WHERE id = $1",
+      [
+        secondSite,
+      ],
+    );
+    expect(after.rows[0]?.next).toEqual(before.rows[0]?.next);
+    // The person's erasure and the tenant's still reach only their own, with the new columns.
+    expect(await asOwner.eraseTenant(first)).toBeGreaterThan(0);
+    expect(await counts("unanswered_question")).toEqual(new Map([[second.tenantId, 1]]));
+    expect(await counts("answer_use")).toEqual(new Map());
+  }
+  finally
+  {
+    await bypassing.destroy();
+  }
+});

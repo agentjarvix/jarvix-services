@@ -459,7 +459,8 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       const { rows } = await sql<ClaimedRow>`
         WITH due AS (
           SELECT id FROM source
-          WHERE kind = 'SITE' AND removed_at IS NULL AND next_check_at <= ${at.toISOString()}::timestamptz
+          WHERE application_id = ${scope.applicationId} AND tenant_id = ${scope.tenantId}
+            AND kind = 'SITE' AND removed_at IS NULL AND next_check_at <= ${at.toISOString()}::timestamptz
           ORDER BY next_check_at, id
           LIMIT ${limit}
           FOR UPDATE SKIP LOCKED
@@ -488,6 +489,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       const open = await transaction.updateTable("sourceProblem").set({ reason })
+        .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
         .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
         .executeTakeFirst();
       if (open.numUpdatedRows > 0n) return;
@@ -500,6 +502,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       await transaction.updateTable("sourceProblem").set({ resolvedAt: sql`now()` })
+        .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
         .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
         .execute();
     });
@@ -514,8 +517,12 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
+      // A document holds no tenant, so the source it belongs to is asked for in this tenant's name.
       const gone = await transaction.updateTable("document").set({ removedAt: sql`now()` })
-        .where("sourceId", "=", sourceId).where("removedAt", "is", null).where("address", "<>", keep)
+        .where("sourceId", "=", sourceId).where("removedAt", "is", null)
+        .where(sql<boolean>`EXISTS (SELECT 1 FROM source WHERE source.id = document.source_id
+          AND source.application_id = ${scope.applicationId} AND source.tenant_id = ${scope.tenantId})`)
+        .where("address", "<>", keep)
         .where("address", "not in", seen.length === 0 ? [keep] : seen)
         .executeTakeFirst();
       return Number(gone.numUpdatedRows);
@@ -530,7 +537,8 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         lastCheckedAt: end.at.toISOString(),
         lastError: end.error,
         nextCheckAt: new Date(end.at.getTime() + end.dueInSeconds * 1000).toISOString(),
-      }).where("id", "=", sourceId).execute();
+      }).where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+        .where("id", "=", sourceId).execute();
     });
   }
 
