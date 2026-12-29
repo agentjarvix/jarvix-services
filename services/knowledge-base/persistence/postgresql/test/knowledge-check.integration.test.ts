@@ -796,7 +796,16 @@ it("says why a file was not read, and never makes a passage of it", async () =>
       arrange: () =>
       {
         files.files.set("https://exemplo.test/down.pdf", pdfOf("down"));
-        files.conversion = new PdfConversionError("Docling request unavailable");
+        files.conversion = new PdfConversionError("Docling request unavailable", { away: true });
+      },
+    },
+    {
+      address: "https://exemplo.test/slow.pdf",
+      reason: /Docling conversion timed out/u,
+      arrange: () =>
+      {
+        files.files.set("https://exemplo.test/slow.pdf", pdfOf("slow"));
+        files.conversion = new PdfConversionError("Docling conversion timed out");
       },
     },
   ];
@@ -817,6 +826,9 @@ it("says why a file was not read, and never makes a passage of it", async () =>
   const html = (await store.listSources(scope)).find((source) => source.address.endsWith("html.pdf"));
   expect(Date.parse(down?.nextCheckAt ?? "") - web.time).toBeLessThanOrEqual(3600 * 1000);
   expect(Date.parse(html?.nextCheckAt ?? "") - web.time).toBeGreaterThan(80_000_000);
+  // What fails because of the file, such as a conversion that times out, is not tried again within the hour.
+  const slow = (await store.listSources(scope)).find((source) => source.address.endsWith("slow.pdf"));
+  expect(Date.parse(slow?.nextCheckAt ?? "") - web.time).toBeGreaterThan(80_000_000);
 });
 
 it("tells the customer that PDFs are not set up when there is no Docling, and the file waits", async () =>

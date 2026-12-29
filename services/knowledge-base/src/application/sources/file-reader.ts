@@ -133,7 +133,10 @@ export async function readFileSource(
     {
       return { error: "The check was stopped before it finished", retrySoon: true, changed: 0, problems };
     }
-    return { ...(await problem(conversionReason(error))), retrySoon: true };
+    return {
+      ...(await problem(conversionReason(error))),
+      retrySoon: error instanceof PdfConversionError && error.isAway,
+    };
   }
   const blocks = pdfBlocksOf(converted.markdown);
   const lastPage = Math.max(converted.pageCount, ...blocks.map((block) => block.page));

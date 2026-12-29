@@ -5,12 +5,22 @@ import { z } from "zod";
 import { pageBreakMarker } from "../pdf/pdf-markdown.ts";
 
 /** A conversion that failed, timed out or answered what could not be used; the reason is for the customer to read. */
+/** What a conversion error adds to the cause: whether Docling was away. */
+export interface PdfConversionErrorOptions extends ErrorOptions
+{
+  readonly away?: boolean;
+}
+
 export class PdfConversionError extends Error
 {
-  public constructor(message: string, options?: ErrorOptions)
+  /** Whether Docling was not there to answer, so that trying again soon may work; false when the file is what failed. */
+  public readonly isAway: boolean;
+
+  public constructor(message: string, options?: PdfConversionErrorOptions)
   {
     super(message, options);
     this.name = "PdfConversionError";
+    this.isAway = options?.away ?? false;
   }
 }
 
@@ -196,12 +206,14 @@ export class DoclingPdfConversion
     {
       signal.throwIfAborted();
       if (!(error instanceof TypeError)) throw error;
-      throw new PdfConversionError("Docling request unavailable", { cause: error });
+      throw new PdfConversionError("Docling request unavailable", { cause: error, away: true });
     }
     if (!response.ok)
     {
       await response.body?.cancel();
-      throw new PdfConversionError(`Docling request failed with status ${String(response.status)}`);
+      throw new PdfConversionError(`Docling request failed with status ${String(response.status)}`, {
+        away: response.status >= 500 || response.status === 429,
+      });
     }
     let body: unknown;
     try

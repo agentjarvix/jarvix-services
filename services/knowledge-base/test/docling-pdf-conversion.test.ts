@@ -138,9 +138,14 @@ describe("The conversion of a PDF by Docling", () =>
       new PdfConversionError("Docling conversion ended with status failure"),
     );
     behaviour = { ...behaviour, polls: [], submitStatus: 503 };
-    await expect(conversion().pdfToMarkdown(pdf, new AbortController().signal, 10)).rejects.toThrow(
-      "Docling request failed with status 503",
-    );
+    const refused = await conversion().pdfToMarkdown(pdf, new AbortController().signal, 10).catch((
+      e: unknown,
+    ) => e);
+    expect(refused).toMatchObject({ message: "Docling request failed with status 503", isAway: true });
+    behaviour = { ...behaviour, submitStatus: 422 };
+    expect(await conversion().pdfToMarkdown(pdf, new AbortController().signal, 10).catch((e: unknown) => e))
+      .toMatchObject({ isAway: false });
+    behaviour = { ...behaviour, submitStatus: 200 };
     behaviour = { ...behaviour, submitStatus: 200, resultBody: { status: "success" } };
     await expect(conversion().pdfToMarkdown(pdf, new AbortController().signal, 10)).rejects.toThrow(
       "Invalid Docling response",
@@ -150,9 +155,10 @@ describe("The conversion of a PDF by Docling", () =>
   it("stops at its deadline and says it timed out, and stops at once when the caller stops", async () =>
   {
     behaviour = { ...behaviour, hang: true };
-    await expect(conversion(300).pdfToMarkdown(pdf, new AbortController().signal, 10)).rejects.toThrow(
-      "Docling conversion timed out",
-    );
+    const timedOut = await conversion(300).pdfToMarkdown(pdf, new AbortController().signal, 10).catch((
+      e: unknown,
+    ) => e);
+    expect(timedOut).toMatchObject({ message: "Docling conversion timed out", isAway: false });
     const stopped = new AbortController();
     stopped.abort();
     await expect(conversion().pdfToMarkdown(pdf, stopped.signal, 10)).rejects.toThrow();
@@ -166,8 +172,10 @@ describe("The conversion of a PDF by Docling", () =>
       timeoutMs: 2000,
       options: DoclingRequestOptionsSchema.parse({}),
     });
-    await expect(away.pdfToMarkdown(pdf, new AbortController().signal, 10)).rejects.toThrow(
-      "Docling request unavailable",
-    );
+    expect(await away.pdfToMarkdown(pdf, new AbortController().signal, 10).catch((e: unknown) => e))
+      .toMatchObject({
+        message: "Docling request unavailable",
+        isAway: true,
+      });
   });
 });
