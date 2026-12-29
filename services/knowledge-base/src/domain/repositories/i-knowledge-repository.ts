@@ -121,10 +121,18 @@ export interface IKnowledgeRepository
   listProblems(scope: KnowledgeScope): Promise<readonly SourceProblemSummary[]>;
   listUnanswered(scope: KnowledgeScope, limit: number): Promise<readonly UnansweredQuestionSummary[]>;
   /** Runtime says a turn ended with no answer in the documents. */
-  recordUnanswered(scope: KnowledgeScope, question: string, sourceHint?: string): Promise<void>;
+  recordUnanswered(
+    scope: KnowledgeScope,
+    question: string,
+    sourceHint?: string,
+    askedById?: string,
+  ): Promise<void>;
   /** Runtime says which passages a turn quoted; a key or a version that is not kept is left out. */
   recordUse(scope: KnowledgeScope, turnRef: string, passages: readonly UsedPassage[]): Promise<number>;
-  /** Erases the notes a person said, with their versions and originals; asking again changes nothing. Returns how many. */
+  /**
+   * Erases a person: their unanswered questions go, and the notes they said stay as facts of the business with no
+   * author. Asking again changes nothing. Returns how many questions went and notes lost their author.
+   */
   erasePerson(scope: KnowledgeScope, personId: string): Promise<number>;
   /** Erases everything of the tenant: sources, versions, originals, passages and lists. Asking again changes nothing. */
   eraseTenant(scope: KnowledgeScope): Promise<number>;

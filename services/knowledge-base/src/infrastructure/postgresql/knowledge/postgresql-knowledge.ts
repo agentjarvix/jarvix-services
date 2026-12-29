@@ -322,11 +322,20 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
     });
   }
 
-  public recordUnanswered(scope: KnowledgeScope, question: string, sourceHint?: string): Promise<void>
+  public recordUnanswered(
+    scope: KnowledgeScope,
+    question: string,
+    sourceHint?: string,
+    askedById?: string,
+  ): Promise<void>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      await transaction.insertInto("unansweredQuestion").values({ question, sourceHint: sourceHint ?? null })
+      await transaction.insertInto("unansweredQuestion").values({
+        question,
+        sourceHint: sourceHint ?? null,
+        askedById: askedById ?? null,
+      })
         .execute();
     });
   }
@@ -365,9 +374,20 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const erased = await transaction.deleteFrom("source").where("saidById", "=", personId)
+      // A note is a fact of the business: it stays and answers, and only who said it is taken away. The name is on
+      // the source alone, so the old versions of the note lose it with it.
+      const notes = await transaction.updateTable("source")
+        .set({ saidById: null })
+        .where("applicationId", "=", scope.applicationId)
+        .where("tenantId", "=", scope.tenantId)
+        .where("saidById", "=", personId)
         .executeTakeFirst();
-      return Number(erased.numDeletedRows);
+      const questions = await transaction.deleteFrom("unansweredQuestion")
+        .where("applicationId", "=", scope.applicationId)
+        .where("tenantId", "=", scope.tenantId)
+        .where("askedById", "=", personId)
+        .executeTakeFirst();
+      return Number(notes.numUpdatedRows + questions.numDeletedRows);
     });
   }
 
@@ -375,10 +395,20 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      // The rows below a source go with it; the two lists are not below one.
-      const sources = await transaction.deleteFrom("source").executeTakeFirst();
-      const questions = await transaction.deleteFrom("unansweredQuestion").executeTakeFirst();
-      const uses = await transaction.deleteFrom("answerUse").executeTakeFirst();
+      // The rows below a source go with it; the two lists are not below one. Each delete names the tenant itself, so
+      // a connection that row level security does not bind, as the owner's, still erases this tenant only.
+      const sources = await transaction.deleteFrom("source")
+        .where("applicationId", "=", scope.applicationId)
+        .where("tenantId", "=", scope.tenantId)
+        .executeTakeFirst();
+      const questions = await transaction.deleteFrom("unansweredQuestion")
+        .where("applicationId", "=", scope.applicationId)
+        .where("tenantId", "=", scope.tenantId)
+        .executeTakeFirst();
+      const uses = await transaction.deleteFrom("answerUse")
+        .where("applicationId", "=", scope.applicationId)
+        .where("tenantId", "=", scope.tenantId)
+        .executeTakeFirst();
       return Number(sources.numDeletedRows + questions.numDeletedRows + uses.numDeletedRows);
     });
   }

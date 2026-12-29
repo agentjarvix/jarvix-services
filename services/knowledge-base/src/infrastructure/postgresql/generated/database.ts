@@ -98,6 +98,7 @@ export interface SourceProblem {
 
 export interface UnansweredQuestion {
   applicationId: Generated<string>;
+  askedById: string | null;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
   question: string;

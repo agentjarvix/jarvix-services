@@ -80,6 +80,9 @@ const ListUnansweredOutputSchema = z.strictObject({ questions: z.array(Unanswere
 const RecordUnansweredInputSchema = z.strictObject({
   question: z.string().trim().min(1).max(2000),
   sourceHint: z.string().max(500).optional(),
+  askedById: z.string().min(1).max(200).optional().describe(
+    "Who asked, as the application knows them, so erasing the person erases the question. Runtime gives it, never the model; it is not shown to the customer.",
+  ),
 });
 
 const UsedPassageSchema = z.strictObject({ key: z.string().min(1).max(600), version: z.int().min(1) });
@@ -218,7 +221,7 @@ export function registerKnowledgeManagementTools(
   }, (input) =>
     sized(log, "record_unanswered", async () =>
     {
-      await knowledge.recordUnanswered(scope, input.question, input.sourceHint);
+      await knowledge.recordUnanswered(scope, input.question, input.sourceHint, input.askedById);
       return { done: true };
     }));
 
@@ -236,7 +239,7 @@ export function registerKnowledgeManagementTools(
     "erase_person",
     {
       description:
-        "Erase the notes a person said, with their versions. Asking again changes nothing. The application repeats it until it is done.",
+        "Erase a person: the questions they asked leave, and the notes they said stay as facts of the business with no author. Asking again changes nothing. The application repeats it until it is done.",
       inputSchema: ErasePersonInputSchema,
       outputSchema: ErasedOutputSchema,
     },

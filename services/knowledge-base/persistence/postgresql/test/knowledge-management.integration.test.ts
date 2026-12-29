@@ -280,10 +280,15 @@ it("keeps the questions that no document answered, and the passages an answer qu
   expect(note.sourceId).toBeTruthy();
 });
 
-it("erases the notes of one person and nothing else, and asking again changes nothing", async () =>
+interface AuthorRow
+{
+  readonly saidById: string | null;
+}
+
+it("erases a person: their questions go, their notes keep answering with no author, and another person's stay as they were; asking again changes nothing", async () =>
 {
   const tenant = `tenant-${randomUUID()}`;
-  await manage(tenant, "add_note", {
+  const mine = await manage(tenant, "add_note", {
     text: "A mensalidade vence dia cinco.",
     language: "portuguese",
     saidById: "person-a",
@@ -293,9 +298,38 @@ it("erases the notes of one person and nothing else, and asking again changes no
     language: "portuguese",
     saidById: "person-b",
   }, SourceIdSchema);
-  expect(await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema)).toEqual({ erased: 1 });
-  expect((await search(tenant, "mensalidade vence")).passages).toHaveLength(0);
+  await manage(
+    tenant,
+    "correct_note",
+    { sourceId: mine.sourceId, text: "A mensalidade vence dia dez." },
+    DoneSchema,
+  );
+  await manage(
+    tenant,
+    "record_unanswered",
+    { question: "Qual o preço do plano?", askedById: "person-a" },
+    DoneSchema,
+  );
+  await manage(
+    tenant,
+    "record_unanswered",
+    { question: "Tem aula de yoga?", askedById: "person-b" },
+    DoneSchema,
+  );
+  await manage(tenant, "record_unanswered", { question: "Aceitam cartão?" }, DoneSchema);
+  expect(await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema)).toEqual({ erased: 2 });
+  expect(
+    (await manage(tenant, "list_unanswered", {}, UnansweredSchema)).questions.map((item) => item.question)
+      .sort(),
+  )
+    .toEqual(["Aceitam cartão?", "Tem aula de yoga?"]);
+  expect((await search(tenant, "mensalidade vence")).passages[0]?.text).toContain("dez");
   expect((await search(tenant, "ginásio abre")).passages).toHaveLength(1);
+  const authors = await owner.query<AuthorRow>(
+    `SELECT said_by_id AS "saidById" FROM source WHERE tenant_id = $1 ORDER BY said_by_id NULLS FIRST`,
+    [tenant],
+  );
+  expect(authors.rows.map((row) => row.saidById)).toEqual([null, "person-b"]);
   expect(await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema)).toEqual({ erased: 0 });
 });
 
@@ -347,4 +381,44 @@ it("erases a tenant with everything it holds, leaves the other tenant as it was,
   expect((await search(kept, "biblioteca fecha")).passages).toHaveLength(1);
   expect(await manage(gone, "erase_tenant", {}, ErasedSchema)).toEqual({ erased: 0 });
   expect(await rowsOf(kept)).toBe(before);
+});
+
+it("filters by the tenant in its own statements, so erasing as the owner, whom row level security does not bind, still erases one tenant", async () =>
+{
+  const gone = `tenant-${randomUUID()}`;
+  const kept = `tenant-${randomUUID()}`;
+  for (const tenant of [gone, kept])
+  {
+    await manage(tenant, "add_note", {
+      text: "O pátio abre às oito.",
+      language: "portuguese",
+      saidById: "person-1",
+    }, SourceIdSchema);
+    await manage(
+      tenant,
+      "record_unanswered",
+      { question: "O pátio abre domingo?", askedById: "person-1" },
+      DoneSchema,
+    );
+  }
+  const bypassing = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("knowledge_owner") }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  try
+  {
+    const asOwner = new PostgreSqlKnowledge(bypassing);
+    const scope = { applicationId, tenantId: gone };
+    expect(await asOwner.erasePerson(scope, "person-1")).toBe(2);
+    expect(await asOwner.eraseTenant(scope)).toBe(1);
+  }
+  finally
+  {
+    await bypassing.destroy();
+  }
+  expect(await rowsOf(gone)).toBe(0);
+  expect(await rowsOf(kept)).toBeGreaterThan(0);
+  expect((await search(kept, "pátio abre")).passages).toHaveLength(1);
 });
