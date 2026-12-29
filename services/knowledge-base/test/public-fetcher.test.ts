@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isPublicAddress } from "../src/domain/services/public-address.ts";
 import {
   type AddressResolver,
+  type ConditionalRequest,
   type FetchFailure,
   fetchPublic,
   FetchRefusedError,
@@ -57,6 +58,16 @@ beforeAll(async () =>
       response.writeHead(302, { location: "/page" });
       response.end();
     }
+    else if (url === "/to-other-host")
+    {
+      response.writeHead(302, { location: `http://other.test:${port}/same` });
+      response.end();
+    }
+    else if (url === "/same-host-hop")
+    {
+      response.writeHead(302, { location: "/same" });
+      response.end();
+    }
     else if (url === "/to-metadata")
     {
       response.writeHead(302, { location: "http://169.254.169.254/latest/meta-data/" });
@@ -98,6 +109,7 @@ afterAll(async () =>
 /** Names that a hostile customer might give, and what each resolves to; a literal address resolves to itself. */
 const zone: Readonly<Record<string, readonly string[]>> = {
   "site.test": ["127.0.0.1"],
+  "other.test": ["127.0.0.1"],
   "internal.test": ["10.1.2.3"],
   "loopback.test": ["127.0.0.1"],
   "mixed.test": ["93.184.216.34", "192.168.0.10"],
@@ -123,11 +135,15 @@ function standIn(): PublicFetchDependencies
   return { resolve, isPublic: (address) => address === "127.0.0.1", allowedPorts: new Set(["", port]) };
 }
 
-async function refusal(address: string, dependencies: PublicFetchDependencies): Promise<FetchFailure>
+async function refusal(
+  address: string,
+  dependencies: PublicFetchDependencies,
+  conditional: ConditionalRequest = {},
+): Promise<FetchFailure>
 {
   try
   {
-    await fetchPublic(address, limits, {}, dependencies);
+    await fetchPublic(address, limits, conditional, dependencies);
   }
   catch (cause)
   {
@@ -210,6 +226,27 @@ describe("what is read from a public site", () =>
     const result = await fetchPublic(`http://site.test:${port}/same`, limits, { etag: "\"v1\"" }, standIn());
     expect(result.status).toBe("NOT_MODIFIED");
     expect(seen[0]?.ifNoneMatch).toBe("\"v1\"");
+  });
+
+  it("sends the validators only to the host that was asked: a redirect to another host is not told what the first one served", async () =>
+  {
+    seen.length = 0;
+    // /same answers 304 only to a request that holds the validator, so a 404 here means none was sent.
+    expect(await refusal(`http://site.test:${port}/to-other-host`, standIn(), { etag: "\"v1\"" })).toBe(
+      "HTTP_STATUS",
+    );
+    expect(seen.map((request) => [request.host, request.ifNoneMatch])).toEqual([
+      [`site.test:${port}`, "\"v1\""],
+      [`other.test:${port}`, undefined],
+    ]);
+    seen.length = 0;
+    const same = await fetchPublic(
+      `http://site.test:${port}/same-host-hop`,
+      limits,
+      { etag: "\"v1\"" },
+      standIn(),
+    );
+    expect(same.status).toBe("NOT_MODIFIED");
   });
 
   it("follows a redirect to another public place", async () =>

@@ -208,9 +208,11 @@ export async function fetchPublic(
 {
   const signal = AbortSignal.timeout(limits.timeoutMs);
   let current: URL;
+  let original: URL;
   try
   {
     current = new URL(address);
+    original = new URL(address);
   }
   catch
   {
@@ -236,8 +238,13 @@ export async function fetchPublic(
       "user-agent": "JarvixKnowledgeBase/1.0",
       "accept-encoding": "identity",
     };
-    if (conditional.etag) headers["if-none-match"] = conditional.etag;
-    if (conditional.lastModified) headers["if-modified-since"] = conditional.lastModified;
+    // What the caller holds is the state of the address it gave: another host knows nothing of it, and a redirect to one
+    // must not be told what the first one served.
+    if (current.host === original.host)
+    {
+      if (conditional.etag) headers["if-none-match"] = conditional.etag;
+      if (conditional.lastModified) headers["if-modified-since"] = conditional.lastModified;
+    }
     const response = await once(current, resolved, headers, limits, signal);
     if (response.status === 304) return { status: "NOT_MODIFIED", finalUrl: current.toString() };
     if (redirectStatuses.has(response.status))
