@@ -7,6 +7,7 @@ import {
   childrenOf,
   elementOf,
   firstNamed,
+  hrefsOf,
   type HtmlParent,
   isHidden,
   normalizeText,
@@ -25,6 +26,8 @@ export interface ReadPage
   readonly passages: readonly PassageToSave[];
   /** The text of the page's footer, which most pages of a site repeat; null when it has none. */
   readonly footer: string | null;
+  /** The address of every link of the page as written, for the reading of a site to follow. */
+  readonly hrefs: readonly string[];
 }
 
 const longestTitle = 500;
@@ -81,7 +84,7 @@ export function readPage(html: string, language: SourceLanguage): ReadPage
     ).join("\n");
     footer = footerText === "" ? null : footerText;
   }
-  return { title: title === "" ? null : title, passages, footer };
+  return { title: title === "" ? null : title, passages, footer, hrefs: hrefsOf(document) };
 }
 
 function hashOf(passages: readonly PassageToSave[]): string

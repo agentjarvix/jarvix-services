@@ -4,6 +4,9 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isPublicAddress } from "../../domain/services/public-address.ts";
 
+/** Who is reading: the name of the service and where to learn about it, and no disguise as a browser. */
+export const fetcherUserAgent = "JarvixKnowledgeBase/1.0 (+https://agentjarvix.com)";
+
 /** Why a fetch was refused or failed; the Console shows the customer a plain reason for each. */
 export type FetchFailure =
   | "SCHEME"
@@ -235,7 +238,7 @@ export async function fetchPublic(
     const resolved = await checkedAddress(current, dependencies);
     const headers: Record<string, string> = {
       accept: "text/html,application/xhtml+xml,application/pdf,text/plain;q=0.8,*/*;q=0.5",
-      "user-agent": "JarvixKnowledgeBase/1.0",
+      "user-agent": fetcherUserAgent,
       "accept-encoding": "identity",
     };
     // What the caller holds is the state of the address it gave: another host knows nothing of it, and a redirect to one

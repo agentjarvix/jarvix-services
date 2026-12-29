@@ -4,6 +4,7 @@ import { isPublicAddress } from "../src/domain/services/public-address.ts";
 import {
   type AddressResolver,
   type ConditionalRequest,
+  fetcherUserAgent,
   type FetchFailure,
   fetchPublic,
   FetchRefusedError,
@@ -18,6 +19,7 @@ interface SeenRequest
   readonly url: string;
   readonly host: string | undefined;
   readonly ifNoneMatch: string | undefined;
+  readonly userAgent: string | undefined;
 }
 
 let server: Server;
@@ -29,7 +31,12 @@ beforeAll(async () =>
   server = createServer((request: IncomingMessage, response: ServerResponse) =>
   {
     const url = request.url ?? "/";
-    seen.push({ url, host: request.headers.host, ifNoneMatch: request.headers["if-none-match"] });
+    seen.push({
+      url,
+      host: request.headers.host,
+      ifNoneMatch: request.headers["if-none-match"],
+      userAgent: request.headers["user-agent"],
+    });
     if (url === "/page")
     {
       response.writeHead(200, {
@@ -218,6 +225,8 @@ describe("what is read from a public site", () =>
     expect(result).toMatchObject({ status: "OK", contentType: "text/html", etag: "\"v1\"" });
     if (result.status === "OK") expect(result.body.toString()).toBe("<h1>Horário</h1>");
     expect(seen[0]?.host).toBe(`site.test:${port}`);
+    expect(seen[0]?.userAgent).toBe(fetcherUserAgent);
+    expect(fetcherUserAgent).toMatch(/^JarvixKnowledgeBase\/\d.* \(\+https:\/\/\S+\)$/u);
   });
 
   it("sends the validators it holds and gets NOT_MODIFIED", async () =>

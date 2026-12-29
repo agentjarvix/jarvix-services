@@ -23,6 +23,11 @@ import type {
   VersionToSave,
 } from "../../../domain/repositories/i-knowledge-repository.ts";
 import { unansweredKinds } from "../../../domain/repositories/i-knowledge-repository.ts";
+import type {
+  CheckEnd,
+  ClaimedSource,
+  IKnowledgeSchedule,
+} from "../../../domain/repositories/i-knowledge-schedule.ts";
 import { parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
 import type { DB } from "../generated/database.ts";
 import { inScope } from "../tenant-transaction.ts";
@@ -60,6 +65,14 @@ interface PassageRow
   /** Only a note has them: who said it, and when this version of it was written. */
   readonly saidById: string | null;
   readonly saidAt: Date | string | null;
+}
+
+interface ClaimedRow
+{
+  readonly id: string;
+  readonly address: string;
+  readonly language: string;
+  readonly checkIntervalSeconds: number;
 }
 
 /** The columns of an unanswered question that name the passages that disagreed. */
@@ -134,7 +147,7 @@ function neighbourOf(row: PassageRow | undefined): PassageNeighbour | null
 }
 
 /** The Knowledge Base in PostgreSQL: every call runs in one transaction that names its tenant, so row-level security holds. */
-export class PostgreSqlKnowledge implements IKnowledgeRepository
+export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSchedule
 {
   constructor(private readonly database: Kysely<DB>)
   {}
@@ -422,6 +435,102 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
         .where("askedById", "=", personId)
         .executeTakeFirst();
       return Number(notes.numUpdatedRows + questions.numDeletedRows);
+    });
+  }
+
+  public async scopesDue(at: Date): Promise<readonly KnowledgeScope[]>
+  {
+    const { rows } = await sql<
+      KnowledgeScope
+    >`SELECT application_id AS "applicationId", tenant_id AS "tenantId"
+      FROM knowledge_scopes_due(${at.toISOString()}::timestamptz)`.execute(this.database);
+    return rows;
+  }
+
+  public claimDue(
+    scope: KnowledgeScope,
+    at: Date,
+    limit: number,
+    leaseSeconds: number,
+  ): Promise<readonly ClaimedSource[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ClaimedRow>`
+        WITH due AS (
+          SELECT id FROM source
+          WHERE kind = 'SITE' AND removed_at IS NULL AND next_check_at <= ${at.toISOString()}::timestamptz
+          ORDER BY next_check_at, id
+          LIMIT ${limit}
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE source SET next_check_at = ${at.toISOString()}::timestamptz + make_interval(secs => ${leaseSeconds})
+        FROM due WHERE source.id = due.id
+        RETURNING source.id, source.address, source.language, source.check_interval_seconds`.execute(
+        transaction,
+      );
+      return rows.map((row): ClaimedSource => ({
+        id: row.id,
+        address: row.address,
+        language: sourceLanguageOf(row.language),
+        checkIntervalSeconds: row.checkIntervalSeconds,
+      }));
+    });
+  }
+
+  public recordProblem(
+    scope: KnowledgeScope,
+    sourceId: string,
+    address: string,
+    reason: string,
+  ): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const open = await transaction.updateTable("sourceProblem").set({ reason })
+        .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
+        .executeTakeFirst();
+      if (open.numUpdatedRows > 0n) return;
+      await transaction.insertInto("sourceProblem").values({ sourceId, address, reason }).execute();
+    });
+  }
+
+  public resolveProblem(scope: KnowledgeScope, sourceId: string, address: string): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await transaction.updateTable("sourceProblem").set({ resolvedAt: sql`now()` })
+        .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
+        .execute();
+    });
+  }
+
+  public removeUnseen(
+    scope: KnowledgeScope,
+    sourceId: string,
+    seen: readonly string[],
+    keep: string,
+  ): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const gone = await transaction.updateTable("document").set({ removedAt: sql`now()` })
+        .where("sourceId", "=", sourceId).where("removedAt", "is", null).where("address", "<>", keep)
+        .where("address", "not in", seen.length === 0 ? [keep] : seen)
+        .executeTakeFirst();
+      return Number(gone.numUpdatedRows);
+    });
+  }
+
+  public finishCheck(scope: KnowledgeScope, sourceId: string, end: CheckEnd): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await transaction.updateTable("source").set({
+        lastCheckedAt: end.at.toISOString(),
+        lastError: end.error,
+        nextCheckAt: new Date(end.at.getTime() + end.dueInSeconds * 1000).toISOString(),
+      }).where("id", "=", sourceId).execute();
     });
   }
 

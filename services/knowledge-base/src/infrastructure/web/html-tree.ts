@@ -126,3 +126,22 @@ export function firstNamed(parent: HtmlParent, name: string): HtmlElement | null
   }
   return null;
 }
+
+/** The address of every link of the page, in the order of the page, hidden and menu ones too: they are how pages are found. */
+export function hrefsOf(root: HtmlParent): readonly string[]
+{
+  const hrefs: string[] = [];
+  // A page may nest without limit: this walk keeps its own stack and does not use the program's.
+  const pending: HtmlParent[] = [root];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop())
+  {
+    const elements = childrenOf(next).map(elementOf).filter((element) => element !== null);
+    for (const element of [...elements].reverse()) pending.push(element);
+    if (next !== root && "tagName" in next && tagOf(next) === "a")
+    {
+      const href = attributeOf(next, "href");
+      if (href !== null) hrefs.push(href);
+    }
+  }
+  return hrefs;
+}

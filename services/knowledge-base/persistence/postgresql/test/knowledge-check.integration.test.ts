@@ -1,0 +1,503 @@
+import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { checkDueSources, checkSettings } from "../../../src/application/sources/check-pass.ts";
+import type { CrawlDependencies } from "../../../src/application/sources/site-crawler.ts";
+import type { KnowledgeScope } from "../../../src/domain/repositories/i-knowledge-repository.ts";
+import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
+import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { FetchRefusedError, type PublicFetchResult } from "../../../src/infrastructure/web/public-fetcher.ts";
+import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
+
+/** The reading of sites on the real store, with a web that is made up: every page and every address here is invented. */
+const applicationId = `app-${randomUUID()}`;
+const home = "https://exemplo.test/";
+
+interface FakePage
+{
+  readonly html?: string;
+  readonly contentType?: string;
+  readonly finalUrl?: string;
+  readonly fails?: string;
+  readonly body?: Buffer;
+  /** How long the request takes, in the clock the test keeps. */
+  readonly takesMs?: number;
+}
+
+/** A web of made-up pages, and a clock that only moves when the test says or a request takes time. */
+class FakeWeb
+{
+  public readonly pages = new Map<string, FakePage>();
+  public readonly fetched: string[] = [];
+  public readonly pauses: number[] = [];
+  public time = Date.now() + 1000;
+  public stop = false;
+
+  public dependencies(): CrawlDependencies
+  {
+    return {
+      fetchPage: (address) =>
+      {
+        this.fetched.push(address);
+        const page = this.pages.get(address);
+        if (page === undefined)
+        {
+          return Promise.reject(new FetchRefusedError("HTTP_STATUS", "The site answered 404"));
+        }
+        if (page.fails !== undefined) return Promise.reject(new FetchRefusedError("NETWORK", page.fails));
+        this.time += page.takesMs ?? 0;
+        const result: PublicFetchResult = {
+          status: "OK",
+          finalUrl: page.finalUrl ?? address,
+          contentType: page.contentType ?? "text/html; charset=utf-8",
+          body: page.body ?? Buffer.from(page.html ?? ""),
+          etag: null,
+          lastModified: null,
+        };
+        return Promise.resolve(result);
+      },
+      pause: (milliseconds) =>
+      {
+        this.pauses.push(milliseconds);
+        this.time += milliseconds;
+        return Promise.resolve();
+      },
+      now: () => this.time,
+      stopped: () => this.stop,
+    };
+  }
+}
+
+function page(title: string, text: string, links: readonly string[], footer = "Rua das Flores, 10"): FakePage
+{
+  const menu = links.map((link) => `<a href="${link}">${link}</a>`).join(" ");
+  return {
+    html:
+      `<html><head><title>${title}</title></head><body><nav>${menu}</nav><main><h1>${title}</h1><p>${text}</p></main><footer>${footer}</footer></body></html>`,
+  };
+}
+
+interface CountRow
+{
+  readonly count: number;
+}
+
+interface DocumentRow
+{
+  readonly address: string;
+  readonly removed: boolean;
+}
+
+interface SourceRow
+{
+  readonly lastError: string | null;
+  readonly lastCheckedAt: Date | null;
+  readonly nextCheckAt: Date;
+}
+
+let environment: DatabaseEnvironment;
+let database: Kysely<DB>;
+let store: PostgreSqlKnowledge;
+let owner: pg.Pool;
+
+beforeAll(async () =>
+{
+  environment = await startDatabaseEnvironment();
+  database = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("knowledge") }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  store = new PostgreSqlKnowledge(database);
+  owner = new pg.Pool({ connectionString: environment.connectionUrl("knowledge_owner") });
+}, 300000);
+
+afterAll(async () =>
+{
+  await database.destroy();
+  await owner.end();
+  await environment.stop();
+}, 300000);
+
+const created: KnowledgeScope[] = [];
+
+/** A tenant of the test, erased when the test ends: a pass reads every site that is due, so one test's must not meet another's. */
+function scopeOf(): KnowledgeScope
+{
+  const scope = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  created.push(scope);
+  return scope;
+}
+
+afterEach(async () =>
+{
+  for (const scope of created.splice(0)) await store.eraseTenant(scope);
+});
+
+async function siteOf(scope: KnowledgeScope, address = home, intervalSeconds = 3600): Promise<string>
+{
+  return store.addSource(scope, {
+    kind: "SITE",
+    address,
+    language: "portuguese",
+    checkIntervalSeconds: intervalSeconds,
+  });
+}
+
+async function pass(web: FakeWeb, failures: unknown[] = [], settings = checkSettings())
+{
+  return checkDueSources(
+    store,
+    settings,
+    web.dependencies(),
+    (_scope, _sourceId, error) => failures.push(error),
+  );
+}
+
+async function documentsOf(sourceId: string): Promise<readonly DocumentRow[]>
+{
+  const rows = await owner.query<DocumentRow>(
+    `SELECT address, removed_at IS NOT NULL AS removed FROM document WHERE source_id = $1`,
+    [sourceId],
+  );
+  return rows.rows.toSorted((first, second) => (first.address < second.address ? -1 : 1));
+}
+
+async function sourceOf(sourceId: string): Promise<SourceRow>
+{
+  const rows = await owner.query<SourceRow>(
+    `SELECT last_error AS "lastError", last_checked_at AS "lastCheckedAt", next_check_at AS "nextCheckAt" FROM source WHERE id = $1`,
+    [sourceId],
+  );
+  const row = rows.rows[0];
+  if (row === undefined) throw new Error("No such source");
+  return row;
+}
+
+async function versionsOf(sourceId: string): Promise<number>
+{
+  const rows = await owner.query<CountRow>(
+    `SELECT count(*)::int AS count FROM document_version v JOIN document d ON d.id = v.document_id WHERE d.source_id = $1`,
+    [sourceId],
+  );
+  return rows.rows[0]?.count ?? 0;
+}
+
+function threePages(web: FakeWeb): void
+{
+  web.pages.set(
+    home,
+    page("Início", "Bem-vindo ao museu.", [
+      "/horarios",
+      "/ingressos",
+      "https://outro.test/x",
+      "/agenda?mes=12",
+    ]),
+  );
+  web.pages.set(
+    "https://exemplo.test/horarios",
+    page("Horários", "Abrimos de terça a domingo, das 10h às 18h.", ["/"]),
+  );
+  web.pages.set(
+    "https://exemplo.test/ingressos",
+    page("Ingressos", "O ingresso custa vinte reais.", ["/horarios"]),
+  );
+}
+
+it("reads a site from its address, page by page with a pause, keeps the footer once, and answers from it", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  threePages(web);
+  const start = web.time;
+  const failures: unknown[] = [];
+  const result = await pass(web, failures);
+  expect(failures).toEqual([]);
+  expect(result).toMatchObject({ scopes: 1, sources: 1, pages: 3, changed: 3, removed: 0, failed: 0 });
+  expect(web.fetched).toEqual([home, "https://exemplo.test/horarios", "https://exemplo.test/ingressos"]);
+  expect(web.pauses).toEqual([500, 500]);
+  expect((await documentsOf(sourceId)).map((row) => row.address)).toEqual([
+    "https://exemplo.test#footer",
+    "https://exemplo.test/",
+    "https://exemplo.test/horarios",
+    "https://exemplo.test/ingressos",
+  ]);
+  const hits = await store.search(scope, "horário de funcionamento terça domingo", 5);
+  expect(hits[0]?.address).toBe("https://exemplo.test/horarios");
+  const source = await sourceOf(sourceId);
+  expect(source.lastError).toBeNull();
+  expect(source.lastCheckedAt).not.toBeNull();
+  expect(source.nextCheckAt.getTime()).toBeGreaterThanOrEqual(start + 3600 * 1000);
+  expect(await store.listProblems(scope)).toEqual([]);
+});
+
+it("takes nothing that is not due, and reads again only when the interval has passed, writing only what changed", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  threePages(web);
+  await pass(web);
+  const versions = await versionsOf(sourceId);
+  expect(await pass(web)).toMatchObject({ sources: 0 });
+  web.time += 3600 * 1000 + 1;
+  expect(await pass(web)).toMatchObject({ sources: 1, pages: 3, changed: 0 });
+  expect(await versionsOf(sourceId)).toBe(versions);
+  web.pages.set(
+    "https://exemplo.test/horarios",
+    page("Horários", "Agora abrimos também às segundas.", ["/"]),
+  );
+  web.time += 3600 * 1000 + 1;
+  expect(await pass(web)).toMatchObject({ sources: 1, changed: 1 });
+  expect(await versionsOf(sourceId)).toBe(versions + 1);
+  const hit = (await store.search(scope, "abrimos segundas", 5))[0];
+  expect(hit).toMatchObject({ address: "https://exemplo.test/horarios", version: 2 });
+});
+
+it("stops answering with a page that is no longer linked, but only after a check that finished, and never with the footer", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  threePages(web);
+  await pass(web);
+  web.pages.set(home, page("Início", "Bem-vindo ao museu.", ["/horarios"]));
+  // A check that stops at one page did not see the rest: nothing goes.
+  web.time += 3600 * 1000 + 1;
+  const cut = await pass(web, [], checkSettings({ maxPages: 1 }));
+  expect(cut.removed).toBe(0);
+  expect((await sourceOf(sourceId)).lastError).toContain("Stopped after 1 pages");
+  expect((await documentsOf(sourceId)).filter((row) => row.removed)).toEqual([]);
+  web.time += 3600 * 1000 + 1;
+  expect((await pass(web)).removed).toBe(1);
+  expect((await documentsOf(sourceId)).filter((row) => row.removed).map((row) => row.address)).toEqual([
+    "https://exemplo.test/ingressos",
+  ]);
+  expect(await store.search(scope, "ingresso custa vinte reais", 5)).toEqual([]);
+  expect((await store.search(scope, "Rua das Flores", 5)).map((hit) => hit.address)).toEqual([
+    "https://exemplo.test#footer",
+  ]);
+  // The page comes back: it answers again with the version it had.
+  web.pages.set(home, page("Início", "Bem-vindo ao museu.", ["/horarios", "/ingressos"]));
+  web.time += 3600 * 1000 + 1;
+  await pass(web);
+  expect((await store.search(scope, "ingresso custa vinte reais", 5))[0]).toMatchObject({ version: 1 });
+});
+
+it("stops where the time runs out, and says so, without removing anything", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  threePages(web);
+  await pass(web);
+  web.time += 3600 * 1000 + 1;
+  // Each request takes eight minutes of the clock: the third would start after the fifteen are gone.
+  for (const [address, fake] of [...web.pages]) web.pages.set(address, { ...fake, takesMs: 8 * 60 * 1000 });
+  const result = await pass(web);
+  expect(result.removed).toBe(0);
+  expect((await sourceOf(sourceId)).lastError).toContain("ran out of time");
+  expect((await documentsOf(sourceId)).filter((row) => row.removed)).toEqual([]);
+});
+
+it("keeps the version in force when a page fails, and says it as a problem until the page reads again", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  threePages(web);
+  await pass(web);
+  web.pages.set("https://exemplo.test/horarios", { fails: "connection reset" });
+  web.time += 3600 * 1000 + 1;
+  const failed = await pass(web);
+  expect(failed.removed).toBe(0);
+  expect(await store.listProblems(scope)).toMatchObject([{
+    address: "https://exemplo.test/horarios",
+    reason: "connection reset",
+  }]);
+  expect((await store.search(scope, "terça a domingo", 5))[0]).toMatchObject({ version: 1 });
+  expect((await documentsOf(sourceId)).filter((row) => row.removed)).toEqual([]);
+  web.time += 3600 * 1000 + 1;
+  await pass(web);
+  expect(await store.listProblems(scope)).toHaveLength(1);
+  web.pages.set(
+    "https://exemplo.test/horarios",
+    page("Horários", "Abrimos de terça a domingo, das 10h às 18h.", ["/"]),
+  );
+  web.time += 3600 * 1000 + 1;
+  await pass(web);
+  expect(await store.listProblems(scope)).toEqual([]);
+});
+
+it("keeps what the site said while it is down, tries again within the hour, and clears the problem when it is back", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope, home, 86400);
+  const web = new FakeWeb();
+  threePages(web);
+  await pass(web);
+  web.pages.set(home, { fails: "getaddrinfo ENOTFOUND" });
+  web.time += 86400 * 1000 + 1;
+  const down = web.time;
+  const result = await pass(web);
+  expect(result).toMatchObject({ sources: 1, pages: 0, removed: 0 });
+  const source = await sourceOf(sourceId);
+  expect(source.lastError).toBe("getaddrinfo ENOTFOUND");
+  expect(source.nextCheckAt.getTime()).toBeLessThanOrEqual(down + 3600 * 1000);
+  expect(source.nextCheckAt.getTime()).toBeGreaterThan(down + 3500 * 1000);
+  expect((await store.search(scope, "terça a domingo", 5))[0]).toMatchObject({ version: 1 });
+  expect(await store.listProblems(scope)).toMatchObject([{ address: home }]);
+  web.pages.set(home, page("Início", "Bem-vindo ao museu.", ["/horarios", "/ingressos"]));
+  web.time += 3600 * 1000 + 1;
+  expect(await pass(web)).toMatchObject({ sources: 1, pages: 3 });
+  expect((await sourceOf(sourceId)).lastError).toBeNull();
+  expect(await store.listProblems(scope)).toEqual([]);
+});
+
+it(
+  "makes a problem of a page that says nothing, and of a page too deeply nested, and goes on with the others",
+  async () =>
+  {
+    const scope = scopeOf();
+    const sourceId = await siteOf(scope);
+    const other = await siteOf(scope, "https://outro-exemplo.test/");
+    const web = new FakeWeb();
+    web.pages.set(home, page("Início", "Bem-vindo.", ["/vazia", "/fundo", "/boa"]));
+    web.pages.set("https://exemplo.test/vazia", {
+      html: "<html><body><nav>só menu</nav><script>1</script></body></html>",
+    });
+    web.pages.set("https://exemplo.test/fundo", {
+      html: `<html><body>${"<div>".repeat(50_000)}Fundo${"</div>".repeat(50_000)}</body></html>`,
+    });
+    web.pages.set("https://exemplo.test/boa", page("Boa", "Uma página boa.", []));
+    web.pages.set("https://outro-exemplo.test/", page("Outro", "Outro site, outro texto.", []));
+    const failures: unknown[] = [];
+    const result = await pass(web, failures);
+    expect(failures).toEqual([]);
+    expect(result.sources).toBe(2);
+    const problems = await store.listProblems(scope);
+    expect(problems.map((problem) => problem.address)).toContain("https://exemplo.test/vazia");
+    expect(problems.find((problem) => problem.address === "https://exemplo.test/vazia")?.reason).toBe(
+      "The page says nothing a reader can use",
+    );
+    expect((await store.search(scope, "página boa", 5))[0]?.address).toBe("https://exemplo.test/boa");
+    expect((await store.search(scope, "Outro site", 5))[0]?.address).toBe("https://outro-exemplo.test/");
+    expect(await sourceOf(other)).toMatchObject({ lastError: null });
+    expect((await sourceOf(sourceId)).lastCheckedAt).not.toBeNull();
+  },
+  120000,
+);
+
+it("follows the site to where its start page ended, reads a page reached by two addresses once, and a text found under two paths once", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope, "https://exemplo.test/");
+  const web = new FakeWeb();
+  const www = "https://www.exemplo.test";
+  web.pages.set("https://exemplo.test/", {
+    ...page("Início", "Bem-vindo.", [
+      "/sobre",
+      "/sobre/",
+      "/sobre/index.html",
+      "/copia",
+      "https://exemplo.test/fora",
+    ]),
+    finalUrl: `${www}/`,
+  });
+  web.pages.set(`${www}/sobre`, page("Sobre", "Somos um museu pequeno.", []));
+  web.pages.set(`${www}/sobre/`, page("Sobre", "Somos um museu pequeno.", []));
+  web.pages.set(`${www}/copia`, page("Sobre", "Somos um museu pequeno.", []));
+  web.pages.set("https://exemplo.test/fora", page("Fora", "Outra origem.", []));
+  await pass(web);
+  expect(web.fetched).not.toContain("https://exemplo.test/fora");
+  expect(web.fetched.filter((address) => address.includes("/sobre"))).toHaveLength(1);
+  const documents = (await documentsOf(sourceId)).map((row) => row.address);
+  expect(documents).toContain(`${www}/sobre`);
+  expect(documents).not.toContain(`${www}/copia`);
+  expect(documents).toContain(`${www}#footer`);
+});
+
+it("reads a page in the character set it is sent in, so that its accents are kept", async () =>
+{
+  const scope = scopeOf();
+  await siteOf(scope);
+  const web = new FakeWeb();
+  web.pages.set(home, {
+    contentType: "text/html; charset=iso-8859-1",
+    body: Buffer.from(
+      "<html><body><main><h1>Atenção</h1><p>Atendimento às crianças.</p></main></body></html>",
+      "latin1",
+    ),
+  });
+  await pass(web);
+  expect((await store.search(scope, "atendimento crianças", 5))[0]?.text).toContain(
+    "Atendimento às crianças",
+  );
+});
+
+it("never takes a site that another pass holds, and not a site whose check is still running when the time runs out", async () =>
+{
+  const scope = scopeOf();
+  const ids = [await siteOf(scope, "https://a.test/"), await siteOf(scope, "https://b.test/")];
+  const at = new Date(Date.now() + 1000);
+  const [first, second] = await Promise.all([
+    store.claimDue(scope, at, 1, 1800),
+    store.claimDue(scope, at, 1, 1800),
+  ]);
+  const taken = [...first, ...second].map((source) => source.id);
+  expect(taken).toHaveLength(2);
+  expect(new Set(taken)).toEqual(new Set(ids));
+  expect(await store.claimDue(scope, at, 5, 1800)).toEqual([]);
+  const settings = checkSettings();
+  expect(settings.leaseSeconds).toBeGreaterThan(settings.limits.deadlineMs / 1000);
+  const afterDeadline = new Date(at.getTime() + settings.limits.deadlineMs + 60_000);
+  expect(await store.claimDue(scope, afterDeadline, 5, settings.leaseSeconds)).toEqual([]);
+  const afterLease = new Date(at.getTime() + 1800 * 1000 + 1000);
+  expect((await store.claimDue(scope, afterLease, 5, 1800)).map((source) => source.id).sort()).toEqual(
+    [...ids].sort(),
+  );
+});
+
+it("finds the tenants that have a site due, and only those", async () =>
+{
+  const due = scopeOf();
+  const later = scopeOf();
+  const removed = scopeOf();
+  const note = scopeOf();
+  await siteOf(due);
+  await siteOf(later);
+  const gone = await siteOf(removed);
+  await store.removeSource(removed, gone);
+  await store.addNote(note, { text: "Aberto aos sábados.", language: "portuguese" });
+  await owner.query(`UPDATE source SET next_check_at = now() + interval '1 day' WHERE tenant_id = $1`, [
+    later.tenantId,
+  ]);
+  const found = (await store.scopesDue(new Date(Date.now() + 1000))).map((scope) => scope.tenantId);
+  expect(found).toContain(due.tenantId);
+  for (const other of [later, removed, note]) expect(found).not.toContain(other.tenantId);
+  await store.checkNow(later, (await store.listSources(later))[0]?.id ?? "");
+  expect((await store.scopesDue(new Date(Date.now() + 1000))).map((scope) => scope.tenantId)).toContain(
+    later.tenantId,
+  );
+});
+
+it("keeps the sites of two tenants apart when one pass reads both", async () =>
+{
+  const first = scopeOf();
+  const second = scopeOf();
+  await siteOf(first);
+  await siteOf(second);
+  const web = new FakeWeb();
+  threePages(web);
+  await pass(web);
+  for (const scope of [first, second])
+  {
+    expect(await store.search(scope, "ingresso vinte reais", 5)).toHaveLength(1);
+  }
+  expect((await store.listSources(first)).map((source) => source.id)).not.toEqual(
+    (await store.listSources(second)).map((source) => source.id),
+  );
+});

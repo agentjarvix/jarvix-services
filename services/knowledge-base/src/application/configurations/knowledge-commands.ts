@@ -1,10 +1,13 @@
 import { createAccessVerifier } from "@agentjarvix/sdk/access";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
+import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import pino from "pino";
 import { knowledgeMcpHttpServer } from "../../infrastructure/mcp/knowledge-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { fetchPublic, pageLimits, systemDependencies } from "../../infrastructure/web/public-fetcher.ts";
+import { checkDueSources, checkSettings } from "../sources/check-pass.ts";
 
 function requiredVariable(name: string): string
 {
@@ -54,5 +57,53 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
   logger.info("listening");
   await new Promise<void>((resolve) => shutdown.addEventListener("abort", () => resolve(), { once: true }));
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  await pool.end();
+}
+
+/**
+ * Reads the sites that are due, as a process of its own: one pass after another, with a pause between them, until it is
+ * stopped. Several of these may run at once, because a pass takes a site only when no other has it.
+ */
+export async function runCheck(shutdown: AbortSignal): Promise<void>
+{
+  const logger = pino({ name: "knowledge-base-check", level: optionalVariable("LOG_LEVEL") ?? "info" });
+  const pool = new pg.Pool({ connectionString: requiredVariable("KNOWLEDGE_DATABASE_URL"), max: 3 });
+  const database = new Kysely<DB>({
+    dialect: new PostgresDialect({ pool }),
+    plugins: [new CamelCasePlugin()],
+  });
+  const knowledge = new PostgreSqlKnowledge(database);
+  const settings = checkSettings({
+    maxPages: positiveInteger("KNOWLEDGE_CHECK_MAX_PAGES", 200),
+    deadlineSeconds: positiveInteger("KNOWLEDGE_CHECK_DEADLINE_SECONDS", 900),
+    pauseMilliseconds: positiveInteger("KNOWLEDGE_CHECK_PAUSE_MILLISECONDS", 500),
+    sourcesPerScope: positiveInteger("KNOWLEDGE_CHECK_SOURCES_PER_TENANT", 3),
+    retrySeconds: positiveInteger("KNOWLEDGE_CHECK_RETRY_SECONDS", 3600),
+  });
+  const interval = positiveInteger("KNOWLEDGE_CHECK_INTERVAL_SECONDS", 30) * 1000;
+  while (!shutdown.aborted)
+  {
+    const result = await checkDueSources(
+      knowledge,
+      settings,
+      {
+        fetchPage: (address) => fetchPublic(address, pageLimits, {}, systemDependencies),
+        pause: (milliseconds) => sleep(milliseconds, undefined, { signal: shutdown }).catch(() => undefined),
+        now: () => Date.now(),
+        stopped: () => shutdown.aborted,
+      },
+      (scope, sourceId, error) =>
+        logger.error(
+          { applicationId: scope.applicationId, tenantId: scope.tenantId, sourceId, error },
+          "check failed",
+        ),
+    ).catch((error: unknown) =>
+    {
+      logger.error({ error }, "pass failed");
+      return null;
+    });
+    if (result !== null && result.sources > 0) logger.info(result, "checked");
+    await sleep(interval, undefined, { signal: shutdown }).catch(() => undefined);
+  }
   await pool.end();
 }
