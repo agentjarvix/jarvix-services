@@ -9,7 +9,7 @@ const indexNames: ReadonlySet<string> = new Set([
 
 /** What is not a page: a link to it is never followed. */
 const notPages =
-  /\.(?:jpe?g|png|gif|webp|svg|ico|bmp|tiff?|pdf|docx?|xlsx?|pptx?|odt|ods|zip|rar|7z|gz|tar|mp3|mp4|m4a|avi|mov|wmv|mkv|wav|css|js|json|xml|rss|atom|woff2?|ttf|eot|exe|dmg|apk|iso)$/iu;
+  /\.(?:jpe?g|png|gif|webp|svg|ico|bmp|tiff?|pdf|docx?|xlsx?|pptx?|odt|ods|zip|rar|7z|gz|tar|mp3|mp4|m4a|avi|mov|wmv|mkv|wav|css|js|json|xml|rss|atom|md|markdown|txt|csv|woff2?|ttf|eot|exe|dmg|apk|iso)$/iu;
 
 /**
  * The address a page is kept by: no fragment and no query, the host in lower case, and no trailing slash or index file,

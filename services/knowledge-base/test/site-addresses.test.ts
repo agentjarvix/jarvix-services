@@ -76,7 +76,17 @@ describe("where the reading of a site may go", () =>
     const scope = home ?? missing();
     const from = "https://www.exemplo.com.br/";
     expect(followedAddress("/agenda?mes=12", from, scope)).toBeNull();
-    for (const file of ["/logo.png", "/lei.pdf", "/tabela.XLSX", "/site.css", "/feed.xml", "/video.mp4"])
+    for (const file of [
+      "/logo.png",
+      "/lei.pdf",
+      "/tabela.XLSX",
+      "/site.css",
+      "/feed.xml",
+      "/video.mp4",
+      "/docs/start.md",
+      "/llms.txt",
+      "/precos.csv",
+    ])
     {
       expect(followedAddress(file, from, scope)).toBeNull();
     }
