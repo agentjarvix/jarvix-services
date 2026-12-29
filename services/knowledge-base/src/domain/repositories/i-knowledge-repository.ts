@@ -27,6 +27,13 @@ export interface SourceToAdd
   readonly saidById?: string;
 }
 
+/** The bytes a version was read from, kept so that the reading can be done again when it improves. */
+export interface OriginalToSave
+{
+  readonly contentType: string;
+  readonly content: Uint8Array;
+}
+
 /** One reading of a document, divided into passages. */
 export interface VersionToSave
 {
@@ -37,6 +44,8 @@ export interface VersionToSave
   readonly textHash: string;
   readonly scanned: boolean;
   readonly passages: readonly PassageToSave[];
+  /** Kept with a new version, for a file; nothing is written when the text is the same as the version in force. */
+  readonly original?: OriginalToSave;
 }
 
 export interface SavedVersion

@@ -18,12 +18,27 @@ answer a question and answers only from them. It has its own data, tests, versio
 | Command | What it does |
 |---|---|
 | `serve` | The MCP server at `/mcp`, behind the check of each call's access. |
-| `check` | Reads the sites that are due, one pass after another, until it is stopped. A pass takes a site only when no other has it, so several may run at once. |
+| `check` | Reads the sites and the PDF files that are due, one pass after another, until it is stopped. A pass takes a source only when no other has it. |
 
 A check reads a site from its start page, breadth first, only the pages inside the start page's directory and on its
 origin, one request at a time. It keeps a new version of a page only when its text changed. It stops answering with a
 page that is no longer linked, or that the site says is gone (404, 410), but only after a check that finished; a check
 cut by the page cap or the time limit says so and removes nothing. Only HTML pages are read for now.
+
+A PDF file is fetched from its address (at most 25 MB), checked by its `%PDF-` first bytes, and converted to Markdown by
+a [Docling](https://github.com/docling-project/docling-serve) server in one request, with OCR for the pages that are
+images. A law (many `Art. 1º` lines) is divided by article, paragraph, item and subitem, with paths such as
+`art-5/par-2/inc-3` that are named by the numbers, so they do not change when an article is added; any other document
+is divided by its headings. A passage is marked as scanned when any page it spans was read by OCR, so an answer can say
+so. The bytes are kept with the version; a file whose bytes did not change is not converted again. A file over 200
+pages (`KNOWLEDGE_FILE_MAX_PAGES`), a link that gives something else than a PDF, and a file with no text become a
+problem the customer can read. The page of a passage comes from the page breaks Docling writes, which is approximate on
+some layouts.
+
+**Production condition:** run one `check` process. It converts one file at a time, with a pause after each, so that
+a Docling that other products share is not kept busy, and it sends the whole file in one request, never in slices of
+pages, because a slice would cut an article or a table. If another product or a second `check` starts using the same
+Docling, or its workers are fewer, slices of pages have to come back, and that is to be decided with production data.
 
 Tools, for the model, both read-only: `search`, with a question in words, gives passages with key, address, version and
 exact text; `read`, with a key, gives the passage with the headings above it and the passage before and after it.

@@ -3,8 +3,14 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { checkDueSources, checkSettings } from "../../../src/application/sources/check-pass.ts";
+import type { FileDependencies } from "../../../src/application/sources/file-reader.ts";
 import type { CrawlDependencies } from "../../../src/application/sources/site-crawler.ts";
 import type { KnowledgeScope } from "../../../src/domain/repositories/i-knowledge-repository.ts";
+import {
+  type PdfConversion,
+  PdfConversionError,
+} from "../../../src/infrastructure/docling/docling-pdf-conversion.ts";
+import { pageBreakMarker } from "../../../src/infrastructure/pdf/pdf-markdown.ts";
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
 import { FetchRefusedError, type PublicFetchResult } from "../../../src/infrastructure/web/public-fetcher.ts";
@@ -84,6 +90,99 @@ function page(title: string, text: string, links: readonly string[], footer = "R
   };
 }
 
+/** The files of a made-up web, and a converter that gives what the test says and counts how often it is asked. */
+class FakeFiles
+{
+  public readonly files = new Map<string, Buffer | number | string>();
+  public readonly converted: Uint8Array[] = [];
+  public readonly lastPages: number[] = [];
+  public conversion: PdfConversion | Error = { markdown: "", pageCount: 0, scannedPages: [] };
+  public readonly stopper = new AbortController();
+
+  public dependencies(configured = true): FileDependencies
+  {
+    return {
+      fetchFile: (address) =>
+      {
+        const file = this.files.get(address);
+        if (file === undefined)
+        {
+          return Promise.reject(new FetchRefusedError("HTTP_STATUS", "The site answered 404", 404));
+        }
+        if (typeof file === "number")
+        {
+          return Promise.reject(
+            new FetchRefusedError("HTTP_STATUS", `The site answered ${String(file)}`, file),
+          );
+        }
+        if (typeof file === "string") return Promise.reject(new FetchRefusedError("NETWORK", file));
+        const result: PublicFetchResult = {
+          status: "OK",
+          finalUrl: address,
+          contentType: "application/pdf",
+          body: file,
+          etag: null,
+          lastModified: null,
+        };
+        return Promise.resolve(result);
+      },
+      convert: configured
+        ? (pdf, _signal, lastPage) =>
+        {
+          this.converted.push(pdf);
+          this.lastPages.push(lastPage);
+          return this.conversion instanceof Error
+            ? Promise.reject(this.conversion)
+            : Promise.resolve(this.conversion);
+        }
+        : null,
+      signal: this.stopper.signal,
+    };
+  }
+}
+
+const noFiles: FileDependencies = {
+  fetchFile: () => Promise.reject(new FetchRefusedError("NETWORK", "No files in this test")),
+  convert: null,
+  signal: new AbortController().signal,
+};
+
+const manual = "https://exemplo.test/regulamento.pdf";
+
+function pdfOf(text: string): Buffer
+{
+  return Buffer.from(`%PDF-1.7\n${text}`);
+}
+
+const manualMarkdown = [
+  "## REGULAMENTO DO MUSEU",
+  "## CAPÍTULO I",
+  "- Art. 1º O museu abre de terça a domingo, das 10h às 18h.",
+  "- § 1º Fecha nos feriados nacionais.",
+  "- Art. 2º O ingresso custa vinte reais.",
+  pageBreakMarker,
+  "- Art. 3º A visita guiada dura uma hora.",
+].join("\n\n");
+
+interface OriginalRow
+{
+  readonly contentType: string;
+  readonly size: number;
+}
+
+interface ScannedRow
+{
+  readonly scanned: boolean;
+}
+
+/** A file that cannot be read, why, and what makes the test world so. */
+interface UnreadableFile
+{
+  readonly address: string;
+  readonly reason: RegExp;
+  readonly arrange: () => void;
+}
+
 interface CountRow
 {
   readonly count: number;
@@ -152,12 +251,18 @@ async function siteOf(scope: KnowledgeScope, address = home, intervalSeconds = 3
   });
 }
 
-async function pass(web: FakeWeb, failures: unknown[] = [], settings = checkSettings())
+async function pass(
+  web: FakeWeb,
+  failures: unknown[] = [],
+  settings = checkSettings(),
+  files: FileDependencies = noFiles,
+)
 {
   return checkDueSources(
     store,
     settings,
     web.dependencies(),
+    files,
     (_scope, _sourceId, error) => failures.push(error),
   );
 }
@@ -557,4 +662,209 @@ it("never lets a second pass take a site while the first is reading it, even the
   expect(first.sources).toBe(3);
   expect(secondPass).toMatchObject({ sources: 0 });
   expect([...web.fetched, ...meanwhile.fetched].toSorted()).toEqual([...hosts].toSorted());
+});
+
+async function fileSourceOf(scope: KnowledgeScope, address = manual, intervalSeconds = 86400): Promise<string>
+{
+  return store.addSource(scope, {
+    kind: "FILE",
+    address,
+    language: "portuguese",
+    checkIntervalSeconds: intervalSeconds,
+  });
+}
+
+it("reads a PDF with Docling, keeps its bytes, divides a law by article and paragraph, and answers from it", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await fileSourceOf(scope);
+  const web = new FakeWeb();
+  const files = new FakeFiles();
+  files.files.set(manual, pdfOf("regulamento"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  const failures: unknown[] = [];
+  const result = await pass(web, failures, checkSettings(), files.dependencies());
+  expect(failures).toEqual([]);
+  expect(result).toMatchObject({ scopes: 1, sources: 1, files: 1, changed: 1, failed: 0 });
+  // One request for the whole file, asking for one page more than the most that is read.
+  expect(files.lastPages).toEqual([201]);
+  const hits = await store.search(scope, "quanto custa o ingresso", 5);
+  expect(hits[0]).toMatchObject({ address: manual, scanned: false });
+  expect(hits[0]?.text).toContain("Art. 2º O ingresso custa vinte reais");
+  const paragraph = await store.search(scope, "feriados nacionais", 5);
+  const read = paragraph[0] === undefined ? null : await store.read(scope, paragraph[0].key);
+  expect(read?.parents.map((parent) => parent.heading)).toEqual(["Art. 1"]);
+  const originals = await owner.query<OriginalRow>(
+    `SELECT o.content_type AS "contentType", length(o.content)::int AS size FROM document_original o
+     JOIN document_version v ON v.id = o.version_id JOIN document d ON d.id = v.document_id WHERE d.source_id = $1`,
+    [sourceId],
+  );
+  expect(originals.rows).toEqual([{ contentType: "application/pdf", size: pdfOf("regulamento").length }]);
+  expect((await sourceOf(sourceId)).lastError).toBeNull();
+  expect(web.pauses).toEqual([10_000]);
+  expect(await store.listProblems(scope)).toEqual([]);
+});
+
+it("does not convert a file again when its bytes are the same, and keeps a version only when the text changed", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await fileSourceOf(scope, manual, 3600);
+  const web = new FakeWeb();
+  const files = new FakeFiles();
+  files.files.set(manual, pdfOf("um"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  await pass(web, [], checkSettings(), files.dependencies());
+  web.time += 3600 * 1000 + 1;
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 1, changed: 0 });
+  expect(files.converted).toHaveLength(1);
+  // Other bytes that say the same: converted, and the text is the same, so there is no new version.
+  files.files.set(manual, pdfOf("dois"));
+  web.time += 3600 * 1000 + 1;
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ changed: 0 });
+  expect(files.converted).toHaveLength(2);
+  expect(await versionsOf(sourceId)).toBe(1);
+  // Other bytes that say something else: a new version, and the old one stays.
+  files.files.set(manual, pdfOf("tres"));
+  files.conversion = {
+    markdown: manualMarkdown.replace("vinte reais", "trinta reais"),
+    pageCount: 2,
+    scannedPages: [],
+  };
+  web.time += 3600 * 1000 + 1;
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ changed: 1 });
+  expect(await versionsOf(sourceId)).toBe(2);
+  const hits = await store.search(scope, "ingresso custa", 5);
+  expect(hits[0]?.text).toContain("trinta reais");
+  expect(hits[0]?.version).toBe(2);
+});
+
+it("marks as scanned the passages that come from a page read by OCR, and the version", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await fileSourceOf(scope);
+  const files = new FakeFiles();
+  files.files.set(manual, pdfOf("scan"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [2] };
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  const first = await store.search(scope, "ingresso custa vinte reais", 5);
+  expect(first[0]?.scanned).toBe(false);
+  const third = await store.search(scope, "visita guiada dura uma hora", 5);
+  expect(third[0]?.scanned).toBe(true);
+  const rows = await owner.query<ScannedRow>(
+    `SELECT v.scanned FROM document_version v JOIN document d ON d.id = v.document_id WHERE d.source_id = $1`,
+    [sourceId],
+  );
+  expect(rows.rows).toEqual([{ scanned: true }]);
+});
+
+it("says why a file was not read, and never makes a passage of it", async () =>
+{
+  const scope = scopeOf();
+  const web = new FakeWeb();
+  const files = new FakeFiles();
+  const cases: readonly UnreadableFile[] = [
+    {
+      address: "https://exemplo.test/html.pdf",
+      reason: /did not give a PDF/u,
+      arrange: () => files.files.set("https://exemplo.test/html.pdf", Buffer.from("<html>Not found</html>")),
+    },
+    {
+      address: "https://exemplo.test/long.pdf",
+      reason: /more than 200 pages/u,
+      arrange: () =>
+      {
+        files.files.set("https://exemplo.test/long.pdf", pdfOf("long"));
+        files.conversion = {
+          markdown: `${manualMarkdown}\n\n${pageBreakMarker}\n\n`,
+          pageCount: 201,
+          scannedPages: [],
+        };
+      },
+    },
+    {
+      address: "https://exemplo.test/blank.pdf",
+      reason: /says nothing a reader can use/u,
+      arrange: () =>
+      {
+        files.files.set("https://exemplo.test/blank.pdf", pdfOf("blank"));
+        files.conversion = { markdown: "<!-- image -->", pageCount: 1, scannedPages: [] };
+      },
+    },
+    {
+      address: "https://exemplo.test/down.pdf",
+      reason: /could not be read: Docling request unavailable/u,
+      arrange: () =>
+      {
+        files.files.set("https://exemplo.test/down.pdf", pdfOf("down"));
+        files.conversion = new PdfConversionError("Docling request unavailable");
+      },
+    },
+  ];
+  for (const entry of cases)
+  {
+    const sourceId = await fileSourceOf(scope, entry.address, 86400);
+    entry.arrange();
+    web.time += 1;
+    const result = await pass(web, [], checkSettings(), files.dependencies());
+    expect(result).toMatchObject({ files: 1, changed: 0 });
+    const problems = await store.listProblems(scope);
+    expect(problems.find((problem) => problem.address === entry.address)?.reason).toMatch(entry.reason);
+    expect(await versionsOf(sourceId)).toBe(0);
+    expect((await sourceOf(sourceId)).lastError).toMatch(entry.reason);
+  }
+  // A converter that is down is tried again soon, and a file that is not a PDF at the normal interval.
+  const down = (await store.listSources(scope)).find((source) => source.address.endsWith("down.pdf"));
+  const html = (await store.listSources(scope)).find((source) => source.address.endsWith("html.pdf"));
+  expect(Date.parse(down?.nextCheckAt ?? "") - web.time).toBeLessThanOrEqual(3600 * 1000);
+  expect(Date.parse(html?.nextCheckAt ?? "") - web.time).toBeGreaterThan(80_000_000);
+});
+
+it("tells the customer that PDFs are not set up when there is no Docling, and the file waits", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await fileSourceOf(scope);
+  const files = new FakeFiles();
+  files.files.set(manual, pdfOf("x"));
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies(false));
+  expect((await store.listProblems(scope))[0]?.reason).toBe("PDF reading is not set up in this service");
+  expect(await versionsOf(sourceId)).toBe(0);
+  expect(files.converted).toEqual([]);
+});
+
+it("keeps answering with a file that cannot be reached for a while, and stops answering with one that is gone", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await fileSourceOf(scope, manual, 3600);
+  const web = new FakeWeb();
+  const files = new FakeFiles();
+  files.files.set(manual, pdfOf("um"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  await pass(web, [], checkSettings(), files.dependencies());
+  files.files.set(manual, 503);
+  web.time += 3600 * 1000 + 1;
+  await pass(web, [], checkSettings(), files.dependencies());
+  expect((await store.search(scope, "ingresso custa", 5))[0]?.address).toBe(manual);
+  files.files.delete(manual);
+  web.time += 3600 * 1000 + 1;
+  await pass(web, [], checkSettings(), files.dependencies());
+  expect(await store.search(scope, "ingresso custa", 5)).toEqual([]);
+  expect((await documentsOf(sourceId))[0]?.removed).toBe(true);
+});
+
+it("takes one file at a time for a tenant, with a pause after each, so that a first load goes little by little", async () =>
+{
+  const scope = scopeOf();
+  const second = "https://exemplo.test/preco.pdf";
+  await fileSourceOf(scope, manual);
+  await fileSourceOf(scope, second);
+  const web = new FakeWeb();
+  const files = new FakeFiles();
+  files.files.set(manual, pdfOf("um"));
+  files.files.set(second, pdfOf("dois"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 1 });
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 1 });
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 0 });
+  expect(files.converted).toHaveLength(2);
+  expect(web.pauses).toEqual([10_000, 10_000]);
 });

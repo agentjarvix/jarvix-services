@@ -67,9 +67,16 @@ interface PassageRow
   readonly saidAt: Date | string | null;
 }
 
+/** The hash of the bytes a version was read from. */
+interface OriginalHashRow
+{
+  readonly hash: string;
+}
+
 interface ClaimedRow
 {
   readonly id: string;
+  readonly kind: string;
   readonly address: string;
   readonly language: string;
   readonly checkIntervalSeconds: number;
@@ -452,6 +459,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     at: Date,
     limit: number,
     leaseSeconds: number,
+    kind: "SITE" | "FILE" = "SITE",
   ): Promise<readonly ClaimedSource[]>
   {
     return inScope(this.database, scope, async (transaction) =>
@@ -460,18 +468,20 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         WITH due AS (
           SELECT id FROM source
           WHERE application_id = ${scope.applicationId} AND tenant_id = ${scope.tenantId}
-            AND kind = 'SITE' AND removed_at IS NULL AND next_check_at <= ${at.toISOString()}::timestamptz
+            AND kind = ${kind} AND removed_at IS NULL AND next_check_at <= ${at.toISOString()}::timestamptz
           ORDER BY next_check_at, id
           LIMIT ${limit}
           FOR UPDATE SKIP LOCKED
         )
         UPDATE source SET next_check_at = ${at.toISOString()}::timestamptz + make_interval(secs => ${leaseSeconds})
         FROM due WHERE source.id = due.id
-        RETURNING source.id, source.address, source.language, source.check_interval_seconds`.execute(
-        transaction,
-      );
+        RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds`
+        .execute(
+          transaction,
+        );
       return rows.map((row): ClaimedSource => ({
         id: row.id,
+        kind: row.kind === "FILE" ? "FILE" : "SITE",
         address: row.address,
         language: sourceLanguageOf(row.language),
         checkIntervalSeconds: row.checkIntervalSeconds,
@@ -505,6 +515,21 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
         .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
         .execute();
+    });
+  }
+
+  public openOriginalHash(scope: KnowledgeScope, sourceId: string, address: string): Promise<string | null>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<OriginalHashRow>`
+        SELECT encode(sha256(o.content), 'hex') AS hash
+        FROM document d
+        JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
+        JOIN document_original o ON o.version_id = v.id
+        WHERE d.application_id = ${scope.applicationId} AND d.tenant_id = ${scope.tenantId}
+          AND d.source_id = ${sourceId} AND d.address = ${address}`.execute(transaction);
+      return rows[0]?.hash ?? null;
     });
   }
 
@@ -660,6 +685,14 @@ async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): P
     textHash: version.textHash,
     scanned: version.scanned,
   }).returning("id").executeTakeFirstOrThrow();
+  if (version.original !== undefined)
+  {
+    await transaction.insertInto("documentOriginal").values({
+      versionId: saved.id,
+      contentType: version.original.contentType,
+      content: Buffer.from(version.original.content),
+    }).execute();
+  }
   let ordinal = 0;
   for (const passage of version.passages)
   {

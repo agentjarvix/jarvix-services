@@ -3,11 +3,21 @@ import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import pino from "pino";
+import {
+  DoclingPdfConversion,
+  DoclingRequestOptionsSchema,
+} from "../../infrastructure/docling/docling-pdf-conversion.ts";
 import { knowledgeMcpHttpServer } from "../../infrastructure/mcp/knowledge-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
-import { fetchPublic, pageLimits, systemDependencies } from "../../infrastructure/web/public-fetcher.ts";
+import {
+  fetchPublic,
+  pageLimits,
+  type PublicFetchLimits,
+  systemDependencies,
+} from "../../infrastructure/web/public-fetcher.ts";
 import { checkDueSources, checkSettings } from "../sources/check-pass.ts";
+import type { FileDependencies } from "../sources/file-reader.ts";
 
 function requiredVariable(name: string): string
 {
@@ -79,7 +89,31 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
     pauseMilliseconds: positiveInteger("KNOWLEDGE_CHECK_PAUSE_MILLISECONDS", 500),
     sourcesPerScope: positiveInteger("KNOWLEDGE_CHECK_SOURCES_PER_TENANT", 3),
     retrySeconds: positiveInteger("KNOWLEDGE_CHECK_RETRY_SECONDS", 3600),
+    fileMaxPages: positiveInteger("KNOWLEDGE_FILE_MAX_PAGES", 200),
+    filesPerScope: positiveInteger("KNOWLEDGE_CHECK_FILES_PER_TENANT", 1),
+    filePauseSeconds: positiveInteger("KNOWLEDGE_FILE_PAUSE_SECONDS", 10),
   });
+  const fileLimits: PublicFetchLimits = {
+    maxBytes: positiveInteger("KNOWLEDGE_FILE_MAX_BYTES", 25 * 1024 * 1024),
+    timeoutMs: 120_000,
+    maxRedirects: pageLimits.maxRedirects,
+  };
+  // Docling is the one that the rest of Jarvix reads PDFs with, shared with them: without its address, a file is a
+  // problem that says so. This process converts one file at a time, and only one `check` process may run.
+  const doclingUrl = optionalVariable("KNOWLEDGE_DOCLING_URL");
+  const docling = doclingUrl === undefined ? null : new DoclingPdfConversion({
+    url: doclingUrl,
+    apiKey: requiredVariable("KNOWLEDGE_DOCLING_API_KEY"),
+    timeoutMs: positiveInteger("KNOWLEDGE_DOCLING_TIMEOUT_SECONDS", 300) * 1000,
+    options: DoclingRequestOptionsSchema.parse({}),
+  });
+  const files: FileDependencies = {
+    fetchFile: (address) => fetchPublic(address, fileLimits, {}, systemDependencies),
+    convert: docling === null
+      ? null
+      : (pdf, signal, lastPage) => docling.pdfToMarkdown(pdf, signal, lastPage),
+    signal: shutdown,
+  };
   const interval = positiveInteger("KNOWLEDGE_CHECK_INTERVAL_SECONDS", 30) * 1000;
   while (!shutdown.aborted)
   {
@@ -92,6 +126,7 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
         now: () => Date.now(),
         stopped: () => shutdown.aborted,
       },
+      files,
       (scope, sourceId, error) =>
         logger.error(
           { applicationId: scope.applicationId, tenantId: scope.tenantId, sourceId, error },

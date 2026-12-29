@@ -5,6 +5,7 @@ import type { KnowledgeScope } from "./i-knowledge-repository.ts";
 export interface ClaimedSource
 {
   readonly id: string;
+  readonly kind: "SITE" | "FILE";
   readonly address: string;
   readonly language: SourceLanguage;
   readonly checkIntervalSeconds: number;
@@ -26,7 +27,7 @@ export interface IKnowledgeSchedule
   /** The application and tenant of every site due at `at`, for a pass that starts from nobody. */
   scopesDue(at: Date): Promise<readonly KnowledgeScope[]>;
   /**
-   * Takes up to `limit` sites that are due for one pass and puts their next check `leaseSeconds` ahead, so that no
+   * Takes up to `limit` sites (or files, when `kind` says so) that are due for one pass and puts their next check `leaseSeconds` ahead, so that no
    * other pass takes them while this one reads. A pass that dies leaves them to be taken again when the lease ends.
    */
   claimDue(
@@ -34,6 +35,7 @@ export interface IKnowledgeSchedule
     at: Date,
     limit: number,
     leaseSeconds: number,
+    kind?: "SITE" | "FILE",
   ): Promise<readonly ClaimedSource[]>;
   /** A page that could not be read, for the customer to see; the version in force keeps answering. Told again, it says it once. */
   recordProblem(scope: KnowledgeScope, sourceId: string, address: string, reason: string): Promise<void>;
@@ -46,5 +48,7 @@ export interface IKnowledgeSchedule
     seen: readonly string[],
     keep: string,
   ): Promise<number>;
+  /** The SHA-256 of the original of the version in force of a document of the source, in hex; null when there is none. */
+  openOriginalHash(scope: KnowledgeScope, sourceId: string, address: string): Promise<string | null>;
   finishCheck(scope: KnowledgeScope, sourceId: string, end: CheckEnd): Promise<void>;
 }
