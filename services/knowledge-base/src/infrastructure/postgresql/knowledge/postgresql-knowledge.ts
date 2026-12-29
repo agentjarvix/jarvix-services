@@ -12,19 +12,25 @@ import type {
   KnowledgeScope,
   NoteToAdd,
   SavedVersion,
+  SeenPassage,
   SourceProblemSummary,
   SourceSummary,
   SourceToAdd,
+  UnansweredKind,
   UnansweredQuestionSummary,
+  UnansweredToRecord,
   UsedPassage,
   VersionToSave,
 } from "../../../domain/repositories/i-knowledge-repository.ts";
+import { unansweredKinds } from "../../../domain/repositories/i-knowledge-repository.ts";
 import { parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
 import type { DB } from "../generated/database.ts";
 import { inScope } from "../tenant-transaction.ts";
 
-/** The most a passage's text carries in a search or beside another passage: the rest is read by its key. */
-export const searchTextLimit = 2400;
+/** The most a passage's text carries in a search: the rest is read by its key. */
+export const searchTextLimit = 900;
+/** The most a passage's text carries beside the passage that was read. */
+export const neighbourTextLimit = 2400;
 /** The most a passage's text carries when it is read by its key. */
 export const readTextLimit = 12000;
 /** How many headings above a passage a read follows. */
@@ -51,6 +57,18 @@ interface PassageRow
   readonly scanned: boolean;
   readonly address: string;
   readonly version: number;
+  /** Only a note has them: who said it, and when this version of it was written. */
+  readonly saidById: string | null;
+  readonly saidAt: Date | string | null;
+}
+
+/** The columns of an unanswered question that name the passages that disagreed. */
+interface DisagreementColumns
+{
+  readonly passageFirstKey: string | null;
+  readonly passageFirstVersion: number | null;
+  readonly passageSecondKey: string | null;
+  readonly passageSecondVersion: number | null;
 }
 
 /** A text cut to a limit, and whether it was cut. */
@@ -103,13 +121,15 @@ function hitOf(row: PassageRow, limit: number): PassageHit
     text,
     truncated,
     scanned: row.scanned,
+    saidBy: row.saidById,
+    saidAt: row.saidAt === null ? null : new Date(row.saidAt).toISOString(),
   };
 }
 
 function neighbourOf(row: PassageRow | undefined): PassageNeighbour | null
 {
   if (row === undefined) return null;
-  const { text, truncated } = cut(row.text, searchTextLimit);
+  const { text, truncated } = cut(row.text, neighbourTextLimit);
   return { key: passageKey(row.documentId, row.path), heading: row.heading, text, truncated };
 }
 
@@ -143,7 +163,9 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
         const query = sql`(${sql.join(words, sql` || `)})`;
         const rows = await sql<RankedRow>`
           SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-            d.address, v.number AS version, ts_rank_cd(p.tsv, ${query}, 1) AS rank
+            d.address, v.number AS version,
+            CASE WHEN s.kind = 'NOTE' THEN s.said_by_id END AS said_by_id,
+            CASE WHEN s.kind = 'NOTE' THEN v.fetched_at END AS said_at, ts_rank_cd(p.tsv, ${query}, 1) AS rank
           FROM passage p
           JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
           JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
@@ -166,7 +188,9 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
     {
       const found = await sql<PassageRow>`
         SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-          d.address, v.number AS version
+          d.address, v.number AS version,
+          CASE WHEN s.kind = 'NOTE' THEN s.said_by_id END AS said_by_id,
+          CASE WHEN s.kind = 'NOTE' THEN v.fetched_at END AS said_at
         FROM passage p
         JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
         JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
@@ -188,7 +212,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
       }
       const around = await sql<PassageRow>`
         SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-          d.address, v.number AS version
+          d.address, v.number AS version, NULL::text AS said_by_id, NULL::timestamptz AS said_at
         FROM passage p
         JOIN document_version v ON v.id = p.version_id
         JOIN document d ON d.id = p.document_id
@@ -317,26 +341,36 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
         id: row.id,
         question: row.question,
         sourceHint: row.sourceHint,
+        kind: unansweredKindOf(row.kind),
+        disagreeing: disagreeingOf(row),
         createdAt: new Date(row.createdAt).toISOString(),
       }));
     });
   }
 
-  public recordUnanswered(
-    scope: KnowledgeScope,
-    question: string,
-    sourceHint?: string,
-    askedById?: string,
-  ): Promise<void>
+  public recordUnanswered(scope: KnowledgeScope, entry: UnansweredToRecord): Promise<void>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
+      const [first, second] = entry.disagreeing ?? [];
+      if ((entry.kind === "DISAGREEMENT") !== (first !== undefined && second !== undefined))
+      {
+        throw new Error("A disagreement names its two passages, and nothing else does");
+      }
       await transaction.insertInto("unansweredQuestion").values({
-        question,
-        sourceHint: sourceHint ?? null,
-        askedById: askedById ?? null,
-      })
-        .execute();
+        question: entry.question,
+        sourceHint: entry.sourceHint ?? null,
+        askedById: entry.askedById ?? null,
+        messageId: entry.messageId ?? null,
+        kind: entry.kind,
+        passageFirstKey: first?.key ?? null,
+        passageFirstVersion: first?.version ?? null,
+        passageSecondKey: second?.key ?? null,
+        passageSecondVersion: second?.version ?? null,
+      }).onConflict((conflict) =>
+        conflict.columns(["applicationId", "tenantId", "messageId"]).where("messageId", "is not", null)
+          .doNothing()
+      ).execute();
     });
   }
 
@@ -363,7 +397,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
           documentId: parsed.documentId,
           path: parsed.path,
           versionId: version.id,
-        }).execute();
+        }).onConflict((conflict) => conflict.doNothing()).execute();
         recorded += 1;
       }
       return recorded;
@@ -418,6 +452,30 @@ function sourceKindOf(kind: string): SourceSummary["kind"]
 {
   if (kind === "SITE" || kind === "FILE" || kind === "NOTE") return kind;
   throw new Error(`Unknown source kind ${kind}`);
+}
+
+function unansweredKindOf(kind: string): UnansweredKind
+{
+  const known = unansweredKinds.find((candidate) => candidate === kind);
+  if (known === undefined) throw new Error(`Unknown kind of unanswered question ${kind}`);
+  return known;
+}
+
+/** The two passages that disagreed, when the question is a disagreement. */
+function disagreeingOf(row: DisagreementColumns): readonly SeenPassage[]
+{
+  const { passageFirstKey, passageFirstVersion, passageSecondKey, passageSecondVersion } = row;
+  if (
+    passageFirstKey === null || passageFirstVersion === null || passageSecondKey === null
+    || passageSecondVersion === null
+  )
+  {
+    return [];
+  }
+  return [
+    { key: passageFirstKey, version: passageFirstVersion },
+    { key: passageSecondKey, version: passageSecondVersion },
+  ];
 }
 
 function sourceLanguageOf(language: string): SourceLanguage

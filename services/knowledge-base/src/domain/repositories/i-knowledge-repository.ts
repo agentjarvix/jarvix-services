@@ -78,6 +78,9 @@ export interface UnansweredQuestionSummary
   readonly id: string;
   readonly question: string;
   readonly sourceHint: string | null;
+  readonly kind: UnansweredKind;
+  /** The two passages that disagreed, for a disagreement. */
+  readonly disagreeing: readonly SeenPassage[];
   readonly createdAt: string;
 }
 
@@ -86,6 +89,31 @@ export interface UsedPassage
 {
   readonly key: string;
   readonly version: number;
+}
+
+/** The kinds of question no document answered: nothing was found, or two passages disagreed. */
+export const unansweredKinds = ["NOT_FOUND", "DISAGREEMENT"] as const;
+export type UnansweredKind = typeof unansweredKinds[number];
+
+/** A passage as a turn saw it: its key and its version, kept as given. */
+export interface SeenPassage
+{
+  readonly key: string;
+  readonly version: number;
+}
+
+/** What Runtime says about a question the documents did not answer. */
+export interface UnansweredToRecord
+{
+  readonly question: string;
+  readonly sourceHint?: string;
+  /** Who asked, as the application knows them: erasing the person erases the question. */
+  readonly askedById?: string;
+  /** The person's message: a repeat of it changes nothing. */
+  readonly messageId?: string;
+  readonly kind: UnansweredKind;
+  /** The two passages that disagree, for a disagreement and for nothing else. */
+  readonly disagreeing?: readonly [SeenPassage, SeenPassage];
 }
 
 /** A short note the team taught: a fact, with who said it. */
@@ -120,14 +148,9 @@ export interface IKnowledgeRepository
   removeSource(scope: KnowledgeScope, sourceId: string): Promise<boolean>;
   listProblems(scope: KnowledgeScope): Promise<readonly SourceProblemSummary[]>;
   listUnanswered(scope: KnowledgeScope, limit: number): Promise<readonly UnansweredQuestionSummary[]>;
-  /** Runtime says a turn ended with no answer in the documents. */
-  recordUnanswered(
-    scope: KnowledgeScope,
-    question: string,
-    sourceHint?: string,
-    askedById?: string,
-  ): Promise<void>;
-  /** Runtime says which passages a turn quoted; a key or a version that is not kept is left out. */
+  /** Runtime says a turn ended with no answer in the documents; the same message told twice is kept once. */
+  recordUnanswered(scope: KnowledgeScope, entry: UnansweredToRecord): Promise<void>;
+  /** Runtime says which passages a turn quoted; a key or a version that is not kept is left out, and the same use told twice is kept once. */
   recordUse(scope: KnowledgeScope, turnRef: string, passages: readonly UsedPassage[]): Promise<number>;
   /**
    * Erases a person: their unanswered questions go, and the notes they said stay as facts of the business with no

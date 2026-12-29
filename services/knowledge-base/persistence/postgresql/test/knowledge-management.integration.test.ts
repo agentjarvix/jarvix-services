@@ -16,7 +16,13 @@ const SourceIdSchema = z.looseObject({ sourceId: z.uuid() });
 const DoneSchema = z.looseObject({ done: z.boolean() });
 const ErasedSchema = z.looseObject({ erased: z.int() });
 const RecordedSchema = z.looseObject({ recorded: z.int() });
-const PassageSchema = z.looseObject({ key: z.string(), text: z.string(), version: z.int() });
+const PassageSchema = z.looseObject({
+  key: z.string(),
+  text: z.string(),
+  version: z.int(),
+  saidBy: z.string().nullable(),
+  saidAt: z.string().nullable(),
+});
 const SearchSchema = z.looseObject({ passages: z.array(PassageSchema) });
 const SourcesSchema = z.looseObject({
   sources: z.array(z.looseObject({
@@ -26,7 +32,13 @@ const SourcesSchema = z.looseObject({
     removed: z.boolean(),
   })),
 });
-const UnansweredSchema = z.looseObject({ questions: z.array(z.looseObject({ question: z.string() })) });
+const UnansweredSchema = z.looseObject({
+  questions: z.array(z.looseObject({
+    question: z.string(),
+    kind: z.string(),
+    disagreeing: z.array(z.looseObject({ key: z.string(), version: z.int() })),
+  })),
+});
 
 interface CountRow
 {
@@ -102,7 +114,9 @@ async function manage<Schema extends z.ZodType>(
   const client = await connect(tenant, "/mcp/application");
   try
   {
-    return schema.parse((await client.callTool({ name, arguments: input })).structuredContent);
+    const result = await client.callTool({ name, arguments: input });
+    if (result.isError === true) throw new Error(JSON.stringify(result.content));
+    return schema.parse(result.structuredContent);
   }
   finally
   {
@@ -421,4 +435,156 @@ it("filters by the tenant in its own statements, so erasing as the owner, whom r
   expect(await rowsOf(gone)).toBe(0);
   expect(await rowsOf(kept)).toBeGreaterThan(0);
   expect((await search(kept, "pátio abre")).passages).toHaveLength(1);
+});
+
+it("tells Runtime that the passages of search and read can be quoted", async () =>
+{
+  const client = await connect(`tenant-${randomUUID()}`, "/mcp");
+  try
+  {
+    const tools = (await client.listTools()).tools;
+    for (const name of ["search", "read"])
+    {
+      expect(tools.find((tool) => tool.name === name)?._meta).toEqual({ "jarvix/givesPassages": true });
+    }
+  }
+  finally
+  {
+    await client.close();
+  }
+});
+
+it("keeps one row for an answer that tells the same passage and version again, and still counts it as kept", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  await manage(
+    tenant,
+    "add_note",
+    { text: "A piscina abre às sete.", language: "portuguese" },
+    SourceIdSchema,
+  );
+  const key = (await search(tenant, "piscina abre")).passages[0]?.key ?? "";
+  const told = { turnRef: "message-1", passages: [{ key, version: 1 }, { key, version: 1 }] };
+  expect(await manage(tenant, "record_use", told, RecordedSchema)).toEqual({ recorded: 2 });
+  expect(await manage(tenant, "record_use", told, RecordedSchema)).toEqual({ recorded: 2 });
+  await manage(tenant, "record_use", { ...told, turnRef: "message-2" }, RecordedSchema);
+  const rows = await owner.query<CountRow>(
+    "SELECT count(*)::int AS count FROM answer_use WHERE tenant_id = $1",
+    [tenant],
+  );
+  expect(rows.rows[0]?.count).toBe(2);
+});
+
+it("keeps a question once for the message that asked it, with its kind, and the two passages of a disagreement", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const first = { key: `d_${randomUUID()}/note`, version: 1 };
+  const second = { key: `d_${randomUUID()}/note`, version: 3 };
+  const lost = { question: "Aceitam cartão?", messageId: "message-1", askedById: "person-a" };
+  await manage(tenant, "record_unanswered", lost, DoneSchema);
+  await manage(tenant, "record_unanswered", lost, DoneSchema);
+  const disagreement = {
+    question: "Qual o preço do plano?",
+    messageId: "message-2",
+    kind: "DISAGREEMENT",
+    passages: [first, second],
+  };
+  await manage(tenant, "record_unanswered", disagreement, DoneSchema);
+  await manage(tenant, "record_unanswered", disagreement, DoneSchema);
+  await manage(tenant, "record_unanswered", { question: "Sem mensagem" }, DoneSchema);
+  await manage(tenant, "record_unanswered", { question: "Sem mensagem" }, DoneSchema);
+  const listed = (await manage(tenant, "list_unanswered", {}, UnansweredSchema)).questions;
+  expect(listed).toHaveLength(4);
+  expect(listed.find((item) => item.question === "Qual o preço do plano?")).toMatchObject({
+    kind: "DISAGREEMENT",
+    disagreeing: [first, second],
+  });
+  expect(listed.find((item) => item.question === "Aceitam cartão?")).toMatchObject({
+    kind: "NOT_FOUND",
+    disagreeing: [],
+  });
+  const another = `tenant-${randomUUID()}`;
+  await manage(another, "record_unanswered", lost, DoneSchema);
+  expect((await manage(another, "list_unanswered", {}, UnansweredSchema)).questions).toHaveLength(1);
+});
+
+it("refuses a disagreement without exactly two passages, and two passages for any other kind", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const passage = { key: `d_${randomUUID()}/note`, version: 1 };
+  const client = await connect(tenant, "/mcp/application");
+  try
+  {
+    for (
+      const bad of [
+        { question: "a?", kind: "DISAGREEMENT" },
+        { question: "a?", kind: "DISAGREEMENT", passages: [passage] },
+        { question: "a?", kind: "DISAGREEMENT", passages: [passage, passage, passage] },
+        { question: "a?", passages: [passage, passage] },
+        { question: "a?", kind: "NOT_FOUND", passages: [passage, passage] },
+        { question: "a?", kind: "OTHER" },
+      ]
+    )
+    {
+      expect((await client.callTool({ name: "record_unanswered", arguments: bad })).isError).toBe(true);
+    }
+  }
+  finally
+  {
+    await client.close();
+  }
+  expect((await manage(tenant, "list_unanswered", {}, UnansweredSchema)).questions).toEqual([]);
+});
+
+it("gives a note's passage who said it and when, a correction moves the time, an erased person leaves it with no author, and a page has neither", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const note = await manage(tenant, "add_note", {
+    text: "A mensalidade vence dia cinco.",
+    language: "portuguese",
+    saidById: "person-a",
+  }, SourceIdSchema);
+  const said = (await search(tenant, "mensalidade vence")).passages[0];
+  expect(said?.saidBy).toBe("person-a");
+  expect(Number.isNaN(Date.parse(said?.saidAt ?? ""))).toBe(false);
+  await manage(
+    tenant,
+    "correct_note",
+    { sourceId: note.sourceId, text: "A mensalidade vence dia dez." },
+    DoneSchema,
+  );
+  const corrected = (await search(tenant, "mensalidade vence")).passages[0];
+  expect(corrected?.version).toBe(2);
+  expect(corrected?.saidBy).toBe("person-a");
+  expect(Date.parse(corrected?.saidAt ?? "")).toBeGreaterThan(Date.parse(said?.saidAt ?? ""));
+  await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema);
+  const erased = (await search(tenant, "mensalidade vence")).passages[0];
+  expect(erased?.saidBy).toBeNull();
+  expect(erased?.saidAt).toBe(corrected?.saidAt);
+  const client = await connect(tenant, "/mcp");
+  try
+  {
+    const read = await client.callTool({ name: "read", arguments: { key: corrected?.key ?? "" } });
+    expect(read.structuredContent).toMatchObject({ passage: { saidBy: null, saidAt: corrected?.saidAt } });
+  }
+  finally
+  {
+    await client.close();
+  }
+});
+
+it("erases the question with its message when its person is erased, so the message can be told again, and erases them with the tenant", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const told = { question: "Tem estacionamento?", messageId: "message-9", askedById: "person-a" };
+  await manage(tenant, "record_unanswered", told, DoneSchema);
+  expect(await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema)).toEqual({ erased: 1 });
+  const gone = await owner.query<CountRow>(
+    "SELECT count(*)::int AS count FROM unanswered_question WHERE tenant_id = $1 AND message_id = 'message-9'",
+    [tenant],
+  );
+  expect(gone.rows[0]?.count).toBe(0);
+  await manage(tenant, "record_unanswered", told, DoneSchema);
+  expect(await manage(tenant, "erase_tenant", {}, ErasedSchema)).toEqual({ erased: 1 });
+  expect(await rowsOf(tenant)).toBe(0);
 });

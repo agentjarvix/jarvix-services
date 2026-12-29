@@ -1,9 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { sourceLanguages } from "../../domain/entities/passage.ts";
-import type {
-  IKnowledgeRepository,
-  KnowledgeScope,
+import {
+  type IKnowledgeRepository,
+  type KnowledgeScope,
+  unansweredKinds,
+  type UnansweredToRecord,
 } from "../../domain/repositories/i-knowledge-repository.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
 
@@ -69,10 +71,14 @@ const ProblemSchema = z.strictObject({
 });
 const ListProblemsOutputSchema = z.strictObject({ problems: z.array(ProblemSchema) });
 
+const SeenPassageSchema = z.strictObject({ key: z.string().min(1).max(600), version: z.int().min(1) });
+
 const UnansweredSchema = z.strictObject({
   id: z.string(),
   question: z.string(),
   sourceHint: z.string().nullable(),
+  kind: z.enum(unansweredKinds),
+  disagreeing: z.array(SeenPassageSchema).describe("The two passages that disagreed, for a disagreement."),
   createdAt: z.string(),
 });
 const ListUnansweredInputSchema = z.strictObject({ limit: z.int().min(1).max(200).optional() });
@@ -83,6 +89,23 @@ const RecordUnansweredInputSchema = z.strictObject({
   askedById: z.string().min(1).max(200).optional().describe(
     "Who asked, as the application knows them, so erasing the person erases the question. Runtime gives it, never the model; it is not shown to the customer.",
   ),
+  messageId: z.string().min(1).max(200).optional().describe(
+    "The person's message that asked it: telling the same message again changes nothing.",
+  ),
+  kind: z.enum(unansweredKinds).optional().describe("NOT_FOUND when not given."),
+  passages: z.array(SeenPassageSchema).max(2).optional().describe(
+    "For a DISAGREEMENT, exactly the two passages that disagree, by key and version; for nothing else.",
+  ),
+}).check((context) =>
+{
+  const { kind = "NOT_FOUND", passages = [] } = context.value;
+  if ((kind === "DISAGREEMENT") === (passages.length === 2)) return;
+  context.issues.push({
+    code: "custom",
+    message: "A DISAGREEMENT names exactly two passages, and any other kind none",
+    input: context.value,
+    path: ["passages"],
+  });
 });
 
 const UsedPassageSchema = z.strictObject({ key: z.string().min(1).max(600), version: z.int().min(1) });
@@ -93,6 +116,20 @@ const RecordUseInputSchema = z.strictObject({
 const RecordUseOutputSchema = z.strictObject({ recorded: z.int() });
 
 const ErasePersonInputSchema = z.strictObject({ personId: z.string().min(1).max(200) });
+
+/** What a turn told about a question no document answered, as the store takes it. */
+function unansweredOf(input: z.infer<typeof RecordUnansweredInputSchema>): UnansweredToRecord
+{
+  const [first, second] = input.passages ?? [];
+  return {
+    question: input.question,
+    kind: input.kind ?? "NOT_FOUND",
+    ...(input.sourceHint === undefined ? {} : { sourceHint: input.sourceHint }),
+    ...(input.askedById === undefined ? {} : { askedById: input.askedById }),
+    ...(input.messageId === undefined ? {} : { messageId: input.messageId }),
+    ...(first === undefined || second === undefined ? {} : { disagreeing: [first, second] }),
+  };
+}
 
 /**
  * The tools of the application's own path, for the Console and for Runtime and never for the model: they change what the
@@ -215,13 +252,14 @@ export function registerKnowledgeManagementTools(
     })));
 
   server.registerTool("record_unanswered", {
-    description: "Say that a turn ended with no answer in the documents, so the question goes to the list.",
+    description:
+      "Say that a turn ended with no answer in the documents, or with two passages that disagree, so the question goes to the list. The same message told again changes nothing.",
     inputSchema: RecordUnansweredInputSchema,
     outputSchema: DoneOutputSchema,
   }, (input) =>
     sized(log, "record_unanswered", async () =>
     {
-      await knowledge.recordUnanswered(scope, input.question, input.sourceHint, input.askedById);
+      await knowledge.recordUnanswered(scope, unansweredOf(input));
       return { done: true };
     }));
 

@@ -279,7 +279,7 @@ it("reads a passage with the headings above it and one neighbour on each side", 
   expect(missing).toMatchObject({ found: false, passage: null });
 });
 
-it("keeps a search to eight passages and cuts a long text, which a read gives whole", async () =>
+it("keeps a search to five passages and cuts a long text, which a read gives whole", async () =>
 {
   const tenant = `tenant-${randomUUID()}`;
   const many: PassageToSave[] = Array.from({ length: 12 }, (_unused, index) => ({
@@ -293,7 +293,7 @@ it("keeps a search to eight passages and cuts a long text, which a read gives wh
   }));
   const saved = await keep(scopeOf(tenant), "portuguese", "https://example.test/postos", "h1", many);
   const found = await tool(tenant, "search", { question: "horario do posto de saude" }, SearchSchema);
-  expect(found.passages).toHaveLength(8);
+  expect(found.passages).toHaveLength(5);
   const long = found.passages.find((passage) => passage.key === `d_${saved.documentId}/item-0`);
   if (long !== undefined)
   {

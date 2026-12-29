@@ -101,6 +101,12 @@ export interface UnansweredQuestion {
   askedById: string | null;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
+  kind: Generated<string>;
+  messageId: string | null;
+  passageFirstKey: string | null;
+  passageFirstVersion: number | null;
+  passageSecondKey: string | null;
+  passageSecondVersion: number | null;
   question: string;
   sourceHint: string | null;
   tenantId: Generated<string>;
