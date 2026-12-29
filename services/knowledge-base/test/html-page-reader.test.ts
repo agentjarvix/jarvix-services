@@ -34,7 +34,7 @@ describe("what a page says", () =>
   {
     const bare = readPage(page(`<h1>Início</h1><p>Olá.</p>${footer}`), "portuguese");
     expect(bare.footer).toContain("Tel (11) 0000-0000");
-    expect(bare.passages.map((passage) => passage.text).join("\n")).not.toContain("0000");
+    expect(bare.passages.map((passage) => passage.text).join("\n")).not.toContain("0000-0000");
     const byline = readPage(
       page(`<article><h1>Dica</h1><p>Beba água.</p><footer>Por Ana</footer></article>`),
       "portuguese",

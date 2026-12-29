@@ -7,7 +7,7 @@ import {
 
 const page = {
   url: "https://lima.example/contato",
-  phone: "+5545999991234",
+  phone: "+5520900000010",
   title: "Lima Encanador",
   city: "Foz do Iguaçu",
   description: "Encanador 24 horas",

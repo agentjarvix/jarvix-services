@@ -17,7 +17,7 @@ it("derives the latest Channel answer per normalized phone without combining add
   const answers = [
     {
       kind: "PHONE",
-      value: "+5511987654321",
+      value: "+5520980000001",
       origin: first,
       channelVerifications: [{
         channel: "WHATSAPP",
@@ -27,7 +27,7 @@ it("derives the latest Channel answer per normalized phone without combining add
     },
     {
       kind: "PHONE",
-      value: "+5511987654321",
+      value: "+5520980000001",
       origin: second,
       channelVerifications: [{
         channel: "WHATSAPP",
@@ -39,10 +39,10 @@ it("derives the latest Channel answer per normalized phone without combining add
   const profile = (contacts: unknown) =>
     Provider.parse({ ...base.toJSON(), sources, contactCandidates: contacts });
   const unverified = profile(answers);
-  expect(unverified.hasVerifiedWhatsAppAddress("+55 (11) 98765-4321")).toBe(false);
+  expect(unverified.hasVerifiedWhatsAppAddress("+55 (20) 98000-0001")).toBe(false);
   expect(providerDocument(unverified).verifiedWhatsApp).toBe(false);
   expect(readProviderDocument(providerDocument(unverified))).toEqual(unverified);
-  const other = { ...answers[0], value: "+5511987654322" };
+  const other = { ...answers[0], value: "+5520980000002" };
   expect(providerDocument(profile([...answers, other])).verifiedWhatsApp).toBe(true);
   const last = {
     ...answers[0],
@@ -57,25 +57,25 @@ it("derives the latest Channel answer per normalized phone without combining add
     }],
   };
   const ambiguous = profile([answers[0], conflicting]);
-  expect(ambiguous.hasVerifiedWhatsAppAddress("+5511987654321")).toBe(false);
+  expect(ambiguous.hasVerifiedWhatsAppAddress("+5520980000001")).toBe(false);
   expect(
-    profile([answers[0], { ...conflicting, value: "+55 (11) 98765-4321" }])
-      .hasVerifiedWhatsAppAddress("+5511987654321"),
+    profile([answers[0], { ...conflicting, value: "+55 (20) 98000-0001" }])
+      .hasVerifiedWhatsAppAddress("+5520980000001"),
   ).toBe(false);
   expect(providerDocument(ambiguous).verifiedWhatsApp).toBe(false);
   expect(readProviderDocument(providerDocument(ambiguous))).toEqual(ambiguous);
   expect(providerDocument(profile([conflicting, answers[0]])).verifiedWhatsApp).toBe(false);
   expect(providerDocument(profile([answers[0], conflicting, other])).verifiedWhatsApp).toBe(true);
   expect(providerDocument(profile([answers[0], conflicting, last])).verifiedWhatsApp).toBe(true);
-  expect(profile([answers[0], conflicting, answers[1]]).hasVerifiedWhatsAppAddress("+5511987654321")).toBe(
+  expect(profile([answers[0], conflicting, answers[1]]).hasVerifiedWhatsAppAddress("+5520980000001")).toBe(
     false,
   );
   const verified = profile([...answers, last]);
-  expect(verified.hasVerifiedWhatsAppAddress("+5511987654321")).toBe(true);
-  expect(verified.hasVerifiedWhatsAppAddress("+5511987654322")).toBe(false);
+  expect(verified.hasVerifiedWhatsAppAddress("+5520980000001")).toBe(true);
+  expect(verified.hasVerifiedWhatsAppAddress("+5520980000002")).toBe(false);
   expect(providerDocument(verified).verifiedWhatsApp).toBe(true);
   expect(() => readProviderDocument({ ...providerDocument(verified), verifiedWhatsApp: false })).toThrow();
   expect(
-    providerDocument(profile([{ kind: "PHONE", value: "+5511987654321", origin: first }])).verifiedWhatsApp,
+    providerDocument(profile([{ kind: "PHONE", value: "+5520980000001", origin: first }])).verifiedWhatsApp,
   ).toBe(false);
 });

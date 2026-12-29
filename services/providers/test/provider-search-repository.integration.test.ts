@@ -151,7 +151,7 @@ it("ranks coverage and preference independently of contact verification before t
       classifications: [],
       contactCandidates: [{
         kind: value.kind,
-        value: "+5511987654321",
+        value: "+5520980000001",
         origin: source,
         ...(value.verification
           ? {
@@ -640,7 +640,7 @@ it("keeps discovery stable while reflecting the latest conclusive Channel answer
   const second = { system: "PROVIDER_QUALIFICATION", recordId: "second" };
   const qualification = { ...source, ...first };
   const otherQualification = { ...source, ...second };
-  const candidate = { kind: "PHONE", value: "+5511987654321", origin: sourceOrigin };
+  const candidate = { kind: "PHONE", value: "+5520980000001", origin: sourceOrigin };
   const registered = {
     kind: "PHONE",
     value: candidate.value,
@@ -681,7 +681,7 @@ it("keeps discovery stable while reflecting the latest conclusive Channel answer
       [[candidate], false],
       [[candidate, registered], true],
       [[candidate, registered, unregistered], false],
-      [[candidate, registered, unregistered, { ...registered, value: "+5511987654322" }], true],
+      [[candidate, registered, unregistered, { ...registered, value: "+5520980000002" }], true],
       [[candidate, registered, unregistered, again], true],
     ] as const
   )

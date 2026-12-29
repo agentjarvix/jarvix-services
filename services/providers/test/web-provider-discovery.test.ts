@@ -33,7 +33,7 @@ it("returns a page that writes a telephone, with the numbers normalized as the c
     [{ title: "Lima Encanador", url: "https://www.lima.example/contato", content: "Encanador 24 horas" }],
     {
       "https://www.lima.example/contato": {
-        text: "Ligue (45) 99999-1234 ou 45 3523-0000, em Foz do Iguaçu",
+        text: "Ligue (20) 90000-0010 ou 20 3000-0001, em Foz do Iguaçu",
         failure: null,
       },
     },
@@ -45,7 +45,7 @@ it("returns a page that writes a telephone, with the numbers normalized as the c
     url: "https://www.lima.example/contato",
     site: "lima.example",
     city: "Foz do Iguaçu",
-    phones: ["+5545999991234"],
+    phones: ["+5520900000010"],
     excerpt: "Encanador 24 horas",
   }]);
   expect(search.mock.calls.map(([query]) => query)).toEqual([request.query]);
@@ -105,8 +105,8 @@ it("keeps the numbers written in international form when the search names no cou
 {
   const { source } = web(
     [
-      { title: "International", url: "https://a.example/", content: "Ligue +55 45 99999-1234 Foz do Iguaçu" },
-      { title: "National", url: "https://b.example/", content: "Ligue 45 99999-1234 Foz do Iguaçu" },
+      { title: "International", url: "https://a.example/", content: "Ligue +55 20 90000-0010 Foz do Iguaçu" },
+      { title: "National", url: "https://b.example/", content: "Ligue 20 90000-0010 Foz do Iguaçu" },
     ],
     {},
   );
@@ -116,7 +116,7 @@ it("keeps the numbers written in international form when the search names no cou
     deadline: request.deadline,
   });
   expect(result.candidates.map((candidate) => [candidate.site, candidate.phones])).toEqual([
-    ["a.example", ["+5545999991234"]],
+    ["a.example", ["+5520900000010"]],
   ]);
 });
 

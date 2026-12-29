@@ -44,7 +44,7 @@ it(
       elasticsearch.indexPrefix,
     );
     await repository.initialize();
-    const phone = "+5545999995555";
+    const phone = "+5520999990005";
     const [known] = await writer.write([
       googlePlacesProviderWriteRequest(
         "op-known",
@@ -74,7 +74,7 @@ it(
     expect(merged.provider.providerId).toBe(known.provider.providerId);
     expect(merged.provider.links?.map(({ url }) => url)).toContain(page.url);
     const [other] = await writer.write([
-      webProviderWriteRequest({ ...page, url: "https://other.example/", phone: "+5545999996666" }),
+      webProviderWriteRequest({ ...page, url: "https://other.example/", phone: "+5520999990006" }),
     ]);
     if (other === undefined || !("provider" in other)) throw new Error("Expected a new Provider");
     expect(other.provider.providerId).not.toBe(known.provider.providerId);

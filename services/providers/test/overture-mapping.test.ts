@@ -51,7 +51,7 @@ function place(category = "electrician"): OverturePlace
     position: [-54.5, -25.5],
     names: ["Published Name"],
     categoryCodes: [category],
-    phones: ["+55 (45) 3222-0000"],
+    phones: ["+55 (20) 3000-0000"],
     emails: [],
     links: [],
     addresses: [{
@@ -185,10 +185,10 @@ describe("Overture candidate selection and attributable mapping", () =>
     [
       ["invalid", "US", null],
       ["2025550123", "US", "+12025550123"],
-      ["(45) 3222-0000", "BR", "+554532220000"],
-      ["554532220000", "BR", "+554532220000"],
-      ["+554532220000", "BR", "+554532220000"],
-      ["+55 (45) 3222-0000", "BR", "+554532220000"],
+      ["(20) 3000-0000", "BR", "+552030000000"],
+      ["552030000000", "BR", "+552030000000"],
+      ["+552030000000", "BR", "+552030000000"],
+      ["+55 (20) 3000-0000", "BR", "+552030000000"],
       ["+1 (202) 555-0123", "US", "+12025550123"],
       ["+44 20 7946 0958", "GB", "+442079460958"],
       ["+1 (202) 555-0123", "BR", "+12025550123"],
@@ -259,7 +259,7 @@ describe("Overture candidate selection and attributable mapping", () =>
       municipalityCodeSystem: "IBGE",
     });
     expect(profile.names?.[0]?.value).toBe("Published Name");
-    expect(profile.contactCandidates?.[0]).toMatchObject({ kind: "PHONE", value: "+55 (45) 3222-0000" });
+    expect(profile.contactCandidates?.[0]).toMatchObject({ kind: "PHONE", value: "+55 (20) 3000-0000" });
     expect(profile.services).toBeUndefined();
     expect(profile.serviceAreas).toBeUndefined();
   });

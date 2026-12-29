@@ -89,7 +89,7 @@ function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbo
       url: "https://lima.example/",
       site: "lima.example",
       city: "Foz do Iguaçu",
-      phones: ["+5545999991234"],
+      phones: ["+5520900000010"],
       excerpt: "Encanador",
     }],
     phonesCut: 4,
@@ -212,14 +212,14 @@ it("writes each web page that states the city as a Provider and tests it with th
   const [requests] = write.mock.calls[0] ?? [];
   const contribution = requests?.[0]?.contribution;
   expect(contribution?.names?.map(({ value }) => value)).toEqual(["Lima"]);
-  expect(contribution?.contactCandidates?.map(({ value }) => value)).toEqual(["+5545999991234"]);
+  expect(contribution?.contactCandidates?.map(({ value }) => value)).toEqual(["+5520900000010"]);
   expect(contribution?.links?.map(({ url }) => url)).toEqual(["https://lima.example/"]);
   expect(contribution?.descriptions?.map(({ value }) => value)).toEqual(["Encanador"]);
   expect(contribution?.locations?.map(({ city }) => city)).toEqual(["Foz do Iguaçu"]);
   const web = filterCalls.find(({ candidates }) => candidates.some(({ source }) => source === "WEB_SEARCH"));
   expect(web?.candidates).toMatchObject([{
     source: "WEB_SEARCH",
-    sourceRecordId: webRecordId("https://lima.example/", "+5545999991234"),
+    sourceRecordId: webRecordId("https://lima.example/", "+5520900000010"),
   }]);
   expect(web?.criteria).toMatchObject({ excludedNames: ["Pedro"], coverage: "DECLARED" });
   expect(outcome.result.hits.flatMap((hit) => hit.evidence ?? [])).toContainEqual({
@@ -410,8 +410,8 @@ it("passes the criteria and the avoided Providers to the eligibility of the live
     observedAt: Date.now(),
     discardedOutsideCity: 0,
     candidates: [{
-      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5545999991234" },
-      phone: "+5545999991234",
+      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5520900000010" },
+      phone: "+5520900000010",
       location: "WITHIN_CITY",
     }],
   });
@@ -444,8 +444,8 @@ it("marks Places unavailable when the eligibility check fails, never as no resul
     observedAt: Date.now(),
     discardedOutsideCity: 0,
     candidates: [{
-      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5545999991234" },
-      phone: "+5545999991234",
+      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5520900000010" },
+      phone: "+5520900000010",
       location: "WITHIN_CITY",
     }],
   });
@@ -468,8 +468,8 @@ it("goes on with Places and the web when the catalog fails, and says the catalog
     observedAt: Date.now(),
     discardedOutsideCity: 0,
     candidates: [{
-      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5545999991234" },
-      phone: "+5545999991234",
+      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5520900000010" },
+      phone: "+5520900000010",
       location: "WITHIN_CITY",
     }],
   });
@@ -525,8 +525,8 @@ it("marks Places unavailable when saving its places fails, never as no result", 
     observedAt: Date.now(),
     discardedOutsideCity: 0,
     candidates: [{
-      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5545999991234" },
-      phone: "+5545999991234",
+      place: { id: "place-1", displayName: { text: "Lima" }, internationalPhoneNumber: "+5520900000010" },
+      phone: "+5520900000010",
       location: "WITHIN_CITY",
     }],
   });

@@ -93,9 +93,9 @@ describe("Provider exact phone index", () =>
     "retains one identity in either ninth-digit arrival order (%s)",
     async (shortFirst) =>
     {
-      const region = shortFirst ? "11" : "21";
-      const short = `+55${region}87654321`;
-      const full = `+55${region}987654321`;
+      const region = shortFirst ? "20" : "23";
+      const short = `+55${region}80000001`;
+      const full = `+55${region}980000001`;
       const first = await write(`first-${region}`, shortFirst ? short : full);
       const second = await write(`second-${region}`, shortFirst ? full : short);
       expect(second.providerId).toBe(first.providerId);
@@ -124,7 +124,7 @@ describe("Provider exact phone index", () =>
 
   it("rejects the removed review fields under the actual strict mapping", async () =>
   {
-    const provider = await write("strict", "+553187654321");
+    const provider = await write("strict", "+552580000001");
     const response = await fetch(`${node}/${alias}/_doc/${provider.providerId}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -157,8 +157,8 @@ it("leaves out a Places candidate whose name a mandatory excludedNames entry nam
       names: [{ value: name, kind: "TRADE", origin }],
     });
   }
-  const avoided = await place("places-avoided", "+5511997770001", "Empresa X Hidráulica");
-  const other = await place("places-other", "+5511997770002", "Hidráulica Boa Água");
+  const avoided = await place("places-avoided", "+5520900000060", "Empresa X Hidráulica");
+  const other = await place("places-other", "+5520900000061", "Hidráulica Boa Água");
   const choices = [
     { providerId: avoided.providerId, source: "GOOGLE_PLACES" },
     { providerId: other.providerId, source: "GOOGLE_PLACES" },
@@ -176,7 +176,7 @@ it("reads freshly written live identities and evaluates only the Web source reco
 {
   const regionId = "019b0000-0000-7000-8000-000000000303";
   const location = { city: "São Paulo", regionId };
-  const phone = "+5511998765432";
+  const phone = "+5520900000050";
   const { providerId } = await write("catalog", phone);
   async function record(recordId: string, description: string)
   {
@@ -194,7 +194,7 @@ it("reads freshly written live identities and evaluates only the Web source reco
   await record("residential-page", "Pool maintenance for homes");
   const saved = await record("commercial-page", "Pool maintenance for commercial use");
   expect(saved.providerId).toBe(providerId);
-  const place = await write("places-only", "+5511998765433");
+  const place = await write("places-only", "+5520900000051");
   const placeOnlyId = place.providerId;
   const choices = [
     { providerId: place.providerId, source: "GOOGLE_PLACES" },
@@ -265,10 +265,10 @@ it("admits a Web candidate only when the page names the search city or a neighbo
     });
     return { providerId: saved.providerId, source: "WEB_SEARCH", sourceRecordId: recordId } as const;
   }
-  const unlocated = await page("page-unlocated", "+554599000321");
-  const elsewhere = await page("page-elsewhere", "+554599000322", "Belo Horizonte");
-  const here = await page("page-here", "+554599000323", "Foz do Iguaçu");
-  const neighbor = await page("page-neighbor", "+554599000324", "Santa Terezinha de Itaipu");
+  const unlocated = await page("page-unlocated", "+552090000001");
+  const elsewhere = await page("page-elsewhere", "+552090000002", "Belo Horizonte");
+  const here = await page("page-here", "+552090000003", "Foz do Iguaçu");
+  const neighbor = await page("page-neighbor", "+552090000004", "Santa Terezinha de Itaipu");
   const choices = [
     unlocated,
     elsewhere,

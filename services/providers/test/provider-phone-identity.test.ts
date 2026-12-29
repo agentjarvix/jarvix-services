@@ -37,20 +37,20 @@ function provider(phones: readonly string[], providerId = firstId): Provider
 describe("Provider phone identity", () =>
 {
   it.each([
-    ["+55 (11) 8765-4321", "+5511987654321"],
-    ["+5511987654321", "+5511987654321"],
-    ["+552187654321", "+5521987654321"],
-    ["+551134567890", "+551134567890"],
-    ["+551178765432", "+551178765432"],
-    ["+14158765432", "+14158765432"],
-    ["+351918765432", "+351918765432"],
-    ["1187654321", null],
-    ["87654321", null],
-    ["+5511934567890", "+5511934567890"],
-    ["+5511978765432", "+5511978765432"],
-    ["+550087654321", null],
-    ["+551187654321 ext 3", null],
-    ["+551187654321/+552187654321", null],
+    ["+55 (20) 8000-0001", "+5520980000001"],
+    ["+5520980000001", "+5520980000001"],
+    ["+552380000001", "+5523980000001"],
+    ["+552030000090", "+552030000090"],
+    ["+552070000070", "+552070000070"],
+    ["+14155550100", "+14155550100"],
+    ["+351000000001", "+351000000001"],
+    ["1180000001", null],
+    ["80000001", null],
+    ["+5520930000090", "+5520930000090"],
+    ["+5520970000070", "+5520970000070"],
+    ["+550080000001", null],
+    ["+552080000001 ext 3", null],
+    ["+552080000001/+552380000001", null],
   ])("normalizes %s without guessing ambiguous or nonmobile aliases", (value, expected) =>
   {
     expect(Provider.normalizePhone(value)).toBe(expected);
@@ -59,9 +59,9 @@ describe("Provider phone identity", () =>
 
   it("uses national dialing plans without changing explicit foreign numbers", () =>
   {
-    expect(Provider.normalizePhone("11 8765-4321", "BR")).toBe("+5511987654321");
-    expect(Provider.normalizePhone("+14158765432", "BR")).toBe("+14158765432");
-    expect(Provider.normalizePhone("11 3456-7890", "BR")).toBe("+551134567890");
+    expect(Provider.normalizePhone("20 8000-0001", "BR")).toBe("+5520980000001");
+    expect(Provider.normalizePhone("+14155550100", "BR")).toBe("+14155550100");
+    expect(Provider.normalizePhone("20 3000-0090", "BR")).toBe("+552030000090");
     expect(Provider.normalizePhone("020 7946 0958", "GB")).toBe("+442079460958");
     expect(Provider.normalizePhone("(415) 555-2671", "US")).toBe("+14155552671");
     expect(Provider.normalizePhone("01 23 45 67 89", "FR")).toBe("+33123456789");
@@ -88,9 +88,9 @@ describe("Provider phone identity", () =>
 
   it("keeps source values and attribution while deriving unique identity keys", () =>
   {
-    const value = provider(["+55 (11) 8765-4321", "+5511987654321", "+551134567890"]);
-    expect(value.phoneKeys).toEqual(["+551134567890", "+5511987654321"]);
-    expect(value.contactCandidates?.[0]?.value).toBe("+55 (11) 8765-4321");
+    const value = provider(["+55 (20) 8000-0001", "+5520980000001", "+552030000090"]);
+    expect(value.phoneKeys).toEqual(["+552030000090", "+5520980000001"]);
+    expect(value.contactCandidates?.[0]?.value).toBe("+55 (20) 8000-0001");
     expect(value.toJSON()).not.toHaveProperty("phoneKeys");
     expect(value.contactCandidates?.[0]).not.toHaveProperty("verifiedAt");
   });
@@ -102,15 +102,15 @@ describe("Provider phone identity", () =>
       {
         ...contribution([]),
         contactCandidates: [
-          { kind: "WHATSAPP", value: "+551187654321", origin },
-          { kind: "EMAIL", value: "+552187654321", origin },
+          { kind: "WHATSAPP", value: "+552080000001", origin },
+          { kind: "EMAIL", value: "+552380000001", origin },
         ],
       },
       identifier,
       firstId,
       recordedAt,
     );
-    expect(value.phoneKeys).toEqual(["+5511987654321"]);
+    expect(value.phoneKeys).toEqual(["+5520980000001"]);
     expect(value.contactCandidates?.every((contact) => contact.channelVerifications === undefined)).toBe(
       true,
     );
@@ -131,22 +131,22 @@ describe("Provider phone identity", () =>
         .toThrow(expect.objectContaining({ reason: "NO_USABLE_PHONE", identifier }));
       expect(() => provider(phones)).toThrow(ProviderSourceRefusal);
     }
-    const value = provider(["+551187654321"]).toJSON();
+    const value = provider(["+552080000001"]).toJSON();
     expect(Provider.schema.safeParse({ ...value, associationStatus: "PENDING" }).success).toBe(false);
     expect(Provider.schema.safeParse({ ...value, associationReview: {} }).success).toBe(false);
   });
 
   it("merges same-phone sources without a CNPJ/name/address heuristic and replays unchanged", () =>
   {
-    const first = provider(["+551187654321"]);
-    const incoming = contribution(["+5511987654321"], "different-cnpj", "RECEITA_FEDERAL");
+    const first = provider(["+552080000001"]);
+    const incoming = contribution(["+5520980000001"], "different-cnpj", "RECEITA_FEDERAL");
     const secondIdentifier = { system: "CNPJ", value: "different-cnpj" };
     const merged = first.withSource(incoming, secondIdentifier, recordedAt);
     expect(merged.providerId).toBe(firstId);
     expect(merged.sources).toHaveLength(2);
     expect(merged.names).toHaveLength(2);
     expect(merged.identifiers).toEqual([identifier, secondIdentifier]);
-    expect(merged.phoneKeys).toEqual(["+5511987654321"]);
+    expect(merged.phoneKeys).toEqual(["+5520980000001"]);
     expect(merged.withSource(incoming, secondIdentifier, recordedAt)).toBe(merged);
     const cleared = merged.withSource(contribution([]), identifier, recordedAt);
     expect(cleared.providerId).toBe(firstId);
@@ -164,15 +164,15 @@ describe("telephones written in a text", () =>
 {
   it("reads each number once, in any spelling, with the given country for one without its own", () =>
   {
-    expect(Provider.telephonesIn("Nayra: (45) 99876-1234 ou +55 45 99876-1234", "BR")).toEqual([
-      "+5545998761234",
+    expect(Provider.telephonesIn("Nayra: (20) 90000-0020 ou +55 20 90000-0020", "BR")).toEqual([
+      "+5520900000020",
     ]);
-    expect(Provider.telephonesIn("45 99876-1234 e 41 98888-7777", "BR")).toEqual([
-      "+5545998761234",
-      "+5541988887777",
+    expect(Provider.telephonesIn("20 90000-0020 e 26 90000-0040", "BR")).toEqual([
+      "+5520900000020",
+      "+5526900000040",
     ]);
     expect(Provider.telephonesIn("sem número aqui, só 2026", "BR")).toEqual([]);
     // Without a country, only a number written in international form is kept.
-    expect(Provider.telephonesIn("Ligue 45 99876-1234 ou +55 41 98888-7777")).toEqual(["+5541988887777"]);
+    expect(Provider.telephonesIn("Ligue 20 90000-0020 ou +55 26 90000-0040")).toEqual(["+5526900000040"]);
   });
 });

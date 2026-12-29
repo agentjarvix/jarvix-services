@@ -8,7 +8,7 @@ const writes: readonly Provider[] = [1, 2].map((index) =>
   const origin = { system: "RECEITA_FEDERAL", recordId: identifier.value };
   return Provider.fromSource(
     {
-      contactCandidates: [{ kind: "PHONE", value: `+551198765432${String(index)}`, origin }],
+      contactCandidates: [{ kind: "PHONE", value: `+552098000000${String(index)}`, origin }],
       sources: [{
         ...origin,
         presence: "PRESENT",

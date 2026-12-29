@@ -45,7 +45,7 @@ it("writes a web Provider's keys with the catalog writer login, which holds noth
   await repository.initialize();
   const [written] = await writer.write([webProviderWriteRequest({
     url: "https://writer.example/contato",
-    phone: "+5545999997777",
+    phone: "+5520900000030",
     title: "Writer Login",
     city: "Foz do Iguaçu",
     description: "Encanador",

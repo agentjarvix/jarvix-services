@@ -33,7 +33,7 @@ export function sourceRequest(
         observedAt: "2026-10-25T00:00:00.000Z",
         assessedAt: "2026-10-25T00:00:00.000Z",
       }],
-      contactCandidates: [{ kind: "PHONE", value: named ? "+554532220000" : `+1202${phoneSuffix}`, origin }],
+      contactCandidates: [{ kind: "PHONE", value: named ? "+552030000000" : `+1202${phoneSuffix}`, origin }],
       ...(named
         ? {
           names: [{ value: "Instalações São João", kind: "TRADE", origin }],

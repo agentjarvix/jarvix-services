@@ -19,7 +19,7 @@ it("requests only the decided fields and returns transient data", async () =>
     places: [{
       id: "place-id",
       displayName: { text: "Name", languageCode: "pt" },
-      internationalPhoneNumber: "+55 45 1234-5678",
+      internationalPhoneNumber: "+55 20 3000-0001",
       rating: 4.5,
       userRatingCount: 25,
       formattedAddress: "Address",
@@ -32,7 +32,7 @@ it("requests only the decided fields and returns transient data", async () =>
   await expect(client.search(query, 3000)).resolves.toEqual([{
     id: "place-id",
     displayName: { text: "Name", languageCode: "pt" },
-    internationalPhoneNumber: "+55 45 1234-5678",
+    internationalPhoneNumber: "+55 20 3000-0001",
     rating: 4.5,
     userRatingCount: 25,
     formattedAddress: "Address",

@@ -645,7 +645,7 @@ describe("Blank optional Overture list members", () =>
   {
     const records: readonly Record<string, unknown>[] = [
       {
-        ...optionalListRecord("phones", ["", "+554532220000", "\t"]),
+        ...optionalListRecord("phones", ["", "+552030000000", "\t"]),
         id: "blank-first",
         addresses: [{ freeform: " \t\r\n", country: "BR", locality: " \t" }],
         websites: [""],
