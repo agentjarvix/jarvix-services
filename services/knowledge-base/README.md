@@ -18,6 +18,12 @@ answer a question and answers only from them. It has its own data, tests, versio
 | Command | What it does |
 |---|---|
 | `serve` | The MCP server at `/mcp`, behind the check of each call's access. |
+| `check` | Reads the sites that are due, one pass after another, until it is stopped. A pass takes a site only when no other has it, so several may run at once. |
+
+A check reads a site from its start page, breadth first, only the pages inside the start page's directory and on its
+origin, one request at a time. It keeps a new version of a page only when its text changed. It stops answering with a
+page that is no longer linked, or that the site says is gone (404, 410), but only after a check that finished; a check
+cut by the page cap or the time limit says so and removes nothing. Only HTML pages are read for now.
 
 Tools, for the model, both read-only: `search`, with a question in words, gives passages with key, address, version and
 exact text; `read`, with a key, gives the passage with the headings above it and the passage before and after it.
