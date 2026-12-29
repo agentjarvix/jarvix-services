@@ -277,6 +277,10 @@ describe("what is read from a public site", () =>
     expect(await refusal(`http://site.test:${port}/loop`, standIn())).toBe("REDIRECTS");
     expect(await refusal(`http://site.test:${port}/big`, standIn())).toBe("TOO_LARGE");
     expect(await refusal(`http://site.test:${port}/missing`, standIn())).toBe("HTTP_STATUS");
+    await expect(fetchPublic(`http://site.test:${port}/missing`, limits, {}, standIn())).rejects
+      .toMatchObject({
+        httpStatus: 404,
+      });
     const quick: PublicFetchLimits = { ...limits, timeoutMs: 300 };
     await expect(fetchPublic(`http://site.test:${port}/hang`, quick, {}, standIn())).rejects.toMatchObject({
       failure: "TIMEOUT",

@@ -68,8 +68,7 @@ export async function checkDueSources(
   failed: CheckFailure,
 ): Promise<CheckPassResult>
 {
-  const now = new Date(dependencies.now());
-  const scopes = await knowledge.scopesDue(now);
+  const scopes = await knowledge.scopesDue(new Date(dependencies.now()));
   let sources = 0;
   let pages = 0;
   let changed = 0;
@@ -77,10 +76,17 @@ export async function checkDueSources(
   let failures = 0;
   for (const scope of scopes)
   {
-    const claimed = await knowledge.claimDue(scope, now, settings.sourcesPerScope, settings.leaseSeconds);
-    for (const source of claimed)
+    // One source at a time, so that the lease of each starts when its reading starts: sources taken together and read
+    // one after the other would let the lease of the last run out while it is still being read.
+    for (let taken = 0; taken < settings.sourcesPerScope && !dependencies.stopped(); taken += 1)
     {
-      if (dependencies.stopped()) break;
+      const [source] = await knowledge.claimDue(
+        scope,
+        new Date(dependencies.now()),
+        1,
+        settings.leaseSeconds,
+      );
+      if (source === undefined) break;
       sources += 1;
       const retry = Math.min(source.checkIntervalSeconds, settings.retrySeconds);
       try

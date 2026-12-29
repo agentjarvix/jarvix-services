@@ -22,7 +22,12 @@ export type FetchFailure =
 
 export class FetchRefusedError extends Error
 {
-  public constructor(public readonly failure: FetchFailure, message: string)
+  public constructor(
+    public readonly failure: FetchFailure,
+    message: string,
+    /** For HTTP_STATUS: the status the site answered. */
+    public readonly httpStatus?: number,
+  )
   {
     super(message);
     this.name = "FetchRefusedError";
@@ -268,7 +273,11 @@ export async function fetchPublic(
     }
     if (response.status < 200 || response.status >= 300)
     {
-      throw new FetchRefusedError("HTTP_STATUS", `The site answered ${String(response.status)}`);
+      throw new FetchRefusedError(
+        "HTTP_STATUS",
+        `The site answered ${String(response.status)}`,
+        response.status,
+      );
     }
     return {
       status: "OK",

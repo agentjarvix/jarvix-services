@@ -20,6 +20,8 @@ interface FakePage
   readonly contentType?: string;
   readonly finalUrl?: string;
   readonly fails?: string;
+  /** The site answers with this status and no page. */
+  readonly status?: number;
   readonly body?: Buffer;
   /** How long the request takes, in the clock the test keeps. */
   readonly takesMs?: number;
@@ -33,19 +35,23 @@ class FakeWeb
   public readonly pauses: number[] = [];
   public time = Date.now() + 1000;
   public stop = false;
+  /** Something to do when a page is asked for, before it is given: a second pass that comes in meanwhile. */
+  public onFetch: (address: string) => Promise<void> = () => Promise.resolve();
 
   public dependencies(): CrawlDependencies
   {
     return {
-      fetchPage: (address) =>
+      fetchPage: async (address) =>
       {
         this.fetched.push(address);
+        await this.onFetch(address);
         const page = this.pages.get(address);
-        if (page === undefined)
+        if (page === undefined) throw new FetchRefusedError("HTTP_STATUS", "The site answered 404", 404);
+        if (page.fails !== undefined) throw new FetchRefusedError("NETWORK", page.fails);
+        if (page.status !== undefined)
         {
-          return Promise.reject(new FetchRefusedError("HTTP_STATUS", "The site answered 404"));
+          throw new FetchRefusedError("HTTP_STATUS", `The site answered ${String(page.status)}`, page.status);
         }
-        if (page.fails !== undefined) return Promise.reject(new FetchRefusedError("NETWORK", page.fails));
         this.time += page.takesMs ?? 0;
         const result: PublicFetchResult = {
           status: "OK",
@@ -55,7 +61,7 @@ class FakeWeb
           etag: null,
           lastModified: null,
         };
-        return Promise.resolve(result);
+        return result;
       },
       pause: (milliseconds) =>
       {
@@ -500,4 +506,55 @@ it("keeps the sites of two tenants apart when one pass reads both", async () =>
   expect((await store.listSources(first)).map((source) => source.id)).not.toEqual(
     (await store.listSources(second)).map((source) => source.id),
   );
+});
+
+it("stops answering with a page the site says is gone, though it is still linked, and keeps one that fails for a while", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  threePages(web);
+  await pass(web);
+  web.pages.set("https://exemplo.test/horarios", { status: 503 });
+  web.pages.set("https://exemplo.test/ingressos", { status: 410 });
+  web.time += 3600 * 1000 + 1;
+  const result = await pass(web);
+  expect(result.removed).toBe(1);
+  expect((await documentsOf(sourceId)).filter((row) => row.removed).map((row) => row.address)).toEqual([
+    "https://exemplo.test/ingressos",
+  ]);
+  expect((await store.search(scope, "terça a domingo", 5))[0]?.address).toBe("https://exemplo.test/horarios");
+  expect(await store.search(scope, "ingresso custa vinte reais", 5)).toEqual([]);
+  expect((await store.listProblems(scope)).map((problem) => problem.address).sort()).toEqual([
+    "https://exemplo.test/horarios",
+    "https://exemplo.test/ingressos",
+  ]);
+});
+
+it("never lets a second pass take a site while the first is reading it, even the third site of a tenant", async () =>
+{
+  const scope = scopeOf();
+  const hosts = ["https://a.test/", "https://b.test/", "https://c.test/"];
+  for (const host of hosts) await siteOf(scope, host);
+  const slow = (title: string): FakePage => ({
+    ...page(title, `Texto de ${title}.`, []),
+    takesMs: 15 * 60 * 1000,
+  });
+  const web = new FakeWeb();
+  const meanwhile = new FakeWeb();
+  for (const host of hosts) for (const clock of [web, meanwhile]) clock.pages.set(host, slow(host));
+  let inner = false;
+  let secondPass: Awaited<ReturnType<typeof pass>> | null = null;
+  web.onFetch = async (address) =>
+  {
+    // The third site is the one whose lease would have run out: a second pass comes in as it starts.
+    if (address !== hosts[2] || inner) return;
+    inner = true;
+    meanwhile.time = web.time + 1000;
+    secondPass = await pass(meanwhile);
+  };
+  const first = await pass(web);
+  expect(first.sources).toBe(3);
+  expect(secondPass).toMatchObject({ sources: 0 });
+  expect([...web.fetched, ...meanwhile.fetched].toSorted()).toEqual([...hosts].toSorted());
 });

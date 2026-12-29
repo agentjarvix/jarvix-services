@@ -53,6 +53,12 @@ export interface CrawlOutcome
 
 const htmlTypes = /html/iu;
 
+/** The site answered that the page does not exist any more. */
+function isGone(error: unknown): boolean
+{
+  return error instanceof FetchRefusedError && (error.httpStatus === 404 || error.httpStatus === 410);
+}
+
 function failureReason(error: unknown): string
 {
   if (error instanceof FetchRefusedError) return error.message;
@@ -169,14 +175,20 @@ export async function crawlSite(
       }
       catch (failure)
       {
-        // A page that fails now is still there: what it said keeps answering, and only a page nobody links goes.
-        seen.add(address);
+        // A page that fails for a while is still there: what it said keeps answering. A page the site says is gone
+        // (404 or 410) is not seen, so that a complete check stops answering with it though it is still linked.
+        if (!isGone(failure)) seen.add(address);
         await problem(address, failureReason(failure));
         continue;
       }
     }
     pages += 1;
-    if (result.status !== "OK") continue;
+    if (result.status !== "OK")
+    {
+      // The site says the page has not changed: it is there, and what it said keeps answering.
+      seen.add(address);
+      continue;
+    }
     const kept = pageAddress(result.finalUrl);
     if (kept === null || !insideScope(kept, siteScope)) continue;
     seen.add(address);
