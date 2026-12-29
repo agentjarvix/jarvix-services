@@ -304,6 +304,33 @@ it("keeps a search to eight passages and cuts a long text, which a read gives wh
   expect(whole.passage?.text.length).toBeGreaterThan(searchTextLimit);
 });
 
+it("puts a short passage that answers the question ahead of a long one that only mentions its words", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const filler = "Texto geral sobre vários assuntos da prefeitura e dos seus setores. ".repeat(60);
+  const saved = await keep(scopeOf(tenant), "portuguese", "https://example.test/guia", "h1", [
+    {
+      path: "longo",
+      parentPath: null,
+      heading: null,
+      text: `${filler} Ao final, cita a vacinação infantil e o calendário. ${filler}`,
+      scanned: false,
+    },
+    {
+      path: "curto",
+      parentPath: null,
+      heading: null,
+      text: "Vacinação infantil: calendário e locais.",
+      scanned: false,
+    },
+  ]);
+  const found = await tool(tenant, "search", { question: "calendário da vacinação infantil" }, SearchSchema);
+  expect(found.passages.map((passage) => passage.key)).toEqual([
+    `d_${saved.documentId}/curto`,
+    `d_${saved.documentId}/longo`,
+  ]);
+});
+
 it("refuses a call with no access", async () =>
 {
   const response = await fetch(url, {

@@ -23,6 +23,8 @@ export const searchTextLimit = 2400;
 export const readTextLimit = 12000;
 /** How many headings above a passage a read follows. */
 const maximumParentDepth = 12;
+/** How many different words of a question a search weighs. */
+const maximumQuestionWords = 24;
 
 /** The text configuration of each language: the same ones the generated column of a passage is built with. */
 const configurations: Readonly<Record<string, string>> = {
@@ -70,6 +72,13 @@ interface ParentRow
   readonly parentPath: string | null;
 }
 
+/** The distinct words of a question, at most as many as a search weighs. */
+function wordsOf(question: string): readonly string[]
+{
+  const words = question.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return [...new Set(words.map((word) => word.toLowerCase()))].slice(0, maximumQuestionWords);
+}
+
 function cut(text: string, limit: number): CutText
 {
   if (text.length <= limit) return { text, truncated: false };
@@ -114,14 +123,16 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
       {
         const configuration = configurations[language];
         if (configuration === undefined || !sourceLanguages.some((known) => known === language)) continue;
-        // A question is words, and a passage that has some of them answers it: the words are joined by "or", and the
-        // rank puts first the passages that have the most of them. Stop words fall away in the language's configuration.
-        const query = sql`replace(plainto_tsquery(${
-          sql.lit("services_knowledge." + configuration)
-        }::regconfig, ${question})::text, '&', '|')::tsquery`;
+        // A question is words, and a passage that has some of them answers it: each word makes its own query, joined by
+        // "or", and the rank puts first the passages that have the most of them, shorter ones ahead of longer ones that
+        // only mention them. Stop words fall away in the language's configuration.
+        const regconfig = sql`${sql.lit("services_knowledge." + configuration)}::regconfig`;
+        const words = wordsOf(question).map((word) => sql`plainto_tsquery(${regconfig}, ${word})`);
+        if (words.length === 0) continue;
+        const query = sql`(${sql.join(words, sql` || `)})`;
         const rows = await sql<RankedRow>`
           SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-            d.address, v.number AS version, ts_rank_cd(p.tsv, ${query}) AS rank
+            d.address, v.number AS version, ts_rank_cd(p.tsv, ${query}, 1) AS rank
           FROM passage p
           JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
           JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
