@@ -62,14 +62,14 @@ it("drops a page that writes no telephone and reads a number from the excerpt wh
       {
         title: "Excerpt only",
         url: "https://b.example/",
-        content: "Chame +55 45 99999-0000 (Foz do Iguaçu)",
+        content: "Chame +55 20 99999-0000 (Foz do Iguaçu)",
       },
     ],
     { "https://a.example/": { text: "Nada aqui", failure: null } },
   );
   const result = await new WebProviderDiscovery(source).read(request);
   expect(result.candidates.map((candidate) => [candidate.site, candidate.phones])).toEqual([
-    ["b.example", ["+5545999990000"]],
+    ["b.example", ["+5520999990000"]],
   ]);
 });
 
@@ -77,7 +77,7 @@ it("caps every excerpt", async () =>
 {
   const { source } = web(
     [{ title: "Long", url: "https://a.example/", content: "x".repeat(5000) }],
-    { "https://a.example/": { text: "tel 45 99999-0000 Foz do Iguaçu", failure: null } },
+    { "https://a.example/": { text: "tel 20 99999-0000 Foz do Iguaçu", failure: null } },
   );
   const result = await new WebProviderDiscovery(source).read(request);
   expect(result.candidates[0]?.excerpt).toHaveLength(maximumWebExcerptCharacters);
@@ -126,13 +126,13 @@ it("keeps the first telephone a page writes, in page order, and counts the ones 
     [{
       title: "Many",
       url: "https://a.example/",
-      content: "Foz do Iguaçu +55 45 99999-0001 +55 45 99999-0002 +55 45 99999-0003",
+      content: "Foz do Iguaçu +55 20 99999-0001 +55 20 99999-0002 +55 20 99999-0003",
     }],
-    { "https://a.example/": { text: "+55 45 99999-0004 +55 45 99999-0005", failure: null } },
+    { "https://a.example/": { text: "+55 20 99999-0004 +55 20 99999-0005", failure: null } },
   );
   const result = await new WebProviderDiscovery(source).read(request);
   expect(maximumWebPhonesPerCandidate).toBe(1);
-  expect(result.candidates[0]?.phones).toEqual(["+5545999990001"]);
+  expect(result.candidates[0]?.phones).toEqual(["+5520999990001"]);
   expect(result.phonesCut).toBe(4);
 });
 
@@ -140,15 +140,15 @@ it("keeps only a page whose own text states the city the search covers or an agr
 {
   const { source } = web(
     [
-      { title: "Here", url: "https://here.example/", content: "ENCANADOR em foz do iguacu, 45 99999-0001" },
+      { title: "Here", url: "https://here.example/", content: "ENCANADOR em foz do iguacu, 20 99999-0001" },
       {
         title: "Neighbor",
         url: "https://near.example/",
-        content: "Atendemos Santa Terezinha: 45 99999-0002",
+        content: "Atendemos Santa Terezinha: 20 99999-0002",
       },
-      { title: "Elsewhere", url: "https://far.example/", content: "Encanador em Curitiba: 45 99999-0003" },
-      { title: "No city", url: "https://none.example/", content: "Encanador 24 horas: 45 99999-0004" },
-      { title: "Part of a word", url: "https://part.example/", content: "Foz do Iguaçuense 45 99999-0005" },
+      { title: "Elsewhere", url: "https://far.example/", content: "Encanador em Curitiba: 20 99999-0003" },
+      { title: "No city", url: "https://none.example/", content: "Encanador 24 horas: 20 99999-0004" },
+      { title: "Part of a word", url: "https://part.example/", content: "Foz do Iguaçuense 20 99999-0005" },
     ],
     {},
   );

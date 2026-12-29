@@ -629,7 +629,7 @@ it("keeps one waiting repetition for a Reminder with two insisting alerts, and n
   const delegated = await save(person, {
     dueDate: null,
     dueTime: null,
-    recipient: { phone: "+351900000000" },
+    recipient: { phone: "+351000000000" },
     alerts: [{ kind: "AT", at: "2999-09-03T09:00", insistUntilConfirmed: true }],
   }, outside);
   expect(await reminders.sweep(outside, "2999-09-03T14:00:00Z", 100)).toBe(1);
@@ -1083,7 +1083,7 @@ it("keeps the recipient and the case the caller set, and tells them with the ass
 {
   const own = freshScope();
   const caseId = randomUUID();
-  const recipient = { address: "5511999990000@s.whatsapp.net", note: ["opaque", 1] };
+  const recipient = { address: "5520999990000@s.whatsapp.net", note: ["opaque", 1] };
   const saved = await save(person, {
     assigneeId: personId,
     recipient,

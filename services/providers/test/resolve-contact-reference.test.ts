@@ -40,10 +40,10 @@ function provider(id: string, fields: Record<string, unknown> = {}): Provider
     ],
     contactCandidates: [
       { kind: "EMAIL", value: "a@example.test", origin },
-      { kind: "PHONE", value: "+5511999990001", origin },
+      { kind: "PHONE", value: "+5520999990001", origin },
       {
         kind: "WHATSAPP",
-        value: "+5511999990002",
+        value: "+5520999990002",
         origin: { system: "PROVIDER_QUALIFICATION", recordId: "q" },
         channelVerifications: [{
           channel: "WHATSAPP",
@@ -82,12 +82,12 @@ it("resolves a valid reference to the trade name and the first registered phone,
   expect(await instance.resolveContactReference(trusted, { contactReference })).toEqual({
     status: "RESOLVED",
     name: "Synthetic Trade",
-    phone: "+5511999990002",
+    phone: "+5520999990002",
   });
   expect(await instance.resolveContactReference(trusted, { contactReference, contactIndex: 1 })).toEqual({
     status: "RESOLVED",
     name: "Synthetic Trade",
-    phone: "+5511999990001",
+    phone: "+5520999990001",
   });
   expect(read).toHaveBeenCalledWith(providerId);
 });

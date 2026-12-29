@@ -210,7 +210,7 @@ function syntheticProvider(): Provider
   const origin = { system: "SYNTHETIC_REGISTRY", recordId: "synthetic-record" };
   return Provider.parse({
     ...provider.toJSON(),
-    contactCandidates: [{ kind: "PHONE", value: "+5511999990001", origin }],
+    contactCandidates: [{ kind: "PHONE", value: "+5520999990001", origin }],
   });
 }
 
@@ -524,7 +524,7 @@ it("refuses to record a Channel answer for a Provider the catalog does not hold,
     name: "record_channel_verification",
     arguments: {
       providerId: "019b1000-0000-7000-8000-0000000000cc",
-      address: "+5545900000901",
+      address: "+5520900000901",
       result: "REGISTERED",
     },
   });
@@ -829,7 +829,7 @@ describe("resolve_contact_reference", () =>
     expect(await resolve(viaRuntime, reference)).toEqual({
       status: "RESOLVED",
       name: "Synthetic cooling Retail",
-      phone: "+5511999990001",
+      phone: "+5520999990001",
     });
     expect(await resolve(direct, reference)).toEqual({ status: "REFUSED", code: "NOT_TRUSTED" });
     expect(await toolsOn(url, viaRuntime)).not.toContain("resolve_contact_reference");

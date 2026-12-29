@@ -18,7 +18,7 @@ const boundary: CityBoundary = {
   },
   bbox: [-55, -26, -54, -25],
 };
-const phone = "+55 45 99999-0000";
+const phone = "+55 20 99999-0000";
 const inside = { latitude: -25.5, longitude: -54.5 };
 const outside = { latitude: -25.8, longitude: -54.8 };
 
@@ -82,7 +82,7 @@ it("uses the parent city and retains only usable in-city or location-unconfirmed
   await expect(source.search(request)).resolves.toMatchObject({
     status: "COMPLETE",
     candidates: [
-      { place: { id: "inside" }, phone: "+5545999990000", location: "WITHIN_CITY" },
+      { place: { id: "inside" }, phone: "+5520999990000", location: "WITHIN_CITY" },
       { place: { id: "no-point" }, location: "UNCONFIRMED" },
     ],
     discardedOutsideCity: 1,

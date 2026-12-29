@@ -182,7 +182,7 @@ describe("Provider history", () =>
 
   it("accepts any non-empty id of a sensible length as text and refuses an empty or huge one", async () =>
   {
-    const odd: ProviderCaseOwner = { kind: "PERSON", id: "5511999990000@s.whatsapp.net" };
+    const odd: ProviderCaseOwner = { kind: "PERSON", id: "5520999990000@s.whatsapp.net" };
     await history.record(mine, {
       caseReference: "ref with spaces",
       providerId: provider,

@@ -44,7 +44,7 @@ describe("Provider phone identity", () =>
     ["+552070000070", "+552070000070"],
     ["+14155550100", "+14155550100"],
     ["+351000000001", "+351000000001"],
-    ["1180000001", null],
+    ["2080000001", null],
     ["80000001", null],
     ["+5520930000090", "+5520930000090"],
     ["+5520970000070", "+5520970000070"],
@@ -63,7 +63,7 @@ describe("Provider phone identity", () =>
     expect(Provider.normalizePhone("+14155550100", "BR")).toBe("+14155550100");
     expect(Provider.normalizePhone("20 3000-0090", "BR")).toBe("+552030000090");
     expect(Provider.normalizePhone("020 7946 0958", "GB")).toBe("+442079460958");
-    expect(Provider.normalizePhone("(415) 555-2671", "US")).toBe("+14155552671");
+    expect(Provider.normalizePhone("(415) 555-0101", "US")).toBe("+14155550101");
     expect(Provider.normalizePhone("01 23 45 67 89", "FR")).toBe("+33123456789");
     expect(Provider.normalizePhone("021 123 4567", "ZZ")).toBeNull();
     expect(Provider.normalizePhone("020 7946 0958")).toBeNull();

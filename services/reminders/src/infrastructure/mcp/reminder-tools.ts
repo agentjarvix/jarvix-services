@@ -88,7 +88,7 @@ type ClearableReminderField = (typeof clearableReminderFields)[number];
 /** Whom a Reminder writes to when it is not for the person or their group: exactly one of the two forms. */
 export const ReminderRecipientInputSchema = z.strictObject({
   address: z.string().regex(/^\+[0-9]{8,15}$/).nullable().optional().describe(
-    "A telephone in international format, such as +5511999990000.",
+    "A telephone in international format, such as +5520999990000.",
   ),
   personReference: z.string().min(1).max(200).nullable().optional().describe(
     "The reference of someone the application already knows, as find_contacts gave it.",

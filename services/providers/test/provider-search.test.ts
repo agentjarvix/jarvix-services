@@ -136,7 +136,7 @@ describe("Provider discovery boundary", () =>
       place: {
         id: "place-id",
         displayName: { text: "Sample plumbing", languageCode: "en" },
-        internationalPhoneNumber: "+14155552671",
+        internationalPhoneNumber: "+14155550101",
         rating: 4.8,
         userRatingCount: 23,
         formattedAddress: "123 Sample Street",

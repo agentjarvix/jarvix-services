@@ -11,11 +11,11 @@ import { Provider } from "../src/domain/entities/provider/provider.ts";
 
 const providerId = "019b5000-0000-7000-8000-000000000003";
 const otherProviderId = "019b5000-0000-7000-8000-000000000004";
-const address = "+5545900000901";
+const address = "+5520900000901";
 const placesOrigin = { system: "GOOGLE_PLACES", recordId: "place-1" };
 const qualificationOrigin = { system: "PROVIDER_QUALIFICATION", recordId: address };
-const listed = "+5545900000901";
-const unlisted = "+5545900000902";
+const listed = "+5520900000901";
+const unlisted = "+5520900000902";
 const now = new Date("2026-11-03T00:00:00Z");
 
 function source(origin: typeof placesOrigin, observedAt: string)
@@ -30,7 +30,7 @@ function provider(answers: readonly ("REGISTERED" | "UNREGISTERED")[] = [], id =
       sources: [source(placesOrigin, "2026-11-01T00:00:00Z")],
       names: [{ value: "Encanador Fixture", kind: "TRADE", origin: placesOrigin }],
       contactCandidates: [
-        { kind: "PHONE", value: "(45) 90000-0901", countryCode: "BR", origin: placesOrigin },
+        { kind: "PHONE", value: "(20) 90000-0901", countryCode: "BR", origin: placesOrigin },
         { kind: "EMAIL", value: "someone@example.com", origin: placesOrigin },
       ],
     },
@@ -132,7 +132,7 @@ it("refuses a Provider the catalog does not hold, and an address the Provider do
   await expect(fixture(null).recorder.record(providerId, listed, "REGISTERED")).rejects.toMatchObject({
     reason: "UNKNOWN_PROVIDER",
   });
-  for (const address of [unlisted, "+5511999990000", "someone@example.com"])
+  for (const address of [unlisted, "+5520999990000", "someone@example.com"])
   {
     const { recorder, write } = fixture(provider());
     await expect(recorder.record(providerId, address, "REGISTERED")).rejects.toMatchObject({
