@@ -16,6 +16,7 @@ import {
   PostgreSqlKnowledge,
   searchTextLimit,
 } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { footerVersion, pageVersion, readPage } from "../../../src/infrastructure/web/html-page-reader.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
 /** The Knowledge Base on its real store: what it keeps, what a search finds, and who sees it. Every document is made up. */
@@ -340,4 +341,73 @@ it("refuses a call with no access", async () =>
   });
   await response.arrayBuffer();
   expect(response.status).toBe(401);
+});
+
+/** A page of a made-up site: its own text, and the footer every page of the site repeats. */
+function sitePage(name: string, text: string, footer: string): string
+{
+  return `<html><head><title>${name}</title></head><body><main><h1>${name}</h1><p>${text}</p></main><footer>${footer}</footer></body></html>`;
+}
+
+it("keeps the footer of a site once, however many pages repeat it, and answers from it; another site's footer stays apart", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const scope = scopeOf(tenant);
+  const origin = "https://academia.example.test";
+  const gym = "Horário de funcionamento da academia: segunda a sexta das 6h às 22h. Rua das Palmeiras, 100.";
+  const sourceId = await store.addSource(scope, {
+    kind: "SITE",
+    address: `${origin}/`,
+    language: "portuguese",
+  });
+  const saved: SavedVersion[] = [];
+  for (const name of ["Início", "Planos", "Contato"])
+  {
+    const read = readPage(sitePage(name, `Texto da página ${name}.`, gym), "portuguese");
+    const version = pageVersion(sourceId, `${origin}/${name.toLowerCase()}`, read);
+    expect(version).not.toBeNull();
+    if (version !== null) await store.saveVersion(scope, version);
+    saved.push(await store.saveVersion(scope, footerVersion(sourceId, origin, read.footer ?? "")));
+  }
+  expect(saved.map((version) => [version.version, version.changed])).toEqual([
+    [1, true],
+    [1, false],
+    [1, false],
+  ]);
+  const hours = await tool(
+    tenant,
+    "search",
+    { question: "horário de funcionamento da academia" },
+    SearchSchema,
+  );
+  expect(hours.passages.filter((passage) => passage.text.includes("6h às 22h"))).toHaveLength(1);
+  const other = await store.addSource(scope, {
+    kind: "SITE",
+    address: "https://clinica.example.test/",
+    language: "portuguese",
+  });
+  await store.saveVersion(
+    scope,
+    footerVersion(
+      other,
+      "https://clinica.example.test",
+      "Horário de atendimento da clínica: terça a sábado, das 9h às 17h.",
+    ),
+  );
+  const both = await tool(tenant, "search", { question: "atendimento horário" }, SearchSchema);
+  expect(both.passages.filter((passage) => passage.text.includes("6h às 22h"))).toHaveLength(1);
+  expect(both.passages.filter((passage) => passage.text.includes("9h às 17h"))).toHaveLength(1);
+  const changed = readPage(
+    sitePage("Início", "Texto.", "Horário de funcionamento da academia: sábados das 8h às 12h."),
+    "portuguese",
+  );
+  const next = await store.saveVersion(scope, footerVersion(sourceId, origin, changed.footer ?? ""));
+  expect(next).toMatchObject({ version: 2, changed: true });
+  const now = await tool(
+    tenant,
+    "search",
+    { question: "horário de funcionamento da academia" },
+    SearchSchema,
+  );
+  expect(now.passages.some((passage) => passage.text.includes("6h às 22h"))).toBe(false);
 });
