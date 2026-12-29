@@ -409,6 +409,7 @@ it("offers exactly these five tools on /mcp and fire_talk_alerts alone on /mcp/a
       "complete_work_reminders",
       "erase_group",
       "erase_person",
+      "erase_tenant",
       "fire_talk_alerts",
       "link_work_reminder",
       "set_work_reminders_open",

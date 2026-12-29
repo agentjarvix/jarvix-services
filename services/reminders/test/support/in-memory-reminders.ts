@@ -373,4 +373,13 @@ export class InMemoryReminders implements IReminderRepository
     this.erasedGroups.push({ scope, groupId });
     return Promise.resolve(0);
   }
+
+  /** The tenants a test erased, as the scope the tool gave. */
+  readonly erasedTenants: ReminderScope[] = [];
+
+  eraseTenant(scope: ReminderScope): Promise<number>
+  {
+    this.erasedTenants.push(scope);
+    return Promise.resolve(0);
+  }
 }

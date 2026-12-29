@@ -268,4 +268,6 @@ export interface IReminderRepository
   erasePerson(scope: ReminderScope, personId: string): Promise<number>;
   /** Erase a deleted group: the lists it owns with their Reminders and the members told of it. How many lists went. */
   eraseGroup(scope: ReminderScope, groupId: string): Promise<number>;
+  /** Erase a tenant: every list, Reminder, alert, notice, zone and group member it holds. How many rows went; asking again changes nothing. */
+  eraseTenant(scope: ReminderScope): Promise<number>;
 }

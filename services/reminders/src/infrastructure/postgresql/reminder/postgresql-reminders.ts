@@ -53,6 +53,12 @@ interface ReminderEntryRow
   readonly listCreatedAt: Date | string;
 }
 
+/** What erasing a tenant returns: how many rows went. */
+interface ErasedTenantRow
+{
+  readonly removed: number;
+}
+
 interface ReminderListRow
 {
   readonly id: string;
@@ -758,6 +764,17 @@ export class PostgreSqlReminders implements IReminderRepository
       const { rows } = await sql<ErasedRow>`SELECT reminder_erase_group(${groupId}) AS lists`
         .execute(transaction);
       return rows[0]?.lists ?? 0;
+    });
+  }
+
+  eraseTenant(scope: ReminderScope): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ErasedTenantRow>`SELECT reminder_erase_tenant() AS removed`.execute(
+        transaction,
+      );
+      return rows[0]?.removed ?? 0;
     });
   }
 

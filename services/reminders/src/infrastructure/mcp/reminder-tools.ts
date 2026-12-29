@@ -430,6 +430,10 @@ const EraseGroupInputSchema = z.strictObject({
 
 const EraseGroupOutputSchema = z.strictObject({ erased: z.literal(true) });
 
+const EraseTenantInputSchema = z.strictObject({});
+
+const EraseTenantOutputSchema = z.strictObject({ erased: z.literal(true) });
+
 const ErasePersonInputSchema = z.strictObject({
   personId: z.string().min(1).max(200).describe("The person who was erased, as the application knows them."),
 });
@@ -930,6 +934,18 @@ export function registerApplicationReminderTools(
     sized(log, "erase_person", async () =>
     {
       await reminders.erasePerson(scope, input.personId);
+      return { erased: true as const };
+    }));
+
+  server.registerTool("erase_tenant", {
+    description:
+      "A tenant was deleted: every list, Reminder, alert, talk alert, notice, zone and group member it holds leaves. Another tenant's stay. Calling again changes nothing, so the application repeats it until it is done.",
+    inputSchema: EraseTenantInputSchema,
+    outputSchema: EraseTenantOutputSchema,
+  }, () =>
+    sized(log, "erase_tenant", async () =>
+    {
+      await reminders.eraseTenant(scope);
       return { erased: true as const };
     }));
 

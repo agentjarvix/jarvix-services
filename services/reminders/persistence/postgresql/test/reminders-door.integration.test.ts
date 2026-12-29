@@ -197,3 +197,75 @@ it("completes the Reminder linked to the work that resolved, with its alert row,
   expect(await open()).toEqual([plainId]);
   expect([await rows(linkedId), await rows(plainId)]).toEqual([0, 1]);
 });
+
+const ErasedTenantSchema = z.looseObject({ erased: z.literal(true) });
+
+interface CountRow
+{
+  readonly count: number;
+}
+
+const tenantTables = [
+  "reminder_list",
+  "reminder",
+  "reminder_alert",
+  "reminder_talk_alert",
+  "reminder_notice",
+  "reminder_person_zone",
+  "reminder_group_member",
+] as const;
+
+async function rowsOf(tenant: string): Promise<number>
+{
+  let total = 0;
+  for (const table of tenantTables)
+  {
+    const counted = await owner.query<CountRow>(
+      `SELECT count(*)::int AS count FROM ${table} WHERE tenant_id = $1`,
+      [
+        tenant,
+      ],
+    );
+    total += counted.rows[0]?.count ?? 0;
+  }
+  return total;
+}
+
+it("erases a tenant with everything it holds, leaves the other tenant as it was, and asking again changes nothing", async () =>
+{
+  const gone = `tenant-${randomUUID()}`;
+  const kept = `tenant-${randomUUID()}`;
+  for (const tenant of [gone, kept])
+  {
+    await tool(tenant, "save_reminder", {
+      newListName: "Casa",
+      title: "Pagar a luz",
+      alerts: [{ kind: "AT", at: "2999-01-05T09:00" }],
+    }, SavedSchema);
+    await owner.query(
+      `INSERT INTO reminder_person_zone (application_id, tenant_id, person_id, time_zone) VALUES ($1, $2, 'person-1', 'America/Sao_Paulo')`,
+      [applicationId, tenant],
+    );
+    await owner.query(
+      `INSERT INTO reminder_group_member (application_id, tenant_id, group_id, person_id) VALUES ($1, $2, 'group-1', 'person-1')`,
+      [applicationId, tenant],
+    );
+    await owner.query(
+      `INSERT INTO reminder_notice (id, application_id, tenant_id, body) VALUES ($1, $2, $3, '{}')`,
+      [randomUUID(), applicationId, tenant],
+    );
+    await owner.query(
+      `INSERT INTO reminder_talk_alert (application_id, tenant_id, reminder_id, alert_index, recipient_id, target_person_id)
+       SELECT application_id, tenant_id, id, 1, 'person-1', 'person-2' FROM reminder WHERE tenant_id = $1`,
+      [tenant],
+    );
+  }
+  const before = await rowsOf(kept);
+  expect(before).toBeGreaterThanOrEqual(7);
+  expect(await tool(gone, "erase_tenant", {}, ErasedTenantSchema, "APPLICATION")).toEqual({ erased: true });
+  expect(await rowsOf(gone)).toBe(0);
+  expect(await rowsOf(kept)).toBe(before);
+  expect((await tool(kept, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders).toHaveLength(1);
+  expect(await tool(gone, "erase_tenant", {}, ErasedTenantSchema, "APPLICATION")).toEqual({ erased: true });
+  expect(await rowsOf(kept)).toBe(before);
+});

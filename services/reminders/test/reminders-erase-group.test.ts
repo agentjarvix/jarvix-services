@@ -104,3 +104,31 @@ it("erases a person for the application and tenant of the call, again with no ch
     await application.close();
   }
 });
+
+it("erases a tenant for the application and tenant of the call, again with no change, and only on the application's path", async () =>
+{
+  expect(await tool(harness, onNobodysBehalf, "erase_tenant", {}, ErasedSchema)).toEqual({ erased: true });
+  expect(await tool(harness, onNobodysBehalf, "erase_tenant", {}, ErasedSchema)).toEqual({ erased: true });
+  expect(harness.store.erasedTenants.map((scope) => scope.tenantId)).toEqual(["t-1", "t-1"]);
+  const model = await connect(harness, appAPerson, "MODEL");
+  try
+  {
+    await expect(model.callTool({ name: "erase_tenant", arguments: {} })).rejects.toMatchObject({
+      code: -32602,
+    });
+  }
+  finally
+  {
+    await model.close();
+  }
+  const application = await connect(harness, appAPerson, "APPLICATION");
+  try
+  {
+    expect((await application.callTool({ name: "erase_tenant", arguments: { tenantId: "t-2" } })).isError)
+      .toBe(true);
+  }
+  finally
+  {
+    await application.close();
+  }
+});

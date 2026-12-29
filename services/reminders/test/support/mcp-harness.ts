@@ -92,6 +92,7 @@ const applicationTools: ReadonlySet<string> = new Set([
   "complete_work_reminders",
   "erase_group",
   "erase_person",
+  "erase_tenant",
   "link_work_reminder",
   "set_work_reminders_open",
 ]);
