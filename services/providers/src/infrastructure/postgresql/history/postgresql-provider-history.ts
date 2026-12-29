@@ -237,6 +237,26 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     });
   }
 
+  async eraseTenant(scope: ProviderHistoryScope): Promise<void>
+  {
+    // Each delete names the tenant itself, so a connection that row level security does not bind still erases one tenant.
+    await this.inScope(scope, async (client) =>
+    {
+      await client.query("DELETE FROM provider_history WHERE application_id = $1 AND tenant_id = $2", [
+        scope.applicationId,
+        scope.tenantId,
+      ]);
+      await client.query("DELETE FROM provider_preference WHERE application_id = $1 AND tenant_id = $2", [
+        scope.applicationId,
+        scope.tenantId,
+      ]);
+      await client.query("DELETE FROM neighbors_offer WHERE application_id = $1 AND tenant_id = $2", [
+        scope.applicationId,
+        scope.tenantId,
+      ]);
+    });
+  }
+
   async eraseGroup(scope: ProviderHistoryScope, groupId: string): Promise<void>
   {
     await this.inScope(scope, async (client) =>

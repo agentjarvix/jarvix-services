@@ -22,6 +22,11 @@ const otherApplication: ProviderHistoryScope = { applicationId: "app-2", tenantI
 const ana: ProviderCaseOwner = { kind: "PERSON", id: "person-ana" };
 const bia: ProviderCaseOwner = { kind: "PERSON", id: "person-bia" };
 
+interface OfferCountRow
+{
+  readonly rows: number;
+}
+
 let database: DatabaseEnvironment;
 let pool: pg.Pool;
 let history: PostgreSqlProviderHistory;
@@ -281,6 +286,90 @@ describe("Provider history", () =>
     // The same group id in another tenant, and a person's own Cases, stay.
     expect((await history.preferences(sameGroupIdElsewhere, [team])).avoidedProviderIds).toEqual([provider]);
     expect((await history.read(mine, bia, null, "case-p")).contributions.get(other)).toHaveLength(1);
+  });
+
+  it("erases a tenant with its history, preferences and neighbors offers, leaves the others as they were, and asking again changes nothing", async () =>
+  {
+    const gone: ProviderHistoryScope = { applicationId: "app-erase", tenantId: "tenant-gone" };
+    const kept: ProviderHistoryScope = { applicationId: "app-erase", tenantId: "tenant-kept" };
+    const team: ProviderCaseOwner = { kind: "GROUP", id: "group-erase" };
+    const offersOf = async (scope: ProviderHistoryScope): Promise<number> =>
+    {
+      const client = await pool.connect();
+      try
+      {
+        await client.query("BEGIN");
+        await client.query(
+          "SELECT set_config('app.application_id', $1, true), set_config('app.tenant_id', $2, true)",
+          [
+            scope.applicationId,
+            scope.tenantId,
+          ],
+        );
+        const counted = await client.query<OfferCountRow>(
+          "SELECT count(*)::int AS rows FROM neighbors_offer",
+        );
+        await client.query("ROLLBACK");
+        return counted.rows[0]?.rows ?? 0;
+      }
+      finally
+      {
+        client.release();
+      }
+    };
+    for (const scope of [gone, kept])
+    {
+      await history.record(scope, {
+        caseReference: "case-e",
+        providerId: provider,
+        owner: ana,
+        result: "RESOLVED",
+      });
+      await history.record(scope, {
+        caseReference: "case-t",
+        providerId: other,
+        owner: team,
+        result: "FAILED",
+      });
+      await history.setPreference(scope, ana, provider, "PREFER");
+      await history.setPreference(scope, team, other, "AVOID");
+      const client = await pool.connect();
+      try
+      {
+        await client.query("BEGIN");
+        await client.query(
+          "SELECT set_config('app.application_id', $1, true), set_config('app.tenant_id', $2, true)",
+          [
+            scope.applicationId,
+            scope.tenantId,
+          ],
+        );
+        await client.query(
+          "INSERT INTO neighbors_offer (work_reference, message_id) VALUES ('work-1', 'message-1')",
+        );
+        await client.query("COMMIT");
+      }
+      finally
+      {
+        client.release();
+      }
+    }
+    await history.eraseTenant(gone);
+    expect((await history.read(gone, ana, null, "case-e")).contributions.size).toBe(0);
+    expect(await history.preferences(gone, [ana, team])).toEqual({
+      preferredProviderIds: [],
+      avoidedProviderIds: [],
+    });
+    expect(await offersOf(gone)).toBe(0);
+    expect((await history.read(kept, ana, null, "case-x")).contributions.get(provider)).toHaveLength(1);
+    expect(await history.preferences(kept, [ana, team])).toEqual({
+      preferredProviderIds: [provider],
+      avoidedProviderIds: [other],
+    });
+    expect(await offersOf(kept)).toBe(1);
+    await history.eraseTenant(gone);
+    expect(await offersOf(kept)).toBe(1);
+    expect((await history.preferences(kept, [ana, team])).preferredProviderIds).toEqual([provider]);
   });
 
   it("merges a work's contacts as they come: answered, then chosen, then answered again is one row with both set", async () =>

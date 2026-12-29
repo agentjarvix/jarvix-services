@@ -5,6 +5,8 @@ import {
   EraseGroupToolInputSchema,
   erasePersonToolDescription,
   ErasePersonToolInputSchema,
+  eraseTenantToolDescription,
+  EraseTenantToolInputSchema,
   type IProviderTools,
   providerSearchToolDescription,
   ProviderSearchToolInputSchema,
@@ -124,5 +126,10 @@ export function registerApplicationProviderTools(
     "erase_group",
     { description: eraseGroupToolDescription, inputSchema: EraseGroupToolInputSchema },
     (input) => answered(log, "erase_group", async () => ({ ...await tools.eraseGroup(caller, input) })),
+  );
+  server.registerTool(
+    "erase_tenant",
+    { description: eraseTenantToolDescription, inputSchema: EraseTenantToolInputSchema },
+    () => answered(log, "erase_tenant", async () => ({ ...await tools.eraseTenant(caller) })),
   );
 }

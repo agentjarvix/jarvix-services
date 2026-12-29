@@ -42,7 +42,7 @@ export class ProviderTools implements IProviderTools
     private readonly providerSearch: Pick<ProviderSearch, "search">,
     private readonly history: Pick<
       IProviderHistoryRepository,
-      "setPreference" | "record" | "erasePerson" | "eraseGroup"
+      "setPreference" | "record" | "erasePerson" | "eraseGroup" | "eraseTenant"
     >,
     private readonly verification: Pick<ChannelVerificationRecorder, "record">,
     private readonly neighborsOffers: INeighborsOffers,
@@ -219,6 +219,12 @@ export class ProviderTools implements IProviderTools
       { applicationId: caller.applicationId, tenantId: caller.tenantId },
       input.groupId,
     );
+    return { erased: true };
+  }
+
+  async eraseTenant(caller: ProviderToolCaller): Promise<ProviderHistoryErased>
+  {
+    await this.history.eraseTenant({ applicationId: caller.applicationId, tenantId: caller.tenantId });
     return { erased: true };
   }
 

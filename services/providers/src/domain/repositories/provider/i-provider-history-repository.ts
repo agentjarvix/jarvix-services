@@ -76,4 +76,6 @@ export interface IProviderHistoryRepository
   erasePerson(scope: ProviderHistoryScope, personId: string): Promise<void>;
   /** Erases the Cases and the preferences of one Group. The Providers themselves are not this repository's. */
   eraseGroup(scope: ProviderHistoryScope, groupId: string): Promise<void>;
+  /** Erases a tenant: every history row, preference and neighbors offer it holds. Asking again changes nothing. */
+  eraseTenant(scope: ProviderHistoryScope): Promise<void>;
 }

@@ -76,9 +76,9 @@ interface HistoryRead
 const historyReads: HistoryRead[] = [];
 interface ErasedRecord
 {
-  readonly kind: "PERSON" | "GROUP";
+  readonly kind: "PERSON" | "GROUP" | "TENANT";
   readonly scope: ProviderHistoryScope;
-  readonly id: string;
+  readonly id: string | null;
 }
 
 const searches: SearchRecord[] = [];
@@ -103,6 +103,11 @@ beforeAll(async () =>
     eraseGroup: (scope, id) =>
     {
       erased.push({ kind: "GROUP", scope, id });
+      return Promise.resolve();
+    },
+    eraseTenant: (scope) =>
+    {
+      erased.push({ kind: "TENANT", scope, id: null });
       return Promise.resolve();
     },
     setPreference: (scope, owner, providerId, preference) =>
@@ -589,6 +594,40 @@ it("erases a person's and a group's history for the tenant the application call 
   }
 });
 
+it("erases a tenant for the application and tenant the application call names, repeats with no change, takes no input, and offers no model the tool", async () =>
+{
+  erased.length = 0;
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers: direct } }),
+  );
+  try
+  {
+    expect((await client.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
+    expect((await client.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
+    expect((await client.callTool({ name: "erase_tenant", arguments: { tenantId: "tenant-b" } })).isError)
+      .toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  const scope = { applicationId: "app-1", tenantId: "tenant-a" };
+  expect(erased).toEqual([{ kind: "TENANT", scope, id: null }, { kind: "TENANT", scope, id: null }]);
+  const model = new Client({ name: "test", version: "0.0.0" });
+  await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
+  try
+  {
+    await expect(model.callTool({ name: "erase_tenant", arguments: {} })).rejects.toMatchObject({
+      code: -32602,
+    });
+  }
+  finally
+  {
+    await model.close();
+  }
+});
+
 async function toolsOn(path: URL, headers: Record<string, string>): Promise<string[]>
 {
   const client = new Client({ name: "test", version: "0.0.0" });
@@ -612,6 +651,7 @@ it("offers the model only the model-facing tools at /mcp and the application onl
   expect(await toolsOn(applicationUrl, direct)).toEqual([
     "erase_group",
     "erase_person",
+    "erase_tenant",
     "record_channel_verification",
     "record_work_contacts",
     "resolve_contact_reference",
@@ -698,6 +738,7 @@ describe.each(["modern", "legacy"] as const)(
           [applicationUrl, [
             "erase_group",
             "erase_person",
+            "erase_tenant",
             "record_channel_verification",
             "record_work_contacts",
             "resolve_contact_reference",

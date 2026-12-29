@@ -149,6 +149,12 @@ export type EraseGroupToolInput = z.infer<typeof EraseGroupToolInputSchema>;
 export const eraseGroupToolDescription =
   "A group was erased: its Cases' history with Providers and its Provider preferences leave. The Providers themselves, and everyone else's rows, stay. Calling again changes nothing.";
 
+export const EraseTenantToolInputSchema = z.strictObject({});
+export type EraseTenantToolInput = z.infer<typeof EraseTenantToolInputSchema>;
+
+export const eraseTenantToolDescription =
+  "A tenant was deleted: all its history with Providers, its Provider preferences and its neighbors offers leave. The Providers themselves, and every other tenant's rows, stay. Calling again changes nothing, so the application repeats it until it is done.";
+
 export const ResolveContactReferenceToolInputSchema = z.strictObject({
   contactReference: z.string().min(1).max(200).describe(
     "The contactReference of a search hit, exactly as the search gave it: provider:<providerId>.",
@@ -219,6 +225,7 @@ export interface IProviderTools
   ): Promise<ContactReferenceResolution>;
   erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>;
   eraseGroup(caller: ProviderToolCaller, input: EraseGroupToolInput): Promise<ProviderHistoryErased>;
+  eraseTenant(caller: ProviderToolCaller): Promise<ProviderHistoryErased>;
 }
 
 /** A call that cannot be answered as asked; the message says what to give, for the model to read. */

@@ -146,6 +146,7 @@ beforeAll(async () =>
       record: () => Promise.resolve(),
       erasePerson: () => Promise.resolve(),
       eraseGroup: () => Promise.resolve(),
+      eraseTenant: () => Promise.resolve(),
       setPreference: () => Promise.resolve(),
       preferences: () => Promise.resolve({ preferredProviderIds: [], avoidedProviderIds: [] }),
       read: () =>

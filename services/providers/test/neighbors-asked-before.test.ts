@@ -40,7 +40,13 @@ function setup(questionApplies: boolean)
   });
   const tools = new ProviderTools(
     { search },
-    { setPreference: vi.fn(), record: vi.fn(), erasePerson: vi.fn(), eraseGroup: vi.fn() },
+    {
+      setPreference: vi.fn(),
+      record: vi.fn(),
+      erasePerson: vi.fn(),
+      eraseGroup: vi.fn(),
+      eraseTenant: vi.fn(),
+    },
     { record: vi.fn() },
     new InMemoryNeighborsOffers(),
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },
