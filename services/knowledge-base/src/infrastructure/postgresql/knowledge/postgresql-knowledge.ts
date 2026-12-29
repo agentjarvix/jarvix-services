@@ -1,16 +1,22 @@
 import { type Kysely, sql } from "kysely";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   PassageHit,
   PassageNeighbour,
   PassageParent,
   PassageRead,
 } from "../../../domain/entities/passage.ts";
-import { sourceLanguages } from "../../../domain/entities/passage.ts";
+import { type SourceLanguage, sourceLanguages } from "../../../domain/entities/passage.ts";
 import type {
   IKnowledgeRepository,
   KnowledgeScope,
+  NoteToAdd,
   SavedVersion,
+  SourceProblemSummary,
+  SourceSummary,
   SourceToAdd,
+  UnansweredQuestionSummary,
+  UsedPassage,
   VersionToSave,
 } from "../../../domain/repositories/i-knowledge-repository.ts";
 import { parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
@@ -117,7 +123,12 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const present = await transaction.selectFrom("source").select("language").distinct().execute();
+      const present = await transaction.selectFrom("source").select("language").distinct().where(
+        "removedAt",
+        "is",
+        null,
+      )
+        .execute();
       const hits: RankedPassage[] = [];
       for (const { language } of present)
       {
@@ -136,6 +147,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
           FROM passage p
           JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
           JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
+          JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
           WHERE p.language = ${language} AND p.tsv @@ ${query}
           ORDER BY rank DESC, p.document_id, p.ordinal
           LIMIT ${limit}`.execute(transaction);
@@ -158,6 +170,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
         FROM passage p
         JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
         JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
+        JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
         WHERE p.document_id = ${parsed.documentId} AND p.path = ${parsed.path}`.execute(transaction);
       const row = found.rows[0];
       if (row === undefined) return null;
@@ -192,79 +205,271 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository
 
   public addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>
   {
-    return inScope(this.database, scope, async (transaction) =>
-    {
-      const inserted = await transaction.insertInto("source").values({
-        kind: source.kind,
-        address: source.address,
-        language: source.language,
-        ...(source.checkIntervalSeconds === undefined
-          ? {}
-          : { checkIntervalSeconds: source.checkIntervalSeconds }),
-        saidById: source.saidById ?? null,
-      }).returning("id").executeTakeFirstOrThrow();
-      return inserted.id;
-    });
+    return inScope(this.database, scope, (transaction) => insertSource(transaction, source));
   }
 
   public saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>
   {
+    return inScope(this.database, scope, (transaction) => insertVersion(transaction, version));
+  }
+
+  public addNote(scope: KnowledgeScope, note: NoteToAdd): Promise<string>
+  {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const source = await transaction.selectFrom("source").select("language").where(
-        "id",
-        "=",
-        version.sourceId,
-      )
-        .executeTakeFirstOrThrow();
-      const existing = await transaction.selectFrom("document").select("id")
-        .where("sourceId", "=", version.sourceId).where("address", "=", version.address).executeTakeFirst();
-      const documentId = existing?.id ?? (await transaction.insertInto("document").values({
-        sourceId: version.sourceId,
-        address: version.address,
-        title: version.title,
-      }).returning("id").executeTakeFirstOrThrow()).id;
-      await transaction.updateTable("document").set({ removedAt: null, title: version.title })
-        .where("id", "=", documentId).execute();
-      const open = await transaction.selectFrom("documentVersion").select(["id", "number", "textHash"])
-        .where("documentId", "=", documentId).where("closedAt", "is", null).executeTakeFirst();
-      if (open?.textHash === version.textHash)
-      {
-        return { documentId, versionId: open.id, version: open.number, changed: false };
-      }
-      if (open !== undefined)
-      {
-        await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where(
-          "id",
-          "=",
-          open.id,
-        )
-          .execute();
-      }
-      const number = (open?.number ?? 0) + 1;
-      const saved = await transaction.insertInto("documentVersion").values({
-        documentId,
-        number,
-        textHash: version.textHash,
-        scanned: version.scanned,
-      }).returning("id").executeTakeFirstOrThrow();
-      let ordinal = 0;
-      for (const passage of version.passages)
-      {
-        await transaction.insertInto("passage").values({
-          versionId: saved.id,
-          documentId,
-          path: passage.path,
-          parentPath: passage.parentPath,
-          ordinal,
-          heading: passage.heading,
-          language: source.language,
-          text: passage.text,
-          scanned: passage.scanned,
-        }).execute();
-        ordinal += 1;
-      }
-      return { documentId, versionId: saved.id, version: number, changed: true };
+      const address = `note:${randomUUID()}`;
+      const sourceId = await insertSource(transaction, {
+        kind: "NOTE",
+        address,
+        language: note.language,
+        ...(note.saidById === undefined ? {} : { saidById: note.saidById }),
+      });
+      await insertVersion(transaction, noteVersion(sourceId, address, note.text));
+      return sourceId;
     });
   }
+
+  public correctNote(scope: KnowledgeScope, sourceId: string, text: string): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const note = await transaction.selectFrom("source").select("address").where("id", "=", sourceId)
+        .where("kind", "=", "NOTE").where("removedAt", "is", null).executeTakeFirst();
+      if (note === undefined) return false;
+      await insertVersion(transaction, noteVersion(sourceId, note.address, text));
+      return true;
+    });
+  }
+
+  public listSources(scope: KnowledgeScope): Promise<readonly SourceSummary[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const rows = await transaction.selectFrom("source").selectAll().orderBy("createdAt").orderBy("id")
+        .execute();
+      return rows.map((row): SourceSummary => ({
+        id: row.id,
+        kind: sourceKindOf(row.kind),
+        address: row.address,
+        language: sourceLanguageOf(row.language),
+        checkIntervalSeconds: row.checkIntervalSeconds,
+        nextCheckAt: new Date(row.nextCheckAt).toISOString(),
+        lastCheckedAt: row.lastCheckedAt === null ? null : new Date(row.lastCheckedAt).toISOString(),
+        lastError: row.lastError,
+        removed: row.removedAt !== null,
+      }));
+    });
+  }
+
+  public setCheckInterval(scope: KnowledgeScope, sourceId: string, seconds: number): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const result = await transaction.updateTable("source").set({ checkIntervalSeconds: seconds })
+        .where("id", "=", sourceId).where("removedAt", "is", null).executeTakeFirst();
+      return result.numUpdatedRows > 0n;
+    });
+  }
+
+  public checkNow(scope: KnowledgeScope, sourceId: string): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const result = await transaction.updateTable("source").set({ nextCheckAt: sql`now()` })
+        .where("id", "=", sourceId).where("removedAt", "is", null).executeTakeFirst();
+      return result.numUpdatedRows > 0n;
+    });
+  }
+
+  public removeSource(scope: KnowledgeScope, sourceId: string): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const result = await transaction.updateTable("source").set({ removedAt: sql`now()` })
+        .where("id", "=", sourceId).where("removedAt", "is", null).executeTakeFirst();
+      return result.numUpdatedRows > 0n;
+    });
+  }
+
+  public listProblems(scope: KnowledgeScope): Promise<readonly SourceProblemSummary[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const rows = await transaction.selectFrom("sourceProblem").selectAll().where("resolvedAt", "is", null)
+        .orderBy("createdAt", "desc").limit(200).execute();
+      return rows.map((row): SourceProblemSummary => ({
+        id: row.id,
+        sourceId: row.sourceId,
+        address: row.address,
+        reason: row.reason,
+        createdAt: new Date(row.createdAt).toISOString(),
+      }));
+    });
+  }
+
+  public listUnanswered(scope: KnowledgeScope, limit: number): Promise<readonly UnansweredQuestionSummary[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const rows = await transaction.selectFrom("unansweredQuestion").selectAll().orderBy("createdAt", "desc")
+        .limit(limit).execute();
+      return rows.map((row): UnansweredQuestionSummary => ({
+        id: row.id,
+        question: row.question,
+        sourceHint: row.sourceHint,
+        createdAt: new Date(row.createdAt).toISOString(),
+      }));
+    });
+  }
+
+  public recordUnanswered(scope: KnowledgeScope, question: string, sourceHint?: string): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await transaction.insertInto("unansweredQuestion").values({ question, sourceHint: sourceHint ?? null })
+        .execute();
+    });
+  }
+
+  public recordUse(scope: KnowledgeScope, turnRef: string, passages: readonly UsedPassage[]): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      let recorded = 0;
+      for (const passage of passages)
+      {
+        const parsed = parsePassageKey(passage.key);
+        if (parsed === null) continue;
+        const version = await transaction.selectFrom("documentVersion").innerJoin(
+          "passage",
+          "passage.versionId",
+          "documentVersion.id",
+        )
+          .select("documentVersion.id").where("documentVersion.documentId", "=", parsed.documentId)
+          .where("documentVersion.number", "=", passage.version).where("passage.path", "=", parsed.path)
+          .executeTakeFirst();
+        if (version === undefined) continue;
+        await transaction.insertInto("answerUse").values({
+          turnRef,
+          documentId: parsed.documentId,
+          path: parsed.path,
+          versionId: version.id,
+        }).execute();
+        recorded += 1;
+      }
+      return recorded;
+    });
+  }
+
+  public erasePerson(scope: KnowledgeScope, personId: string): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const erased = await transaction.deleteFrom("source").where("saidById", "=", personId)
+        .executeTakeFirst();
+      return Number(erased.numDeletedRows);
+    });
+  }
+
+  public eraseTenant(scope: KnowledgeScope): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      // The rows below a source go with it; the two lists are not below one.
+      const sources = await transaction.deleteFrom("source").executeTakeFirst();
+      const questions = await transaction.deleteFrom("unansweredQuestion").executeTakeFirst();
+      const uses = await transaction.deleteFrom("answerUse").executeTakeFirst();
+      return Number(sources.numDeletedRows + questions.numDeletedRows + uses.numDeletedRows);
+    });
+  }
+}
+
+function sourceKindOf(kind: string): SourceSummary["kind"]
+{
+  if (kind === "SITE" || kind === "FILE" || kind === "NOTE") return kind;
+  throw new Error(`Unknown source kind ${kind}`);
+}
+
+function sourceLanguageOf(language: string): SourceLanguage
+{
+  const known = sourceLanguages.find((candidate) => candidate === language);
+  if (known === undefined) throw new Error(`Unknown source language ${language}`);
+  return known;
+}
+
+/** A note is one document of one passage. */
+function noteVersion(sourceId: string, address: string, text: string): VersionToSave
+{
+  return {
+    sourceId,
+    address,
+    title: null,
+    textHash: createHash("sha256").update(text).digest("hex"),
+    scanned: false,
+    passages: [{ path: "note", parentPath: null, heading: null, text, scanned: false }],
+  };
+}
+
+async function insertSource(transaction: Kysely<DB>, source: SourceToAdd): Promise<string>
+{
+  const inserted = await transaction.insertInto("source").values({
+    kind: source.kind,
+    address: source.address,
+    language: source.language,
+    ...(source.checkIntervalSeconds === undefined
+      ? {}
+      : { checkIntervalSeconds: source.checkIntervalSeconds }),
+    saidById: source.saidById ?? null,
+  }).returning("id").executeTakeFirstOrThrow();
+  return inserted.id;
+}
+
+async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): Promise<SavedVersion>
+{
+  const source = await transaction.selectFrom("source").select("language").where("id", "=", version.sourceId)
+    .executeTakeFirstOrThrow();
+  const existing = await transaction.selectFrom("document").select("id")
+    .where("sourceId", "=", version.sourceId).where("address", "=", version.address).executeTakeFirst();
+  const documentId = existing?.id ?? (await transaction.insertInto("document").values({
+    sourceId: version.sourceId,
+    address: version.address,
+    title: version.title,
+  }).returning("id").executeTakeFirstOrThrow()).id;
+  await transaction.updateTable("document").set({ removedAt: null, title: version.title })
+    .where("id", "=", documentId).execute();
+  const open = await transaction.selectFrom("documentVersion").select(["id", "number", "textHash"])
+    .where("documentId", "=", documentId).where("closedAt", "is", null).executeTakeFirst();
+  if (open?.textHash === version.textHash)
+  {
+    return { documentId, versionId: open.id, version: open.number, changed: false };
+  }
+  if (open !== undefined)
+  {
+    await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where("id", "=", open.id)
+      .execute();
+  }
+  const number = (open?.number ?? 0) + 1;
+  const saved = await transaction.insertInto("documentVersion").values({
+    documentId,
+    number,
+    textHash: version.textHash,
+    scanned: version.scanned,
+  }).returning("id").executeTakeFirstOrThrow();
+  let ordinal = 0;
+  for (const passage of version.passages)
+  {
+    await transaction.insertInto("passage").values({
+      versionId: saved.id,
+      documentId,
+      path: passage.path,
+      parentPath: passage.parentPath,
+      ordinal,
+      heading: passage.heading,
+      language: source.language,
+      text: passage.text,
+      scanned: passage.scanned,
+    }).execute();
+    ordinal += 1;
+  }
+  return { documentId, versionId: saved.id, version: number, changed: true };
 }

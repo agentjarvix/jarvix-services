@@ -80,6 +80,7 @@ export interface Source {
   lastCheckedAt: Timestamp | null;
   lastError: string | null;
   nextCheckAt: Generated<Timestamp>;
+  removedAt: Timestamp | null;
   saidById: string | null;
   tenantId: Generated<string>;
 }

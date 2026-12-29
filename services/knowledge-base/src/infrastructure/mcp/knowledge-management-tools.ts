@@ -1,0 +1,255 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { sourceLanguages } from "../../domain/entities/passage.ts";
+import type {
+  IKnowledgeRepository,
+  KnowledgeScope,
+} from "../../domain/repositories/i-knowledge-repository.ts";
+import { type ResultLog, sized } from "./tool-result-size.ts";
+
+/** What the management tools need besides the caller: the store and where results are logged. */
+export interface KnowledgeManagementDependencies
+{
+  readonly knowledge: IKnowledgeRepository;
+  readonly log: ResultLog;
+}
+
+const LanguageSchema = z.enum(sourceLanguages).describe(
+  "The language the source is written in: the search by words depends on it. simple for any other.",
+);
+
+/** A source is read from its address, so only an address of a site or file on the web is taken. */
+const WebAddressSchema = z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000);
+const NoteTextSchema = z.string().trim().min(1).max(8000);
+const IntervalSecondsSchema = z.int().min(60).max(31_536_000);
+
+const NoInputSchema = z.strictObject({});
+const SourceIdInputSchema = z.strictObject({ sourceId: z.uuid() });
+const DoneOutputSchema = z.strictObject({ done: z.boolean() });
+const SourceIdOutputSchema = z.strictObject({ sourceId: z.string() });
+const ErasedOutputSchema = z.strictObject({ erased: z.int() });
+
+const AddNoteInputSchema = z.strictObject({
+  text: NoteTextSchema,
+  language: LanguageSchema,
+  saidById: z.string().min(1).max(200).optional().describe(
+    "The person who said it, as the application knows them: erasing the person erases the note.",
+  ),
+});
+
+const AddSourceInputSchema = z.strictObject({
+  kind: z.enum(["SITE", "FILE"]),
+  address: WebAddressSchema,
+  language: LanguageSchema,
+  checkIntervalSeconds: IntervalSecondsSchema.optional().describe("One day when not given."),
+});
+
+const CorrectNoteInputSchema = z.strictObject({ sourceId: z.uuid(), text: NoteTextSchema });
+const SetIntervalInputSchema = z.strictObject({ sourceId: z.uuid(), seconds: IntervalSecondsSchema });
+
+const SourceSummarySchema = z.strictObject({
+  id: z.string(),
+  kind: z.enum(["SITE", "FILE", "NOTE"]),
+  address: z.string(),
+  language: z.enum(sourceLanguages),
+  checkIntervalSeconds: z.int(),
+  nextCheckAt: z.string(),
+  lastCheckedAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+  removed: z.boolean(),
+});
+const ListSourcesOutputSchema = z.strictObject({ sources: z.array(SourceSummarySchema) });
+
+const ProblemSchema = z.strictObject({
+  id: z.string(),
+  sourceId: z.string(),
+  address: z.string(),
+  reason: z.string(),
+  createdAt: z.string(),
+});
+const ListProblemsOutputSchema = z.strictObject({ problems: z.array(ProblemSchema) });
+
+const UnansweredSchema = z.strictObject({
+  id: z.string(),
+  question: z.string(),
+  sourceHint: z.string().nullable(),
+  createdAt: z.string(),
+});
+const ListUnansweredInputSchema = z.strictObject({ limit: z.int().min(1).max(200).optional() });
+const ListUnansweredOutputSchema = z.strictObject({ questions: z.array(UnansweredSchema) });
+const RecordUnansweredInputSchema = z.strictObject({
+  question: z.string().trim().min(1).max(2000),
+  sourceHint: z.string().max(500).optional(),
+});
+
+const UsedPassageSchema = z.strictObject({ key: z.string().min(1).max(600), version: z.int().min(1) });
+const RecordUseInputSchema = z.strictObject({
+  turnRef: z.string().min(1).max(200),
+  passages: z.array(UsedPassageSchema).max(50),
+});
+const RecordUseOutputSchema = z.strictObject({ recorded: z.int() });
+
+const ErasePersonInputSchema = z.strictObject({ personId: z.string().min(1).max(200) });
+
+/**
+ * The tools of the application's own path, for the Console and for Runtime and never for the model: they change what the
+ * customer gave, and they say what happened in a turn. All of them act for the tenant the call names.
+ */
+export function registerKnowledgeManagementTools(
+  server: McpServer,
+  scope: KnowledgeScope,
+  { knowledge, log }: KnowledgeManagementDependencies,
+): void
+{
+  server.registerTool("add_source", {
+    description:
+      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now.",
+    inputSchema: AddSourceInputSchema,
+    outputSchema: SourceIdOutputSchema,
+  }, (input) =>
+    sized(log, "add_source", async () => ({
+      sourceId: await knowledge.addSource(scope, {
+        kind: input.kind,
+        address: input.address,
+        language: input.language,
+        ...(input.checkIntervalSeconds === undefined
+          ? {}
+          : { checkIntervalSeconds: input.checkIntervalSeconds }),
+      }),
+    })));
+
+  server.registerTool("add_note", {
+    description:
+      "Keep a short note the team taught, a fact and not a rule, as a source of its own. It answers at once. A note is corrected or removed like any other source.",
+    inputSchema: AddNoteInputSchema,
+    outputSchema: SourceIdOutputSchema,
+  }, (input) =>
+    sized(log, "add_note", async () => ({
+      sourceId: await knowledge.addNote(scope, {
+        text: input.text,
+        language: input.language,
+        ...(input.saidById === undefined ? {} : { saidById: input.saidById }),
+      }),
+    })));
+
+  server.registerTool(
+    "correct_note",
+    {
+      description:
+        "Replace the text of a note with a new version. The old one is kept and no longer answers.",
+      inputSchema: CorrectNoteInputSchema,
+      outputSchema: DoneOutputSchema,
+    },
+    (input) =>
+      sized(log, "correct_note", async () => ({
+        done: await knowledge.correctNote(scope, input.sourceId, input.text),
+      })),
+  );
+
+  server.registerTool("list_sources", {
+    description: "The sources of the tenant, with when each was last checked and the error it gave, if any.",
+    inputSchema: NoInputSchema,
+    outputSchema: ListSourcesOutputSchema,
+    annotations: { readOnlyHint: true },
+  }, () => sized(log, "list_sources", async () => ({ sources: [...await knowledge.listSources(scope)] })));
+
+  server.registerTool("set_source_interval", {
+    description: "Change how often a source is checked again, in seconds, at least one minute.",
+    inputSchema: SetIntervalInputSchema,
+    outputSchema: DoneOutputSchema,
+  }, (input) =>
+    sized(log, "set_source_interval", async () => ({
+      done: await knowledge.setCheckInterval(scope, input.sourceId, input.seconds),
+    })));
+
+  server.registerTool(
+    "check_source_now",
+    {
+      description: "Ask for a source to be checked again at once.",
+      inputSchema: SourceIdInputSchema,
+      outputSchema: DoneOutputSchema,
+    },
+    (input) =>
+      sized(log, "check_source_now", async () => ({ done: await knowledge.checkNow(scope, input.sourceId) })),
+  );
+
+  server.registerTool(
+    "remove_source",
+    {
+      description:
+        "Remove a source: it stops answering at once. What it said is kept until the tenant is erased.",
+      inputSchema: SourceIdInputSchema,
+      outputSchema: DoneOutputSchema,
+    },
+    (input) =>
+      sized(log, "remove_source", async () => ({
+        done: await knowledge.removeSource(scope, input.sourceId),
+      })),
+  );
+
+  server.registerTool(
+    "list_source_problems",
+    {
+      description: "The files and pages that could not be read, for the customer to see.",
+      inputSchema: NoInputSchema,
+      outputSchema: ListProblemsOutputSchema,
+      annotations: { readOnlyHint: true },
+    },
+    () =>
+      sized(log, "list_source_problems", async () => ({
+        problems: [...await knowledge.listProblems(scope)],
+      })),
+  );
+
+  server.registerTool("list_unanswered", {
+    description: "The questions no document answered, newest first, so the customer sees what is missing.",
+    inputSchema: ListUnansweredInputSchema,
+    outputSchema: ListUnansweredOutputSchema,
+    annotations: { readOnlyHint: true },
+  }, (input) =>
+    sized(log, "list_unanswered", async () => ({
+      questions: [...await knowledge.listUnanswered(scope, input.limit ?? 50)],
+    })));
+
+  server.registerTool("record_unanswered", {
+    description: "Say that a turn ended with no answer in the documents, so the question goes to the list.",
+    inputSchema: RecordUnansweredInputSchema,
+    outputSchema: DoneOutputSchema,
+  }, (input) =>
+    sized(log, "record_unanswered", async () =>
+    {
+      await knowledge.recordUnanswered(scope, input.question, input.sourceHint);
+      return { done: true };
+    }));
+
+  server.registerTool("record_use", {
+    description:
+      "Say which passages an answer quoted, with the version of each, for a turn. A key or a version that is not kept is left out and not counted.",
+    inputSchema: RecordUseInputSchema,
+    outputSchema: RecordUseOutputSchema,
+  }, (input) =>
+    sized(log, "record_use", async () => ({
+      recorded: await knowledge.recordUse(scope, input.turnRef, input.passages),
+    })));
+
+  server.registerTool(
+    "erase_person",
+    {
+      description:
+        "Erase the notes a person said, with their versions. Asking again changes nothing. The application repeats it until it is done.",
+      inputSchema: ErasePersonInputSchema,
+      outputSchema: ErasedOutputSchema,
+    },
+    (input) =>
+      sized(log, "erase_person", async () => ({
+        erased: await knowledge.erasePerson(scope, input.personId),
+      })),
+  );
+
+  server.registerTool("erase_tenant", {
+    description:
+      "Erase everything of the tenant: sources, every version, originals, passages and lists. Asking again changes nothing, so it can be repeated until it is done.",
+    inputSchema: NoInputSchema,
+    outputSchema: ErasedOutputSchema,
+  }, () => sized(log, "erase_tenant", async () => ({ erased: await knowledge.eraseTenant(scope) })));
+}

@@ -1,0 +1,350 @@
+import { AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
+import { knowledgeMcpHttpServer } from "../../../src/infrastructure/mcp/knowledge-mcp-server.ts";
+import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
+import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
+
+/** What the application's path changes and erases, on the real store. Every text is made up. */
+const applicationId = `app-${randomUUID()}`;
+const SourceIdSchema = z.looseObject({ sourceId: z.uuid() });
+const DoneSchema = z.looseObject({ done: z.boolean() });
+const ErasedSchema = z.looseObject({ erased: z.int() });
+const RecordedSchema = z.looseObject({ recorded: z.int() });
+const PassageSchema = z.looseObject({ key: z.string(), text: z.string(), version: z.int() });
+const SearchSchema = z.looseObject({ passages: z.array(PassageSchema) });
+const SourcesSchema = z.looseObject({
+  sources: z.array(z.looseObject({
+    id: z.string(),
+    kind: z.string(),
+    checkIntervalSeconds: z.int(),
+    removed: z.boolean(),
+  })),
+});
+const UnansweredSchema = z.looseObject({ questions: z.array(z.looseObject({ question: z.string() })) });
+
+interface CountRow
+{
+  readonly count: number;
+}
+
+interface VersionRow
+{
+  readonly number: number;
+  readonly closed: boolean;
+}
+
+let environment: DatabaseEnvironment;
+let database: Kysely<DB>;
+let owner: pg.Pool;
+let url: URL;
+let close: () => Promise<void>;
+
+const verify: AccessVerifier = (access) =>
+  access === "access-of-app"
+    ? Promise.resolve(applicationId)
+    : Promise.reject(new AccessRefused("signature"));
+
+beforeAll(async () =>
+{
+  environment = await startDatabaseEnvironment();
+  database = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("knowledge") }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  owner = new pg.Pool({ connectionString: environment.connectionUrl("knowledge_owner") });
+  const server = knowledgeMcpHttpServer({
+    verify,
+    trustedClients: new Set(),
+    log: () => undefined,
+    knowledge: new PostgreSqlKnowledge(database),
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  url = new URL(`http://127.0.0.1:${String(address.port)}`);
+  close = () => new Promise((resolve) => server.close(() => resolve()));
+}, 300000);
+
+afterAll(async () =>
+{
+  await close();
+  await database.destroy();
+  await owner.end();
+  await environment.stop();
+}, 300000);
+
+async function connect(tenant: string, path: "/mcp" | "/mcp/application"): Promise<Client>
+{
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(path, url), {
+      requestInit: { headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": tenant } },
+    }),
+  );
+  return client;
+}
+
+async function manage<Schema extends z.ZodType>(
+  tenant: string,
+  name: string,
+  input: Record<string, unknown>,
+  schema: Schema,
+): Promise<z.infer<Schema>>
+{
+  const client = await connect(tenant, "/mcp/application");
+  try
+  {
+    return schema.parse((await client.callTool({ name, arguments: input })).structuredContent);
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+async function search(tenant: string, question: string): Promise<z.infer<typeof SearchSchema>>
+{
+  const client = await connect(tenant, "/mcp");
+  try
+  {
+    return SearchSchema.parse(
+      (await client.callTool({ name: "search", arguments: { question } })).structuredContent,
+    );
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+async function rowsOf(tenant: string): Promise<number>
+{
+  let total = 0;
+  for (
+    const table of [
+      "source",
+      "document",
+      "document_version",
+      "document_original",
+      "passage",
+      "source_problem",
+      "unanswered_question",
+      "answer_use",
+    ]
+  )
+  {
+    const counted = await owner.query<CountRow>(
+      `SELECT count(*)::int AS count FROM ${table} WHERE tenant_id = $1`,
+      [
+        tenant,
+      ],
+    );
+    total += counted.rows[0]?.count ?? 0;
+  }
+  return total;
+}
+
+it("offers the model only the two tools that read, and the application the tools that change", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const model = await connect(tenant, "/mcp");
+  const application = await connect(tenant, "/mcp/application");
+  try
+  {
+    const modelTools = (await model.listTools()).tools.map((tool) => tool.name).sort();
+    const applicationTools = (await application.listTools()).tools.map((tool) => tool.name);
+    expect(modelTools).toEqual(["read", "search"]);
+    expect(applicationTools).toContain("erase_tenant");
+    expect(applicationTools).toContain("record_use");
+    expect(applicationTools).not.toContain("search");
+  }
+  finally
+  {
+    await model.close();
+    await application.close();
+  }
+});
+
+it("answers a note at once, answers its correction instead, keeps the old version, and stops answering when it is removed", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const added = await manage(tenant, "add_note", {
+    text: "O estacionamento do posto fecha às dezoito horas.",
+    language: "portuguese",
+    saidById: "person-1",
+  }, SourceIdSchema);
+  expect((await search(tenant, "estacionamento do posto")).passages[0]?.text).toContain("dezoito");
+  expect(
+    await manage(tenant, "correct_note", {
+      sourceId: added.sourceId,
+      text: "O estacionamento do posto fecha às vinte horas.",
+    }, DoneSchema),
+  )
+    .toEqual({ done: true });
+  const found = await search(tenant, "estacionamento do posto");
+  expect(found.passages).toHaveLength(1);
+  expect(found.passages[0]).toMatchObject({ version: 2 });
+  expect(found.passages[0]?.text).toContain("vinte");
+  const versions = await owner.query<VersionRow>(
+    `SELECT v.number, v.closed_at IS NOT NULL AS closed FROM document_version v JOIN document d ON d.id = v.document_id
+     WHERE d.source_id = $1 ORDER BY v.number`,
+    [added.sourceId],
+  );
+  expect(versions.rows).toEqual([{ number: 1, closed: true }, { number: 2, closed: false }]);
+  expect(await manage(tenant, "remove_source", { sourceId: added.sourceId }, DoneSchema)).toEqual({
+    done: true,
+  });
+  expect((await search(tenant, "estacionamento do posto")).passages).toHaveLength(0);
+  expect(await manage(tenant, "correct_note", { sourceId: added.sourceId, text: "Outro texto." }, DoneSchema))
+    .toEqual({ done: false });
+  expect(await manage(tenant, "remove_source", { sourceId: added.sourceId }, DoneSchema)).toEqual({
+    done: false,
+  });
+});
+
+it("lists the sources, changes how often one is checked, asks for a check, and takes only an address of the web", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const added = await manage(tenant, "add_source", {
+    kind: "SITE",
+    address: "https://example.test/avisos",
+    language: "portuguese",
+  }, SourceIdSchema);
+  expect(await manage(tenant, "set_source_interval", { sourceId: added.sourceId, seconds: 3600 }, DoneSchema))
+    .toEqual({ done: true });
+  expect(await manage(tenant, "check_source_now", { sourceId: added.sourceId }, DoneSchema)).toEqual({
+    done: true,
+  });
+  const listed = await manage(tenant, "list_sources", {}, SourcesSchema);
+  expect(listed.sources).toMatchObject([{
+    id: added.sourceId,
+    kind: "SITE",
+    checkIntervalSeconds: 3600,
+    removed: false,
+  }]);
+  const client = await connect(tenant, "/mcp/application");
+  try
+  {
+    for (const address of [
+      "ftp://example.test/x",
+      "http://localhost/x",
+      "http://127.0.0.1/x",
+      "file:///etc/passwd",
+    ])
+    {
+      const refused = await client.callTool({
+        name: "add_source",
+        arguments: { kind: "SITE", address, language: "simple" },
+      });
+      expect(refused.isError).toBe(true);
+    }
+  }
+  finally
+  {
+    await client.close();
+  }
+  expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources).toHaveLength(1);
+});
+
+it("keeps the questions that no document answered, and the passages an answer quoted only when they are kept", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  await manage(tenant, "record_unanswered", { question: "Qual o horário do museu?" }, DoneSchema);
+  expect((await manage(tenant, "list_unanswered", {}, UnansweredSchema)).questions).toMatchObject([
+    { question: "Qual o horário do museu?" },
+  ]);
+  const note = await manage(tenant, "add_note", {
+    text: "A feira acontece aos sábados.",
+    language: "portuguese",
+  }, SourceIdSchema);
+  const key = (await search(tenant, "feira aos sábados")).passages[0]?.key ?? "";
+  expect(key).not.toBe("");
+  const used = await manage(tenant, "record_use", {
+    turnRef: "turn-1",
+    passages: [
+      { key, version: 1 },
+      { key, version: 7 },
+      { key: `d_${randomUUID()}/note`, version: 1 },
+      { key: "not a key", version: 1 },
+    ],
+  }, RecordedSchema);
+  expect(used).toEqual({ recorded: 1 });
+  expect(note.sourceId).toBeTruthy();
+});
+
+it("erases the notes of one person and nothing else, and asking again changes nothing", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  await manage(tenant, "add_note", {
+    text: "A mensalidade vence dia cinco.",
+    language: "portuguese",
+    saidById: "person-a",
+  }, SourceIdSchema);
+  await manage(tenant, "add_note", {
+    text: "O ginásio abre às seis.",
+    language: "portuguese",
+    saidById: "person-b",
+  }, SourceIdSchema);
+  expect(await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema)).toEqual({ erased: 1 });
+  expect((await search(tenant, "mensalidade vence")).passages).toHaveLength(0);
+  expect((await search(tenant, "ginásio abre")).passages).toHaveLength(1);
+  expect(await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema)).toEqual({ erased: 0 });
+});
+
+it("erases a tenant with everything it holds, leaves the other tenant as it was, and asking again changes nothing", async () =>
+{
+  const gone = `tenant-${randomUUID()}`;
+  const kept = `tenant-${randomUUID()}`;
+  for (const tenant of [gone, kept])
+  {
+    const note = await manage(tenant, "add_note", {
+      text: "A biblioteca fecha aos domingos.",
+      language: "portuguese",
+      saidById: "person-1",
+    }, SourceIdSchema);
+    await manage(tenant, "correct_note", {
+      sourceId: note.sourceId,
+      text: "A biblioteca fecha aos domingos e feriados.",
+    }, DoneSchema);
+    await manage(tenant, "add_source", {
+      kind: "SITE",
+      address: "https://example.test/biblioteca",
+      language: "portuguese",
+    }, SourceIdSchema);
+    await manage(tenant, "record_unanswered", { question: "A biblioteca empresta jogos?" }, DoneSchema);
+    const key = (await search(tenant, "biblioteca fecha")).passages[0]?.key ?? "";
+    await manage(
+      tenant,
+      "record_use",
+      { turnRef: "turn-1", passages: [{ key, version: 2 }] },
+      RecordedSchema,
+    );
+    // An original and a problem, as the reading of a source will leave them.
+    await owner.query(
+      `INSERT INTO document_original (version_id, application_id, tenant_id, content_type, content)
+       SELECT v.id, v.application_id, v.tenant_id, 'text/plain', 'x'::bytea FROM document_version v WHERE v.tenant_id = $1 AND v.number = 1`,
+      [tenant],
+    );
+    await owner.query(
+      `INSERT INTO source_problem (application_id, tenant_id, source_id, address, reason)
+       SELECT application_id, tenant_id, id, address, 'unreadable' FROM source WHERE tenant_id = $1 AND kind = 'SITE'`,
+      [tenant],
+    );
+  }
+  const before = await rowsOf(kept);
+  expect(before).toBeGreaterThan(8);
+  expect((await manage(gone, "erase_tenant", {}, ErasedSchema)).erased).toBeGreaterThan(0);
+  expect(await rowsOf(gone)).toBe(0);
+  expect(await rowsOf(kept)).toBe(before);
+  expect((await search(kept, "biblioteca fecha")).passages).toHaveLength(1);
+  expect(await manage(gone, "erase_tenant", {}, ErasedSchema)).toEqual({ erased: 0 });
+  expect(await rowsOf(kept)).toBe(before);
+});

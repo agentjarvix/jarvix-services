@@ -48,6 +48,55 @@ export interface SavedVersion
   readonly changed: boolean;
 }
 
+/** A source as the customer sees it. */
+export interface SourceSummary
+{
+  readonly id: string;
+  readonly kind: "SITE" | "FILE" | "NOTE";
+  readonly address: string;
+  readonly language: SourceLanguage;
+  readonly checkIntervalSeconds: number;
+  readonly nextCheckAt: string;
+  readonly lastCheckedAt: string | null;
+  readonly lastError: string | null;
+  readonly removed: boolean;
+}
+
+/** A file or a page that could not be read, for the customer to see. */
+export interface SourceProblemSummary
+{
+  readonly id: string;
+  readonly sourceId: string;
+  readonly address: string;
+  readonly reason: string;
+  readonly createdAt: string;
+}
+
+/** A question no document answered. */
+export interface UnansweredQuestionSummary
+{
+  readonly id: string;
+  readonly question: string;
+  readonly sourceHint: string | null;
+  readonly createdAt: string;
+}
+
+/** A passage an answer quoted, and the version of it that was in force. */
+export interface UsedPassage
+{
+  readonly key: string;
+  readonly version: number;
+}
+
+/** A short note the team taught: a fact, with who said it. */
+export interface NoteToAdd
+{
+  readonly text: string;
+  readonly language: SourceLanguage;
+  /** The person who said it, as the application knows them: erasing the person erases the note. */
+  readonly saidById?: string;
+}
+
 /** What the agent's tools read, and what a reading of a source writes. */
 export interface IKnowledgeRepository
 {
@@ -59,6 +108,26 @@ export interface IKnowledgeRepository
   /** The passage a key names in the version in force, with its headings and one neighbour on each side; null when it is not in force. */
   read(scope: KnowledgeScope, key: string): Promise<PassageRead | null>;
   addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>;
+  /** Keeps a note as a source of its own, answering at once; returns the id of the source. */
+  addNote(scope: KnowledgeScope, note: NoteToAdd): Promise<string>;
+  /** Replaces the text of a note with a new version; false when there is no such note in force. */
+  correctNote(scope: KnowledgeScope, sourceId: string, text: string): Promise<boolean>;
+  listSources(scope: KnowledgeScope): Promise<readonly SourceSummary[]>;
+  /** The three below say false when the source does not exist. */
+  setCheckInterval(scope: KnowledgeScope, sourceId: string, seconds: number): Promise<boolean>;
+  checkNow(scope: KnowledgeScope, sourceId: string): Promise<boolean>;
+  /** A removed source stops answering at once; what it said is kept until an erasure. */
+  removeSource(scope: KnowledgeScope, sourceId: string): Promise<boolean>;
+  listProblems(scope: KnowledgeScope): Promise<readonly SourceProblemSummary[]>;
+  listUnanswered(scope: KnowledgeScope, limit: number): Promise<readonly UnansweredQuestionSummary[]>;
+  /** Runtime says a turn ended with no answer in the documents. */
+  recordUnanswered(scope: KnowledgeScope, question: string, sourceHint?: string): Promise<void>;
+  /** Runtime says which passages a turn quoted; a key or a version that is not kept is left out. */
+  recordUse(scope: KnowledgeScope, turnRef: string, passages: readonly UsedPassage[]): Promise<number>;
+  /** Erases the notes a person said, with their versions and originals; asking again changes nothing. Returns how many. */
+  erasePerson(scope: KnowledgeScope, personId: string): Promise<number>;
+  /** Erases everything of the tenant: sources, versions, originals, passages and lists. Asking again changes nothing. */
+  eraseTenant(scope: KnowledgeScope): Promise<number>;
   /** Keeps a reading as the version in force, closing the one it replaces. */
   saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>;
 }

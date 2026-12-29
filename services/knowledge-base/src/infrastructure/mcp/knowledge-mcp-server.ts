@@ -11,6 +11,7 @@ import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IKnowledgeRepository } from "../../domain/repositories/i-knowledge-repository.ts";
+import { registerKnowledgeManagementTools } from "./knowledge-management-tools.ts";
 import { registerKnowledgeTools } from "./knowledge-tools.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
@@ -30,18 +31,25 @@ export interface KnowledgeMcpDependencies
   readonly knowledge: IKnowledgeRepository;
 }
 
-/** The tools offered to one call, for the application and the tenant the caller names. */
+/** Who is served by a path: a run's model at /mcp, the application's own client and Runtime at /mcp/application. */
+export type KnowledgeSurface = "MODEL" | "APPLICATION";
+
+const surfaces: Readonly<Record<string, KnowledgeSurface>> = {
+  "/mcp": "MODEL",
+  "/mcp/application": "APPLICATION",
+};
+
+/** The tools offered to one call on one path, for the application and the tenant the caller names. */
 export function createKnowledgeMcpServer(
   caller: ServiceCaller,
   dependencies: KnowledgeMcpDependencies,
+  surface: KnowledgeSurface,
 ): McpServer
 {
   const server = new McpServer({ name: "knowledge-base", version: "0.1.0" });
-  registerKnowledgeTools(
-    server,
-    { applicationId: caller.applicationId, tenantId: caller.tenantId },
-    dependencies,
-  );
+  const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
+  if (surface === "APPLICATION") registerKnowledgeManagementTools(server, scope, dependencies);
+  else registerKnowledgeTools(server, scope, dependencies);
   return server;
 }
 
@@ -89,6 +97,7 @@ async function answer(
   request: IncomingMessage,
   response: ServerResponse,
   dependencies: KnowledgeMcpDependencies,
+  surface: KnowledgeSurface,
 ): Promise<void>
 {
   const caller = await callerOf(request, dependencies);
@@ -98,24 +107,25 @@ async function answer(
     return;
   }
   // Stateless: one server for each call, so nothing from one tenant reaches another's call.
-  const handler = createMcpHandler(() => createKnowledgeMcpServer(caller, dependencies), {
+  const handler = createMcpHandler(() => createKnowledgeMcpServer(caller, dependencies, surface), {
     maxRequestBodySize,
   });
   response.on("close", () => void handler.close());
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
-/** The HTTP server the clients call at /mcp. It is never a public server: a call with no access gets none. */
+/** The HTTP server the clients call: the model at /mcp, the application at /mcp/application. It is never a public server: a call with no access gets none. */
 export function knowledgeMcpHttpServer(dependencies: KnowledgeMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>
   {
-    if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
+    const surface = surfaces[new URL(request.url ?? "/", "http://localhost").pathname];
+    if (surface === undefined)
     {
       response.writeHead(404).end();
       return;
     }
-    answer(request, response, dependencies).catch(() =>
+    answer(request, response, dependencies, surface).catch(() =>
     {
       if (!response.headersSent) response.writeHead(500);
       response.end();
