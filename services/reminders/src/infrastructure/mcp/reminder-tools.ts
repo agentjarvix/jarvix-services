@@ -731,7 +731,7 @@ export function registerReminderTools(
 
   server.registerTool("complete_reminder", {
     description:
-      "Mark a Reminder done, by its id, when the person says it is done, such as \"feito\" or \"comprei\". Its alerts still to come are cancelled, and it is kept as completed. A recurring Reminder completes only this occurrence, and nextDueDate is the next one's due date.",
+      "Mark a Reminder done, by its id, whenever the person says in any words that what it asked for is already done, such as \"feito\", \"comprei\", \"já fiz\", \"já resolvi isso\", \"pode tirar da lista\" or \"era só isso, já está certo\", also when it answers an alert of that Reminder. Do it in that same turn, before thanking them: thanking without this call leaves the Reminder open and its alerts going. If you do not have the id, call find_reminders first (status OPEN, the words of the title) and complete the one that matches; ask only when two fit. Its alerts still to come are cancelled, and it is kept as completed. A recurring Reminder completes only this occurrence, and nextDueDate is the next one's due date.",
     inputSchema: ReminderIdInputSchema,
     outputSchema: CompleteReminderOutputSchema,
   }, (input) =>
