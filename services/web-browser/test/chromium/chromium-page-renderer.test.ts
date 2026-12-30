@@ -6,6 +6,7 @@ import { ChromiumPageRenderer } from "../../src/infrastructure/browser/chromium-
 /** The pages of a made-up site, drawn by scripts the way the sites that need a browser are. */
 const hits: string[] = [];
 let site: Server;
+let upgrades = 0;
 let origin = "";
 let renderer: ChromiumPageRenderer;
 const sandbox = process.env["WEB_BROWSER_SANDBOX"] !== "off";
@@ -90,6 +91,21 @@ Promise.allSettled(["http://10.0.0.5/","http://169.254.169.254/latest/meta-data/
     response.writeHead(302, { location: "http://10.0.0.5/" });
     response.end();
   }
+  else if (path === "/chatty")
+  {
+    page(
+      response,
+      `<html><body>chatty page<script>setInterval(function(){fetch("/tick?"+Date.now())},50)</script></body></html>`,
+    );
+  }
+  else if (path === "/tick") page(response, "tick");
+  else if (path === "/socket")
+  {
+    page(
+      response,
+      `<html><body><p id="s">trying</p><script>var s=new WebSocket("ws://"+location.host+"/ws");s.onopen=function(){document.getElementById("s").textContent="open"};s.onclose=function(){document.getElementById("s").textContent="closed"}</script></body></html>`,
+    );
+  }
   else if (path === "/slow")
   {
     setTimeout(() => page(response, "<html><body>late</body></html>"), 5000);
@@ -104,6 +120,11 @@ Promise.allSettled(["http://10.0.0.5/","http://169.254.169.254/latest/meta-data/
 beforeAll(async () =>
 {
   site = createServer(route);
+  site.on("upgrade", (_request, socket) =>
+  {
+    upgrades += 1;
+    socket.destroy();
+  });
   await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
   const address = site.address();
   if (address === null || typeof address === "string") throw new Error("The site has no port");
@@ -210,6 +231,21 @@ describe("The Chromium engine", () =>
     await expect(renderer.render(`${origin}/redirect`, limits, never)).rejects.toMatchObject({
       code: "NOT_PUBLIC",
     });
+  });
+
+  it("holds a place no longer than the time of its lane, even when the page keeps the network busy", async () =>
+  {
+    const started = Date.now();
+    const result = await renderer.render(`${origin}/chatty`, { ...limits, timeoutMs: 2000 }, never);
+    expect(result.html).toContain("chatty page");
+    expect(Date.now() - started).toBeLessThan(2250);
+  });
+
+  it("does not let a page open a WebSocket", async () =>
+  {
+    const result = await renderer.render(`${origin}/socket`, limits, never);
+    expect(result.html).toContain("closed");
+    expect(upgrades).toBe(0);
   });
 
   it("stops the page when whoever asked goes away, and gives the engine back for the next page", async () =>

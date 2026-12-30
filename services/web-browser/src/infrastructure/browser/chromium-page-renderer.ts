@@ -55,7 +55,14 @@ export class ChromiumPageRenderer implements IPageRenderer
     this.browser ??= chromium
       .launch({
         chromiumSandbox: this.options.sandbox,
-        args: ["--disable-extensions", "--disable-background-networking", "--disable-component-update"],
+        args: [
+          "--disable-extensions",
+          "--disable-background-networking",
+          "--disable-component-update",
+          // A page may not send UDP (STUN) to an address of its choice.
+          "--force-webrtc-ip-handling-policy",
+          "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ],
       })
       .then((browser) =>
       {
@@ -83,6 +90,8 @@ export class ChromiumPageRenderer implements IPageRenderer
 
   public async render(address: string, limits: PageLimits, signal: AbortSignal): Promise<RenderedPage>
   {
+    // One deadline for the whole page: the lane's time is the longest a place is held, launching Chromium included.
+    const deadline = Date.now() + limits.timeoutMs;
     if (!this.allowStart(address))
     {
       throw new PageRefusedError("NOT_PUBLIC", "The address is not a public web address");
@@ -101,6 +110,8 @@ export class ChromiumPageRenderer implements IPageRenderer
     const navigation = { blocked: false };
     try
     {
+      // A page is only read, so it opens no WebSocket: the route below does not see them, and one is closed at once.
+      await context.routeWebSocket(/.*/u, (socket) => void socket.close());
       await context.route("**/*", (route: Route) =>
       {
         const request = route.request();
@@ -121,16 +132,24 @@ export class ChromiumPageRenderer implements IPageRenderer
       });
       page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
       page.on("download", (download) => void download.cancel().catch(() => undefined));
-      const response = await page.goto(address, { waitUntil: "load", timeout: limits.timeoutMs });
+      const response = await page.goto(address, {
+        waitUntil: "load",
+        timeout: Math.max(1, deadline - Date.now()),
+      });
       if (response === null) throw new PageRefusedError("CANNOT_OPEN", "The site gave no page");
       const contentType = response.headers()["content-type"] ?? "";
       if (!isHtml(contentType))
       {
         throw new PageRefusedError("NOT_A_PAGE", "The address does not give a web page");
       }
-      await page.waitForLoadState("networkidle", { timeout: Math.min(quietWaitMs, limits.timeoutMs) })
-        .catch(() => undefined);
-      await page.waitForTimeout(settleMs);
+      // What is left of the time goes to the quiet wait and the pause; with none left the page is taken as it is.
+      const quietMs = Math.min(quietWaitMs, deadline - Date.now());
+      if (quietMs > 0)
+      {
+        await page.waitForLoadState("networkidle", { timeout: quietMs }).catch(() => undefined);
+      }
+      const settle = Math.min(settleMs, deadline - Date.now());
+      if (settle > 0) await page.waitForTimeout(settle);
       const drawn = await page.evaluate((maxChars: number): DrawnPage =>
       {
         const root = document.documentElement.cloneNode(true);
