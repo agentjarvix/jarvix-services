@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { checkDueSources, checkSettings } from "../../../src/application/sources/check-pass.ts";
-import type { FileDependencies } from "../../../src/application/sources/file-reader.ts";
+import type { ConversionLock, FileDependencies } from "../../../src/application/sources/file-reader.ts";
 import type { CrawlDependencies } from "../../../src/application/sources/site-crawler.ts";
 import type { KnowledgeScope } from "../../../src/domain/repositories/i-knowledge-repository.ts";
 import {
@@ -13,6 +13,10 @@ import {
 import { pageBreakMarker } from "../../../src/infrastructure/pdf/pdf-markdown.ts";
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import {
+  conversionLockKey,
+  PostgreSqlConversionLock,
+} from "../../../src/infrastructure/postgresql/postgresql-conversion-lock.ts";
 import { BrowserNotAvailableError } from "../../../src/infrastructure/web/browser-page-fetch.ts";
 import { FetchRefusedError, type PublicFetchResult } from "../../../src/infrastructure/web/public-fetcher.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
@@ -33,6 +37,9 @@ interface FakePage
   /** How long the request takes, in the clock the test keeps. */
   readonly takesMs?: number;
 }
+
+/** A lock that is always free: one process, as most tests have. */
+const freeLock: ConversionLock = { tryAcquire: () => Promise.resolve({ release: () => Promise.resolve() }) };
 
 /** A web of made-up pages, and a clock that only moves when the test says or a request takes time. */
 class FakeWeb
@@ -129,12 +136,17 @@ class FakeFiles
   public readonly lastPages: number[] = [];
   public conversion: PdfConversion | Error = { markdown: "", pageCount: 0, scannedPages: [] };
   public readonly stopper = new AbortController();
+  public readonly fetched: string[] = [];
+  public lock: ConversionLock = freeLock;
+  /** What converting a file does besides answering: a test makes it slow, to see how many run at once. */
+  public onConvert: () => Promise<void> = () => Promise.resolve();
 
   public dependencies(configured = true): FileDependencies
   {
     return {
       fetchFile: (address) =>
       {
+        this.fetched.push(address);
         const file = this.files.get(address);
         if (file === undefined)
         {
@@ -158,16 +170,17 @@ class FakeFiles
         return Promise.resolve(result);
       },
       convert: configured
-        ? (pdf, _signal, lastPage) =>
+        ? async (pdf, _signal, lastPage) =>
         {
           this.converted.push(pdf);
           this.lastPages.push(lastPage);
-          return this.conversion instanceof Error
-            ? Promise.reject(this.conversion)
-            : Promise.resolve(this.conversion);
+          await this.onConvert();
+          if (this.conversion instanceof Error) throw this.conversion;
+          return this.conversion;
         }
         : null,
       signal: this.stopper.signal,
+      lock: this.lock,
     };
   }
 }
@@ -176,6 +189,7 @@ const noFiles: FileDependencies = {
   fetchFile: () => Promise.reject(new FetchRefusedError("NETWORK", "No files in this test")),
   convert: null,
   signal: new AbortController().signal,
+  lock: freeLock,
 };
 
 const manual = "https://exemplo.test/regulamento.pdf";
@@ -359,7 +373,8 @@ it("reads a site from its address, page by page with a pause, keeps the footer o
   const failures: unknown[] = [];
   const result = await pass(web, failures);
   expect(failures).toEqual([]);
-  expect(result).toMatchObject({ scopes: 1, sources: 1, pages: 3, changed: 3, removed: 0, failed: 0 });
+  // A first read is the first-load lane's, before the loop over tenants that are due again.
+  expect(result).toMatchObject({ scopes: 0, sources: 1, pages: 3, changed: 3, removed: 0, failed: 0 });
   expect(web.fetched).toEqual([home, "https://exemplo.test/horarios", "https://exemplo.test/ingressos"]);
   expect(web.pauses).toEqual([500, 500]);
   expect((await documentsOf(sourceId)).map((row) => row.address)).toEqual([
@@ -717,7 +732,7 @@ it("reads a PDF with Docling, keeps its bytes, divides a law by article and para
   const failures: unknown[] = [];
   const result = await pass(web, failures, checkSettings(), files.dependencies());
   expect(failures).toEqual([]);
-  expect(result).toMatchObject({ scopes: 1, sources: 1, files: 1, changed: 1, failed: 0 });
+  expect(result).toMatchObject({ scopes: 0, sources: 1, files: 1, changed: 1, failed: 0 });
   // One request for the whole file, asking for one page more than the most that is read.
   expect(files.lastPages).toEqual([201]);
   const hits = await store.search(scope, "quanto custa o ingresso", 5);
@@ -895,22 +910,163 @@ it("keeps answering with a file that cannot be reached for a while, and stops an
   expect((await documentsOf(sourceId))[0]?.removed).toBe(true);
 });
 
-it("takes one file at a time for a tenant, with a pause after each, so that a first load goes little by little", async () =>
+it("reads a new tenant's files in one pass, one conversion and a pause after each, and re-checks them one file per tenant per pass", async () =>
 {
   const scope = scopeOf();
   const second = "https://exemplo.test/preco.pdf";
-  await fileSourceOf(scope, manual);
-  await fileSourceOf(scope, second);
+  await fileSourceOf(scope, manual, 60);
+  await fileSourceOf(scope, second, 60);
   const web = new FakeWeb();
   const files = new FakeFiles();
   files.files.set(manual, pdfOf("um"));
   files.files.set(second, pdfOf("dois"));
   files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
-  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 1 });
-  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 1 });
-  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 0 });
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 2 });
   expect(files.converted).toHaveLength(2);
   expect(web.pauses).toEqual([10_000, 10_000]);
+  // Read once, they are re-checks: one file per tenant in a pass, and the same bytes are not converted again.
+  const later = new FakeWeb();
+  later.time = web.time + 120_000;
+  expect(await pass(later, [], checkSettings(), files.dependencies())).toMatchObject({ files: 1 });
+  expect(await pass(later, [], checkSettings(), files.dependencies())).toMatchObject({ files: 1 });
+  expect(await pass(later, [], checkSettings(), files.dependencies())).toMatchObject({ files: 0 });
+  expect(files.converted).toHaveLength(2);
+});
+
+it("reads the sources never read ahead of every re-check, interleaving tenants, and a first read that fails joins the normal lane", async () =>
+{
+  const busy = scopeOf();
+  const newcomer = scopeOf();
+  const second = scopeOf();
+  // The first tenant's site was read already, and is due again: a re-check.
+  await siteOf(busy);
+  const first = new FakeWeb();
+  threePages(first);
+  await pass(first);
+  const later = new FakeWeb();
+  later.time = first.time + 7200 * 1000;
+  threePages(later);
+  // Two new tenants: three files and two files, one site each in the first, none in the second.
+  const names = (tag: string, count: number): string[] =>
+    Array.from({ length: count }, (_, index) => `https://exemplo.test/${tag}-${String(index)}.pdf`);
+  const filesOfNewcomer = names("a", 3);
+  const filesOfSecond = names("b", 2);
+  for (const name of filesOfNewcomer) await fileSourceOf(newcomer, name);
+  for (const name of filesOfSecond) await fileSourceOf(second, name);
+  const files = new FakeFiles();
+  for (const name of [...filesOfNewcomer, ...filesOfSecond]) files.files.set(name, pdfOf(name));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  const result = await pass(later, [], checkSettings(), files.dependencies());
+  // Each tenant's first, then each tenant's second...: a customer with three files does not hold back the next one.
+  expect(files.fetched.slice(0, 5)).toEqual([
+    filesOfNewcomer[0],
+    filesOfSecond[0],
+    filesOfNewcomer[1],
+    filesOfSecond[1],
+    filesOfNewcomer[2],
+  ]);
+  expect(result).toMatchObject({ files: 5, failed: 0 });
+  // The re-check of the busy tenant's site came after all of them.
+  expect(later.fetched[0]).toBe(home);
+  expect(files.converted).toHaveLength(5);
+  // A first read that fails is a read: the source leaves the first-load lane and goes by its own interval.
+  const broken = scopeOf();
+  await fileSourceOf(broken, "https://exemplo.test/missing.pdf");
+  const outOfLane = new FakeWeb();
+  outOfLane.time = later.time;
+  await pass(outOfLane, [], checkSettings(), new FakeFiles().dependencies());
+  expect(await store.firstLoadDue(new Date(outOfLane.time + 1000), 100)).toEqual([]);
+});
+
+it("never converts two files at once across processes, and a file waits for the next pass when Docling is busy", async () =>
+{
+  const lockPool = new pg.Pool({ connectionString: environment.connectionUrl("knowledge"), max: 6 });
+  try
+  {
+    const tenants = [scopeOf(), scopeOf()];
+    const addresses: string[] = [];
+    for (const [index, scope] of tenants.entries())
+    {
+      for (let count = 0; count < 2; count += 1)
+      {
+        const address = `https://exemplo.test/lock-${String(index)}-${String(count)}.pdf`;
+        addresses.push(address);
+        await fileSourceOf(scope, address);
+      }
+    }
+    let running = 0;
+    let most = 0;
+    const slow = (): FakeFiles =>
+    {
+      const files = new FakeFiles();
+      for (const address of addresses) files.files.set(address, pdfOf(address));
+      files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+      files.lock = new PostgreSqlConversionLock(lockPool);
+      files.onConvert = async () =>
+      {
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise<void>((resolve) => setTimeout(resolve, 150));
+        running -= 1;
+      };
+      return files;
+    };
+    const first = slow();
+    const other = slow();
+    const [one, two] = await Promise.all([
+      pass(new FakeWeb(), [], checkSettings(), first.dependencies()),
+      pass(new FakeWeb(), [], checkSettings(), other.dependencies()),
+    ]);
+    expect(most).toBe(1);
+    expect(one.files + two.files).toBeGreaterThanOrEqual(1);
+    // What was left goes in the next passes, one conversion at a time.
+    for (let round = 0; round < 6; round += 1)
+    {
+      await pass(new FakeWeb(), [], checkSettings(), first.dependencies());
+    }
+    expect(most).toBe(1);
+    expect(first.converted.length + other.converted.length).toBe(4);
+  }
+  finally
+  {
+    await lockPool.end();
+  }
+});
+
+it("gives back a killed pass's claim when its lease ends, and its Docling lock when its connection closes", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope, "https://exemplo.test/killed");
+  const now = new Date(Date.now() + 1000);
+  const claimed = await store.claimFirstLoad(scope, sourceId, now, 1800);
+  expect(claimed?.id).toBe(sourceId);
+  // The pass died: nobody else takes it while the lease runs, and it is the same source once the lease has ended.
+  expect(await store.claimFirstLoad(scope, sourceId, new Date(now.getTime() + 60_000), 1800)).toBeNull();
+  const afterLease = new Date(now.getTime() + 1801 * 1000);
+  expect((await store.firstLoadDue(afterLease, 1000)).map((item) => item.sourceId)).toContain(sourceId);
+  expect((await store.claimFirstLoad(scope, sourceId, afterLease, 1800))?.id).toBe(sourceId);
+  // A pod that dies closes its connection, and the lock goes with it.
+  const lockPool = new pg.Pool({ connectionString: environment.connectionUrl("knowledge"), max: 3 });
+  try
+  {
+    const lock = new PostgreSqlConversionLock(lockPool);
+    const held = await lockPool.connect();
+    await held.query("SELECT pg_advisory_lock($1::bigint)", [conversionLockKey]);
+    expect(await lock.tryAcquire()).toBeNull();
+    held.release(true);
+    let lease = await lock.tryAcquire();
+    for (let attempt = 0; lease === null && attempt < 20; attempt += 1)
+    {
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+      lease = await lock.tryAcquire();
+    }
+    expect(lease).not.toBeNull();
+    await lease?.release();
+  }
+  finally
+  {
+    await lockPool.end();
+  }
 });
 
 /** What a page draws by script: a heading and enough text that it is not almost empty. */

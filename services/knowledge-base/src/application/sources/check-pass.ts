@@ -1,4 +1,5 @@
 import type { KnowledgeScope } from "../../domain/repositories/i-knowledge-repository.ts";
+import type { ClaimedSource } from "../../domain/repositories/i-knowledge-schedule.ts";
 import { type FileDependencies, type FileLimits, readFileSource } from "./file-reader.ts";
 import { type CrawlDependencies, type CrawlKnowledge, type CrawlLimits, crawlSite } from "./site-crawler.ts";
 
@@ -71,10 +72,26 @@ export interface CheckPassResult
 /** What a pass tells about what went wrong with a source, never about what it read. */
 export type CheckFailure = (scope: KnowledgeScope, sourceId: string, error: unknown) => void;
 
+/** How many never-read sources the first-load lane asks for at a time. */
+const firstLoadBatch = 50;
+
+interface PassCounters
+{
+  sources: number;
+  files: number;
+  pages: number;
+  changed: number;
+  removed: number;
+  failed: number;
+}
+
 /**
- * One pass: for each application and tenant with a site due at `now`, take some of its sites and read each, one after
- * the other. A site that cannot be read keeps answering with the version in force, and is tried again soon when its
- * start page failed. One site's failure is reported and never stops the others.
+ * One pass. First the first-load lane: the sources never read, across tenants, interleaved by tenant, one after the
+ * other, with no limit per tenant, so that a new customer's files are read in one pass and not three. A file goes only
+ * when Docling's lock is free; otherwise it stays for the next pass and the lane goes on with sites. Then, for each
+ * application and tenant with a source due at `now`, take some of its sites and read each, one after the other. A site
+ * that cannot be read keeps answering with the version in force, and is tried again soon when its start page failed.
+ * One source's failure is reported and never stops the others.
  */
 export async function checkDueSources(
   knowledge: CrawlKnowledge,
@@ -84,13 +101,129 @@ export async function checkDueSources(
   failed: CheckFailure,
 ): Promise<CheckPassResult>
 {
+  const counters: PassCounters = { sources: 0, files: 0, pages: 0, changed: 0, removed: 0, failed: 0 };
+
+  const readSite = async (scope: KnowledgeScope, source: ClaimedSource): Promise<void> =>
+  {
+    counters.sources += 1;
+    const retry = Math.min(source.checkIntervalSeconds, settings.retrySeconds);
+    try
+    {
+      const outcome = await crawlSite(knowledge, scope, source, settings.limits, dependencies);
+      counters.pages += outcome.pages;
+      counters.changed += outcome.changed;
+      if (outcome.complete && outcome.footerAddress !== null)
+      {
+        counters.removed += await knowledge.removeUnseen(
+          scope,
+          source.id,
+          outcome.seen,
+          outcome.footerAddress,
+        );
+      }
+      await knowledge.finishCheck(scope, source.id, {
+        at: new Date(dependencies.now()),
+        error: outcome.error,
+        dueInSeconds: outcome.startFailed ? retry : source.checkIntervalSeconds,
+      });
+    }
+    catch (error)
+    {
+      counters.failed += 1;
+      failed(scope, source.id, error);
+      await knowledge.finishCheck(scope, source.id, {
+        at: new Date(dependencies.now()),
+        error: "The check failed",
+        dueInSeconds: retry,
+      }).catch((finishError: unknown) => failed(scope, source.id, finishError));
+    }
+  };
+
+  const readFile = async (scope: KnowledgeScope, source: ClaimedSource): Promise<void> =>
+  {
+    counters.sources += 1;
+    counters.files += 1;
+    const retry = Math.min(source.checkIntervalSeconds, settings.retrySeconds);
+    try
+    {
+      const outcome = await readFileSource(knowledge, scope, source, settings.fileLimits, files);
+      counters.changed += outcome.changed;
+      await knowledge.finishCheck(scope, source.id, {
+        at: new Date(dependencies.now()),
+        error: outcome.error,
+        dueInSeconds: outcome.retrySoon ? retry : source.checkIntervalSeconds,
+      });
+    }
+    catch (error)
+    {
+      counters.failed += 1;
+      failed(scope, source.id, error);
+      await knowledge.finishCheck(scope, source.id, {
+        at: new Date(dependencies.now()),
+        error: "The check failed",
+        dueInSeconds: retry,
+      }).catch((finishError: unknown) => failed(scope, source.id, finishError));
+    }
+  };
+
+  /**
+   * Takes a file under Docling's lock and reads it, then pauses with the lock still held: Docling is shared with other
+   * products, so across every process it sees one conversion and then the pause. False when the lock is taken or there
+   * is no file to take: the files wait for the next pass.
+   */
+  const withLock = async (
+    take: () => Promise<ClaimedSource | null>,
+    scope: KnowledgeScope,
+  ): Promise<boolean> =>
+  {
+    const lease = await files.lock.tryAcquire();
+    if (lease === null) return false;
+    try
+    {
+      const source = await take();
+      if (source === null) return false;
+      await readFile(scope, source);
+      await dependencies.pause(settings.filePauseMs);
+      return true;
+    }
+    finally
+    {
+      await lease.release().catch((error: unknown) => failed(scope, "docling-lock", error));
+    }
+  };
+
+  // The first-load lane.
+  const skipped = new Set<string>();
+  while (!dependencies.stopped())
+  {
+    const due = await knowledge.firstLoadDue(new Date(dependencies.now()), firstLoadBatch + skipped.size);
+    let progressed = false;
+    for (const item of due)
+    {
+      if (dependencies.stopped()) break;
+      if (skipped.has(item.sourceId)) continue;
+      const claim = async (): Promise<ClaimedSource | null> =>
+        knowledge.claimFirstLoad(
+          item.scope,
+          item.sourceId,
+          new Date(dependencies.now()),
+          settings.leaseSeconds,
+        );
+      if (item.kind === "FILE")
+      {
+        if (await withLock(claim, item.scope)) progressed = true;
+        else skipped.add(item.sourceId);
+        continue;
+      }
+      const source = await claim();
+      if (source === null) continue;
+      await readSite(item.scope, source);
+      progressed = true;
+    }
+    if (!progressed) break;
+  }
+
   const scopes = await knowledge.scopesDue(new Date(dependencies.now()));
-  let sources = 0;
-  let filesRead = 0;
-  let pages = 0;
-  let changed = 0;
-  let removed = 0;
-  let failures = 0;
   for (const scope of scopes)
   {
     // One source at a time, so that the lease of each starts when its reading starts: sources taken together and read
@@ -104,71 +237,25 @@ export async function checkDueSources(
         settings.leaseSeconds,
       );
       if (source === undefined) break;
-      sources += 1;
-      const retry = Math.min(source.checkIntervalSeconds, settings.retrySeconds);
-      try
-      {
-        const outcome = await crawlSite(knowledge, scope, source, settings.limits, dependencies);
-        pages += outcome.pages;
-        changed += outcome.changed;
-        if (outcome.complete && outcome.footerAddress !== null)
-        {
-          removed += await knowledge.removeUnseen(scope, source.id, outcome.seen, outcome.footerAddress);
-        }
-        await knowledge.finishCheck(scope, source.id, {
-          at: new Date(dependencies.now()),
-          error: outcome.error,
-          dueInSeconds: outcome.startFailed ? retry : source.checkIntervalSeconds,
-        });
-      }
-      catch (error)
-      {
-        failures += 1;
-        failed(scope, source.id, error);
-        await knowledge.finishCheck(scope, source.id, {
-          at: new Date(dependencies.now()),
-          error: "The check failed",
-          dueInSeconds: retry,
-        }).catch((finishError: unknown) => failed(scope, source.id, finishError));
-      }
+      await readSite(scope, source);
     }
     // Files after the sites, a few at a time and one at a time, and a pause after each: Docling is shared with other
     // products, and a tenant that gives many PDFs at once is read little by little.
     for (let taken = 0; taken < settings.filesPerScope && !dependencies.stopped(); taken += 1)
     {
-      const [source] = await knowledge.claimDue(
-        scope,
-        new Date(dependencies.now()),
-        1,
-        settings.leaseSeconds,
-        "FILE",
-      );
-      if (source === undefined) break;
-      sources += 1;
-      filesRead += 1;
-      const retry = Math.min(source.checkIntervalSeconds, settings.retrySeconds);
-      try
+      const took = await withLock(async () =>
       {
-        const outcome = await readFileSource(knowledge, scope, source, settings.fileLimits, files);
-        changed += outcome.changed;
-        await knowledge.finishCheck(scope, source.id, {
-          at: new Date(dependencies.now()),
-          error: outcome.error,
-          dueInSeconds: outcome.retrySoon ? retry : source.checkIntervalSeconds,
-        });
-      }
-      catch (error)
-      {
-        failures += 1;
-        failed(scope, source.id, error);
-        await knowledge.finishCheck(scope, source.id, {
-          at: new Date(dependencies.now()),
-          error: "The check failed",
-          dueInSeconds: retry,
-        }).catch((finishError: unknown) => failed(scope, source.id, finishError));
-      }
-      await dependencies.pause(settings.filePauseMs);
+        const [source] = await knowledge.claimDue(
+          scope,
+          new Date(dependencies.now()),
+          1,
+          settings.leaseSeconds,
+          "FILE",
+        );
+        return source ?? null;
+      }, scope);
+      if (!took) break;
     }
   }
-  return { scopes: scopes.length, sources, files: filesRead, pages, changed, removed, failed: failures };
+  return { scopes: scopes.length, ...counters };
 }

@@ -13,6 +13,14 @@ export interface ClaimedSource
   readonly needsBrowser: boolean;
 }
 
+/** A source that was never read, as the first-load lane finds it: whose it is, and which kind. */
+export interface FirstLoadSource
+{
+  readonly scope: KnowledgeScope;
+  readonly sourceId: string;
+  readonly kind: "SITE" | "FILE";
+}
+
 /** How a check of a source ended. */
 export interface CheckEnd
 {
@@ -39,6 +47,21 @@ export interface IKnowledgeSchedule
     leaseSeconds: number,
     kind?: "SITE" | "FILE",
   ): Promise<readonly ClaimedSource[]>;
+  /**
+   * The sources never read that are due at `at`, across tenants, interleaved by tenant (each one's first, then each one's
+   * second...), at most `limit`. Only ids: taking one is `claimFirstLoad`, for its tenant.
+   */
+  firstLoadDue(at: Date, limit: number): Promise<readonly FirstLoadSource[]>;
+  /**
+   * Takes one never-read source as `claimDue` takes a due one, for `leaseSeconds`; null when another pass took it first
+   * or it has been read, removed or is not due.
+   */
+  claimFirstLoad(
+    scope: KnowledgeScope,
+    sourceId: string,
+    at: Date,
+    leaseSeconds: number,
+  ): Promise<ClaimedSource | null>;
   /** A page that could not be read, for the customer to see; the version in force keeps answering. Told again, it says it once. */
   recordProblem(scope: KnowledgeScope, sourceId: string, address: string, reason: string): Promise<void>;
   /** The page was read: what was said of it as a problem is over. */

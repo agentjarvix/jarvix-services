@@ -17,6 +17,19 @@ export interface FileLimits
   readonly maxPages: number;
 }
 
+/** The right to convert a file: held while one is converted and during the pause that follows. */
+export interface ConversionLease
+{
+  release(): Promise<void>;
+}
+
+/** Docling converts one file at a time, whatever the number of `check` processes: whoever holds the lock converts. */
+export interface ConversionLock
+{
+  /** The lease when the lock was free, or null at once when another process holds it: it is never waited for. */
+  tryAcquire(): Promise<ConversionLease | null>;
+}
+
 /** What the reading of a file does with the world: the web and the converter; a test gives its own. */
 export interface FileDependencies
 {
@@ -26,6 +39,8 @@ export interface FileDependencies
     | ((pdf: Uint8Array, signal: AbortSignal, lastPage: number) => Promise<PdfConversion>)
     | null;
   readonly signal: AbortSignal;
+  /** Keeps two processes from converting at once. */
+  readonly lock: ConversionLock;
 }
 
 /** What one reading of a file did. */

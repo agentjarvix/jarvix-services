@@ -29,6 +29,7 @@ import { unansweredKinds } from "../../../domain/repositories/i-knowledge-reposi
 import type {
   CheckEnd,
   ClaimedSource,
+  FirstLoadSource,
   IKnowledgeSchedule,
 } from "../../../domain/repositories/i-knowledge-schedule.ts";
 import { parseDocumentKey, parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
@@ -109,6 +110,14 @@ interface DocumentPassageRow
   readonly heading: string | null;
   readonly text: string;
   readonly scanned: boolean;
+}
+
+interface FirstLoadRow
+{
+  readonly applicationId: string;
+  readonly tenantId: string;
+  readonly sourceId: string;
+  readonly kind: string;
 }
 
 interface CountRow
@@ -626,6 +635,52 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     >`SELECT application_id AS "applicationId", tenant_id AS "tenantId"
       FROM knowledge_scopes_due(${at.toISOString()}::timestamptz)`.execute(this.database);
     return rows;
+  }
+
+  public async firstLoadDue(at: Date, limit: number): Promise<readonly FirstLoadSource[]>
+  {
+    const { rows } = await sql<FirstLoadRow>`
+      SELECT application_id, tenant_id, source_id, kind
+      FROM knowledge_first_load_due(${at.toISOString()}::timestamptz, ${limit})`.execute(this.database);
+    return rows.map((row): FirstLoadSource => ({
+      scope: { applicationId: row.applicationId, tenantId: row.tenantId },
+      sourceId: row.sourceId,
+      kind: row.kind === "FILE" ? "FILE" : "SITE",
+    }));
+  }
+
+  public claimFirstLoad(
+    scope: KnowledgeScope,
+    sourceId: string,
+    at: Date,
+    leaseSeconds: number,
+  ): Promise<ClaimedSource | null>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ClaimedRow>`
+        WITH due AS (
+          SELECT id FROM source
+          WHERE application_id = ${scope.applicationId} AND tenant_id = ${scope.tenantId} AND id = ${sourceId}
+            AND kind IN ('SITE', 'FILE') AND removed_at IS NULL AND last_checked_at IS NULL
+            AND next_check_at <= ${at.toISOString()}::timestamptz
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE source SET next_check_at = ${at.toISOString()}::timestamptz + make_interval(secs => ${leaseSeconds})
+        FROM due WHERE source.id = due.id
+        RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds,
+          source.needs_browser`.execute(transaction);
+      const row = rows[0];
+      if (row === undefined) return null;
+      return {
+        id: row.id,
+        kind: row.kind === "FILE" ? "FILE" : "SITE",
+        address: row.address,
+        language: sourceLanguageOf(row.language),
+        checkIntervalSeconds: row.checkIntervalSeconds,
+        needsBrowser: row.needsBrowser,
+      };
+    });
   }
 
   public claimDue(

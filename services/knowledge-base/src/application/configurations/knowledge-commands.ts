@@ -10,6 +10,7 @@ import {
 import { knowledgeMcpHttpServer } from "../../infrastructure/mcp/knowledge-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { PostgreSqlConversionLock } from "../../infrastructure/postgresql/postgresql-conversion-lock.ts";
 import { pageFromBrowser } from "../../infrastructure/web/browser-page-fetch.ts";
 import { createClientCredentialsToken } from "../../infrastructure/web/client-credentials-token.ts";
 import {
@@ -102,7 +103,7 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
     maxRedirects: pageLimits.maxRedirects,
   };
   // Docling is the one that the rest of Jarvix reads PDFs with, shared with them: without its address, a file is a
-  // problem that says so. This process converts one file at a time, and only one `check` process may run.
+  // problem that says so. The lock keeps every `check` process, whatever their number, to one conversion at a time.
   const doclingUrl = optionalVariable("KNOWLEDGE_DOCLING_URL");
   const docling = doclingUrl === undefined ? null : new DoclingPdfConversion({
     url: doclingUrl,
@@ -116,6 +117,7 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
       ? null
       : (pdf, signal, lastPage) => docling.pdfToMarkdown(pdf, signal, lastPage),
     signal: shutdown,
+    lock: new PostgreSqlConversionLock(pool),
   };
   // The Web Browser draws the pages that come almost empty the simple way. Without its address a site is only read the
   // simple way, and says so when a page comes empty.
