@@ -477,6 +477,8 @@ importers:
         specifier: 4.23.16
         version: 4.23.16
 
+  services/whatsapp: {}
+
 packages:
 
   '@agentjarvix/sdk@0.2.0':

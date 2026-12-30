@@ -1,0 +1,38 @@
+{
+  "storage": {
+    "engine": "postgresql",
+    "url": { "env": "GATEWAY_POSTGRES_URL" },
+    "mode": "cluster",
+    "schema": "whatsapp_gateway"
+  },
+  "workspaces": [{ "workspaceId": { "env": "GATEWAY_WORKSPACE_ID" }, "accounts": [] }],
+  "principals": [
+    {
+      "id": "jarvix-agent",
+      "grants": [{ "workspaceId": { "env": "GATEWAY_WORKSPACE_ID" }, "accountIds": "*" }],
+      "httpToken": { "env": "GATEWAY_HTTP_TOKEN" }
+    }
+  ],
+  "http": { "enabled": true, "host": "0.0.0.0", "port": 8080 },
+  "redis": {
+    "transport": { "enabled": true, "url": { "env": "GATEWAY_REDIS_URL" }, "prefix": "gateway:v1" },
+    "bindings": [
+      { "workspaceId": { "env": "GATEWAY_WORKSPACE_ID" }, "accountId": "*", "principalId": "jarvix-agent" }
+    ],
+    "retentionMs": 0
+  },
+  "webhooks": { "enabled": false },
+  "media": {
+    "mode": "s3",
+    "endpoint": { "env": "GATEWAY_MEDIA_ENDPOINT" },
+    "region": "auto",
+    "bucket": { "env": "GATEWAY_MEDIA_BUCKET" },
+    "forcePathStyle": true,
+    "credentials": {
+      "accessKeyId": { "env": "GATEWAY_MEDIA_ACCESS_KEY_ID" },
+      "secretAccessKey": { "env": "GATEWAY_MEDIA_SECRET_ACCESS_KEY" }
+    }
+  },
+  "gateway": { "initialTypingDelayMs": 2000, "pairingTimeoutMs": 140000 },
+  "logging": { "level": "info", "components": { "baileys": "warn" } }
+}

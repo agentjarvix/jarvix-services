@@ -155,6 +155,17 @@ export default defineConfig({
       },
       {
         test: {
+          // Builds the image and starts it with a PostgreSQL and a Redis of its own; no number is paired.
+          name: "whatsapp",
+          root: "services/whatsapp",
+          include: ["test/**/*.test.ts"],
+          environment: "node",
+          hookTimeout: 300000,
+          testTimeout: 120000,
+        },
+      },
+      {
+        test: {
           name: "typescript-harness",
           root: "config/eslint",
           include: ["test/**/*.test.ts"],

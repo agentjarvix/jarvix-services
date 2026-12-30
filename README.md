@@ -43,6 +43,9 @@ own configuration, next to a Runtime or on their own.
 | [`cities-of-world`](services/cities-of-world) | The world's countries, states and cities, with lookups by name, border and point. | PostgreSQL |
 | [`finances`](services/finances) | Cashbooks, accounts, transactions, installments, bills, receipts and the month's summary. Balances are always computed from the transactions. | PostgreSQL and S3-compatible storage |
 
+[`whatsapp`](services/whatsapp) is not a service of that kind: it is the published
+[WhatsApp gateway](https://github.com/digows/whatsapp-gateway) with the settings Jarvix runs it with.
+
 Every service is one program with commands (`serve` answers over MCP, and some have a `load` or a `sweep` for background
 work), checks the access of each call against the issuer you configure, and keeps one tenant's data apart from another's.
 
