@@ -9,6 +9,8 @@ export interface ClaimedSource
   readonly address: string;
   readonly language: SourceLanguage;
   readonly checkIntervalSeconds: number;
+  /** The site came almost empty the simple way once, so its pages are read with the Web Browser. */
+  readonly needsBrowser: boolean;
 }
 
 /** How a check of a source ended. */
@@ -50,5 +52,7 @@ export interface IKnowledgeSchedule
   ): Promise<number>;
   /** The SHA-256 of the original of the version in force of a document of the source, in hex; null when there is none. */
   openOriginalHash(scope: KnowledgeScope, sourceId: string, address: string): Promise<string | null>;
+  /** The site needed the Web Browser: its next pages go straight to it. */
+  markNeedsBrowser(scope: KnowledgeScope, sourceId: string): Promise<void>;
   finishCheck(scope: KnowledgeScope, sourceId: string, end: CheckEnd): Promise<void>;
 }

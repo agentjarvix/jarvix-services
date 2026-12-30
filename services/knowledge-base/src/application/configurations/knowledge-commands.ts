@@ -10,12 +10,15 @@ import {
 import { knowledgeMcpHttpServer } from "../../infrastructure/mcp/knowledge-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { pageFromBrowser } from "../../infrastructure/web/browser-page-fetch.ts";
+import { createClientCredentialsToken } from "../../infrastructure/web/client-credentials-token.ts";
 import {
   fetchPublic,
   pageLimits,
   type PublicFetchLimits,
   systemDependencies,
 } from "../../infrastructure/web/public-fetcher.ts";
+import { WebBrowserClient } from "../../infrastructure/web/web-browser-client.ts";
 import { checkDueSources, checkSettings } from "../sources/check-pass.ts";
 import type { FileDependencies } from "../sources/file-reader.ts";
 
@@ -114,6 +117,18 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
       : (pdf, signal, lastPage) => docling.pdfToMarkdown(pdf, signal, lastPage),
     signal: shutdown,
   };
+  // The Web Browser draws the pages that come almost empty the simple way. Without its address a site is only read the
+  // simple way, and says so when a page comes empty.
+  const browserUrl = optionalVariable("KNOWLEDGE_BROWSER_URL");
+  const browser = browserUrl === undefined ? null : new WebBrowserClient(new URL(browserUrl), {
+    accessToken: createClientCredentialsToken({
+      tokenUrl: new URL(requiredVariable("KNOWLEDGE_BROWSER_TOKEN_URL")),
+      clientId: requiredVariable("KNOWLEDGE_BROWSER_CLIENT_ID"),
+      clientSecret: requiredVariable("KNOWLEDGE_BROWSER_CLIENT_SECRET"),
+      audience: requiredVariable("KNOWLEDGE_BROWSER_AUDIENCE"),
+      timeoutMs: 10_000,
+    }),
+  });
   const interval = positiveInteger("KNOWLEDGE_CHECK_INTERVAL_SECONDS", 30) * 1000;
   while (!shutdown.aborted)
   {
@@ -122,6 +137,9 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
       settings,
       {
         fetchPage: (address) => fetchPublic(address, pageLimits, {}, systemDependencies),
+        renderPage: browser === null
+          ? null
+          : (address) => pageFromBrowser((page) => browser.openPage(page, "SITE"), address),
         pause: (milliseconds) => sleep(milliseconds, undefined, { signal: shutdown }).catch(() => undefined),
         now: () => Date.now(),
         stopped: () => shutdown.aborted,

@@ -43,6 +43,10 @@ class FakeWeb
   public stop = false;
   /** Something to do when a page is asked for, before it is given: a second pass that comes in meanwhile. */
   public onFetch: (address: string) => Promise<void> = () => Promise.resolve();
+  /** The pages the Web Browser draws, when the test turns it on; the addresses it was asked for are kept. */
+  public browser = false;
+  public readonly drawn = new Map<string, string>();
+  public readonly rendered: string[] = [];
 
   public dependencies(): CrawlDependencies
   {
@@ -69,6 +73,26 @@ class FakeWeb
         };
         return result;
       },
+      renderPage: this.browser
+        ? (address) =>
+        {
+          this.rendered.push(address);
+          const html = this.drawn.get(address);
+          if (html === undefined)
+          {
+            return Promise.reject(new FetchRefusedError("NETWORK", "The browser has no page"));
+          }
+          const result: PublicFetchResult = {
+            status: "OK",
+            finalUrl: address,
+            contentType: "text/html; charset=utf-8",
+            body: Buffer.from(html),
+            etag: null,
+            lastModified: null,
+          };
+          return Promise.resolve(result);
+        }
+        : null,
       pause: (milliseconds) =>
       {
         this.pauses.push(milliseconds);
@@ -196,6 +220,7 @@ interface DocumentRow
 
 interface SourceRow
 {
+  readonly needsBrowser: boolean;
   readonly lastError: string | null;
   readonly lastCheckedAt: Date | null;
   readonly nextCheckAt: Date;
@@ -279,7 +304,7 @@ async function documentsOf(sourceId: string): Promise<readonly DocumentRow[]>
 async function sourceOf(sourceId: string): Promise<SourceRow>
 {
   const rows = await owner.query<SourceRow>(
-    `SELECT last_error AS "lastError", last_checked_at AS "lastCheckedAt", next_check_at AS "nextCheckAt" FROM source WHERE id = $1`,
+    `SELECT last_error AS "lastError", last_checked_at AS "lastCheckedAt", next_check_at AS "nextCheckAt", needs_browser AS "needsBrowser" FROM source WHERE id = $1`,
     [sourceId],
   );
   const row = rows.rows[0];
@@ -879,4 +904,72 @@ it("takes one file at a time for a tenant, with a pause after each, so that a fi
   expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 0 });
   expect(files.converted).toHaveLength(2);
   expect(web.pauses).toEqual([10_000, 10_000]);
+});
+
+/** What a page draws by script: a heading and enough text that it is not almost empty. */
+function drawnPage(title: string, links: readonly string[]): string
+{
+  const menu = links.map((link) => `<a href="${link}">${link}</a>`).join(" ");
+  const text =
+    "A prefeitura atende o publico de segunda a sexta, das oito as dezessete horas, na sede da cidade. "
+      .repeat(3);
+  return `<html><head><title>${title}</title></head><body><nav>${menu}</nav><main><h1>${title}</h1><p>${text}</p></main></body></html>`;
+}
+
+const emptyShell = (links: readonly string[]): FakePage => ({
+  html: `<html><head><title>Loading</title></head><body><nav>${
+    links.map((link) => `<a href="${link}">${link}</a>`).join(" ")
+  }</nav><div id="app"></div></body></html>`,
+});
+
+it("draws with the Web Browser a page that comes almost empty, marks the site, and reads its next pages straight from the browser", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  web.browser = true;
+  web.pages.set(home, emptyShell(["/horarios"]));
+  web.drawn.set(home, drawnPage("Inicio", ["/horarios"]));
+  web.drawn.set("https://exemplo.test/horarios", drawnPage("Horarios", ["/"]));
+  const failures: unknown[] = [];
+  const result = await pass(web, failures);
+  expect(failures).toEqual([]);
+  expect(result).toMatchObject({ sources: 1, pages: 2, failed: 0 });
+  // The start page was read the simple way first; once the browser gave more, the site is marked and goes straight to it.
+  expect(web.fetched).toEqual([home]);
+  expect(web.rendered).toEqual([home, "https://exemplo.test/horarios"]);
+  expect((await sourceOf(sourceId)).needsBrowser).toBe(true);
+  expect((await documentsOf(sourceId)).map((row) => row.address)).toContain("https://exemplo.test/horarios");
+  // The next check of a marked site does not read the simple way at all.
+  const again = new FakeWeb();
+  again.browser = true;
+  again.drawn.set(home, drawnPage("Inicio", ["/horarios"]));
+  again.drawn.set("https://exemplo.test/horarios", drawnPage("Horarios", ["/"]));
+  again.time = web.time + 7200 * 1000;
+  await pass(again, failures);
+  expect(again.fetched).toEqual([]);
+  expect(again.rendered).toEqual([home, "https://exemplo.test/horarios"]);
+});
+
+it("does not mark a site whose page is empty for the browser too, or whose browser could not be reached, and reads without a browser as before", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  web.browser = true;
+  web.pages.set(home, emptyShell([]));
+  web.drawn.set(home, emptyShell([]).html ?? "");
+  await pass(web);
+  expect((await sourceOf(sourceId)).needsBrowser).toBe(false);
+  expect(await store.listProblems(scope)).toHaveLength(1);
+  // The browser is down: the page stays a problem, the site is not marked, and nothing throws.
+  const down = new FakeWeb();
+  down.browser = true;
+  down.pages.set(home, emptyShell([]));
+  down.time = web.time + 7200 * 1000;
+  const failures: unknown[] = [];
+  await pass(down, failures);
+  expect(failures).toEqual([]);
+  expect(down.rendered).toEqual([home]);
+  expect((await sourceOf(sourceId)).needsBrowser).toBe(false);
 });

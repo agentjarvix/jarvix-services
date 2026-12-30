@@ -1,3 +1,4 @@
+import type { SourceLanguage } from "../../domain/entities/passage.ts";
 import type {
   IKnowledgeRepository,
   KnowledgeScope,
@@ -11,7 +12,12 @@ import {
   type SiteScope,
 } from "../../domain/services/site-addresses.ts";
 import { decodeHtml } from "../../infrastructure/web/html-decoder.ts";
-import { footerVersion, pageVersion, readPage } from "../../infrastructure/web/html-page-reader.ts";
+import {
+  footerVersion,
+  pageVersion,
+  type ReadPage,
+  readPage,
+} from "../../infrastructure/web/html-page-reader.ts";
 import { FetchRefusedError, type PublicFetchResult } from "../../infrastructure/web/public-fetcher.ts";
 
 /** How far one check of a site goes, so that a big or endless site is read little by little and never all at once. */
@@ -28,6 +34,11 @@ export interface CrawlLimits
 export interface CrawlDependencies
 {
   readonly fetchPage: (address: string) => Promise<PublicFetchResult>;
+  /**
+   * The page as the Web Browser draws it, for a site that comes almost empty the simple way; null when this process
+   * has no browser, and then every page is read the simple way.
+   */
+  readonly renderPage: ((address: string) => Promise<PublicFetchResult>) | null;
   readonly pause: (milliseconds: number) => Promise<void>;
   readonly now: () => number;
   readonly stopped: () => boolean;
@@ -53,6 +64,14 @@ export interface CrawlOutcome
 
 const htmlTypes = /html/iu;
 
+/** A page whose passages hold fewer characters than this came almost empty: its content is drawn by script. */
+export const sparsePageCharacters = 200;
+
+function charactersOf(read: ReadPage): number
+{
+  return read.passages.reduce((total, passage) => total + passage.text.length, 0);
+}
+
 /** The site answered that the page does not exist any more. */
 function isGone(error: unknown): boolean
 {
@@ -64,6 +83,25 @@ function failureReason(error: unknown): string
   if (error instanceof FetchRefusedError) return error.message;
   if (error instanceof RangeError) return "The page is too deeply nested to be read";
   return "The page could not be read";
+}
+
+/** What the browser draws at an address, read; null when the browser could not give it. A failure here is never the page's. */
+async function drawnRead(
+  render: (address: string) => Promise<PublicFetchResult>,
+  address: string,
+  language: SourceLanguage,
+): Promise<ReadPage | null>
+{
+  try
+  {
+    const drawn = await render(address);
+    if (drawn.status !== "OK") return null;
+    return readPage(decodeHtml(drawn.body, drawn.contentType), language);
+  }
+  catch
+  {
+    return null;
+  }
 }
 
 /** The knowledge a check reads and writes. */
@@ -96,10 +134,17 @@ export async function crawlSite(
     await knowledge.recordProblem(scope, source.id, address, reason);
   };
 
+  // A site that needed the browser once goes straight to it; one that has not is read the simple way.
+  let usingBrowser = source.needsBrowser && dependencies.renderPage !== null;
+  const load = (address: string): Promise<PublicFetchResult> =>
+    usingBrowser && dependencies.renderPage !== null
+      ? dependencies.renderPage(address)
+      : dependencies.fetchPage(address);
+
   let first: PublicFetchResult;
   try
   {
-    first = await dependencies.fetchPage(source.address);
+    first = await load(source.address);
   }
   catch (error)
   {
@@ -171,7 +216,7 @@ export async function crawlSite(
       await dependencies.pause(limits.pauseMs);
       try
       {
-        result = await dependencies.fetchPage(address);
+        result = await load(address);
       }
       catch (failure)
       {
@@ -199,7 +244,19 @@ export async function crawlSite(
     if (result.contentType !== null && !htmlTypes.test(result.contentType)) continue;
     try
     {
-      const read = readPage(decodeHtml(result.body, result.contentType), source.language);
+      let read = readPage(decodeHtml(result.body, result.contentType), source.language);
+      if (!usingBrowser && dependencies.renderPage !== null && charactersOf(read) < sparsePageCharacters)
+      {
+        // Almost empty the simple way: the browser draws it. The site is marked only when the browser gave more, so that
+        // a page that is empty by itself does not send its whole site to the browser.
+        const drawn = await drawnRead(dependencies.renderPage, result.finalUrl, source.language);
+        if (drawn !== null && charactersOf(drawn) > charactersOf(read))
+        {
+          read = drawn;
+          usingBrowser = true;
+          await knowledge.markNeedsBrowser(scope, source.id);
+        }
+      }
       const version = pageVersion(source.id, kept, read);
       if (version === null)
       {

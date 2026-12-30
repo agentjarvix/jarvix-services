@@ -79,6 +79,7 @@ export interface Source {
   language: string;
   lastCheckedAt: Timestamp | null;
   lastError: string | null;
+  needsBrowser: Generated<boolean>;
   nextCheckAt: Generated<Timestamp>;
   removedAt: Timestamp | null;
   saidById: string | null;

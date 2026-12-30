@@ -80,6 +80,7 @@ interface ClaimedRow
   readonly address: string;
   readonly language: string;
   readonly checkIntervalSeconds: number;
+  readonly needsBrowser: boolean;
 }
 
 /** The columns of an unanswered question that name the passages that disagreed. */
@@ -475,7 +476,8 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         )
         UPDATE source SET next_check_at = ${at.toISOString()}::timestamptz + make_interval(secs => ${leaseSeconds})
         FROM due WHERE source.id = due.id
-        RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds`
+        RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds,
+          source.needs_browser`
         .execute(
           transaction,
         );
@@ -485,6 +487,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         address: row.address,
         language: sourceLanguageOf(row.language),
         checkIntervalSeconds: row.checkIntervalSeconds,
+        needsBrowser: row.needsBrowser,
       }));
     });
   }
@@ -551,6 +554,16 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         .where("address", "not in", seen.length === 0 ? [keep] : seen)
         .executeTakeFirst();
       return Number(gone.numUpdatedRows);
+    });
+  }
+
+  public markNeedsBrowser(scope: KnowledgeScope, sourceId: string): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await transaction.updateTable("source").set({ needsBrowser: true })
+        .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+        .where("id", "=", sourceId).execute();
     });
   }
 
