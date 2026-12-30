@@ -655,13 +655,29 @@ export class PostgreSqlReminders implements IReminderRepository
     });
   }
 
-  noticesDue(scope: ReminderScope, now: string, limit: number): Promise<readonly ReminderNotice[]>
+  noticesDue(
+    scope: ReminderScope,
+    now: string,
+    limit: number,
+    leaseSeconds: number,
+  ): Promise<readonly ReminderNotice[]>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<ReminderNotice>`SELECT id, body, attempts FROM reminder_notice
-        WHERE delivered_at IS NULL AND next_attempt_at <= ${now}::timestamptz
-        ORDER BY next_attempt_at, id LIMIT ${limit}`.execute(transaction);
+      // Taken and moved ahead in one statement: a second sweep skips what the first holds, and finds it again only when
+      // the lease ends. The order is that of the time each was due.
+      const { rows } = await sql<ReminderNotice>`WITH due AS (
+          SELECT id, next_attempt_at AS was FROM reminder_notice
+          WHERE delivered_at IS NULL AND next_attempt_at <= ${now}::timestamptz
+          ORDER BY next_attempt_at, id LIMIT ${limit}
+          FOR UPDATE SKIP LOCKED
+        ), claimed AS (
+          UPDATE reminder_notice
+          SET next_attempt_at = ${now}::timestamptz + make_interval(secs => ${leaseSeconds})
+          FROM due WHERE reminder_notice.id = due.id
+          RETURNING reminder_notice.id, reminder_notice.body, reminder_notice.attempts, due.was
+        )
+        SELECT id, body, attempts FROM claimed ORDER BY was, id`.execute(transaction);
       return rows;
     });
   }

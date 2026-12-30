@@ -53,6 +53,17 @@ export async function deliverReminderEvent(
   };
 }
 
+/** The longest one send takes: the webhook gives up after this, as the SDK sets it. */
+const longestSendSeconds = 15;
+/** Time on top of the sends for the marks and the database, so that a slow batch does not lose its lease. */
+const leaseMarginSeconds = 60;
+
+/** How long a sweep holds the notices it claimed: enough to send every one of them, each as slow as it may be. */
+export function noticeLeaseSeconds(limit: number): number
+{
+  return limit * longestSendSeconds + leaseMarginSeconds;
+}
+
 /** One attempt at a kept notice; `deliverReminderEvent` to a target is the real one. */
 export type ReminderNoticeSender = (notice: ReminderNotice, now: Date) => Promise<ReminderNoticeAttempt>;
 
@@ -69,7 +80,7 @@ export async function sendDueNotices(
   defaultZone: string,
 ): Promise<number>
 {
-  const due = await reminders.noticesDue(scope, now.toISOString(), limit);
+  const due = await reminders.noticesDue(scope, now.toISOString(), limit, noticeLeaseSeconds(limit));
   for (const notice of due)
   {
     const attempt = await send(notice, now);

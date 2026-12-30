@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import type { ReminderNoticeSender } from "../src/application/notices/reminder-notice-delivery.ts";
+import {
+  noticeLeaseSeconds,
+  type ReminderNoticeSender,
+} from "../src/application/notices/reminder-notice-delivery.ts";
 import { sweepDueReminders } from "../src/application/notices/reminder-sweep.ts";
 import { InMemoryReminders } from "./support/in-memory-reminders.ts";
 
@@ -53,4 +56,11 @@ it("keeps the notices of an application with no target undelivered, reports its 
   expect(reported).toEqual(["app-without/t-1"]);
   // Nothing was attempted, so nothing was marked as tried: the notice is still due, with no attempt counted.
   expect(reminders.attempted).toEqual(["t-1:event-1"]);
+});
+
+it("holds the notices it claims for as long as sending all of them may take, each as slow as a send may be", () =>
+{
+  // A send gives up after 15 seconds; the whole batch is claimed at once, so the lease is for the whole batch.
+  expect(noticeLeaseSeconds(100)).toBeGreaterThanOrEqual(100 * 15);
+  expect(noticeLeaseSeconds(1)).toBeGreaterThan(15);
 });

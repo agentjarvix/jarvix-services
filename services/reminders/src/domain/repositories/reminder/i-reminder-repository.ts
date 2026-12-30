@@ -231,8 +231,17 @@ export interface IReminderRepository
    * the same transaction, so a restart neither loses nor repeats it. How many alerts it notified.
    */
   sweep(scope: ReminderScope, now: string, limit: number): Promise<number>;
-  /** The notices of the scope that are to be sent at `now`. */
-  noticesDue(scope: ReminderScope, now: string, limit: number): Promise<readonly ReminderNotice[]>;
+  /**
+   * Claims up to `limit` notices of the scope that are to be sent at `now`: each one taken is put `leaseSeconds` ahead,
+   * so that no other sweep takes it while this one sends. The lease has to cover sending everything claimed at once; a
+   * sweep that dies leaves its notices to come back when the lease ends.
+   */
+  noticesDue(
+    scope: ReminderScope,
+    now: string,
+    limit: number,
+    leaseSeconds: number,
+  ): Promise<readonly ReminderNotice[]>;
   /**
    * What an attempt to send a notice came to: delivered, or when to try again, none once the attempts are over. The
    * notice of a daily summary that was delivered, or whose attempts are over, moves that summary to its next day, from
