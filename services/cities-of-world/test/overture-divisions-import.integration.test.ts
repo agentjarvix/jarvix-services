@@ -1,12 +1,11 @@
-import { Mastra } from "@mastra/core/mastra";
-import { PostgresStoreVNext } from "@mastra/pg";
+import { withPostgreSqlOwnership } from "@agentjarvix/sdk/ownership";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
 import { expect, it } from "vitest";
 import { startDatabaseEnvironment } from "../persistence/postgresql/support/database-environment.ts";
-import { createOvertureDivisionsWorkflow } from "../src/application/overture/overture-divisions-workflow.ts";
-import { createOvertureDivisionsScheduleWorkflow } from "../src/infrastructure/mastra/overture-divisions-schedule-workflow.ts";
+import { loadLatestDivisions } from "../src/application/overture/load-latest-divisions.ts";
+import type { OvertureDivisionsOperations } from "../src/application/overture/overture-divisions-contract.ts";
 import { loadOvertureDivisions } from "../src/infrastructure/overture/load-overture-divisions.ts";
 import { OvertureDivisionsSource } from "../src/infrastructure/overture/overture-divisions-source.ts";
 import { captureOvertureIbgeBridge } from "../src/infrastructure/overture/overture-ibge-bridge.ts";
@@ -163,17 +162,9 @@ it.each([
     plugins: [new CamelCasePlugin()],
   });
   const ownershipPool = new pg.Pool({ connectionString: environment.connectionUrl("cities_owner") });
-  const loaderUrl = environment.connectionUrl("cities_loader_login");
-  const storage = new PostgresStoreVNext({
-    id: "divisions-test",
-    schemaName: "services_cities",
-    disableInit: true,
-    connectionString: loaderUrl,
-    observability: { connectionString: loaderUrl, schemaName: "services_cities" },
-  });
   const regions = new PostgreSqlRegions(database);
   let wikidataQueries = 0;
-  const workflow = createOvertureDivisionsWorkflow({
+  const operations: OvertureDivisionsOperations = {
     publish: (input, signal) => loadOvertureDivisions(regions, source, input.release, input.bridge, signal),
     captureBridge: (signal) =>
       captureOvertureIbgeBridge(
@@ -215,22 +206,24 @@ it.each([
           }))));
         },
       ),
-  });
-  const schedule = createOvertureDivisionsScheduleWorkflow(
-    workflow,
-    regions,
-    source,
-    ownershipPool,
-    () => true,
-    new AbortController().signal,
-  );
-  const mastra = new Mastra({
-    storage,
-    workflows: { [workflow.id]: workflow, [schedule.id]: schedule },
-    workers: false,
-    recovery: { workflows: "off" },
-  });
-  const tick = async () => (await schedule.createRun()).start({ inputData: {} });
+  };
+  /** One run of the daily job: it ends, and says whether it succeeded; two at once do not both load. */
+  const tick = async (): Promise<"success" | "failed" | "busy"> =>
+  {
+    const outcome = await withPostgreSqlOwnership(
+      ownershipPool,
+      ["cities-of-world", "overture-divisions"],
+      (signal) =>
+        loadLatestDivisions({
+          ...operations,
+          releases: (releasesSignal) =>
+            source.releases("https://stac.overturemaps.org/catalog.json", releasesSignal),
+          publishedRelease: () => regions.readOvertureRelease(),
+        }, signal),
+    ).then((result) => result, () => null);
+    if (outcome === null) return "failed";
+    return outcome.status === "busy" ? "busy" : "success";
+  };
   try
   {
     const country = await database.insertInto("region").values({ name: "Brasil", kind: "COUNTRY" })
@@ -263,7 +256,7 @@ it.each([
     const otherCity = await database.selectFrom("region").select("id")
       .where("municipalityCode", "=", "4113700").executeTakeFirstOrThrow();
     const previousOtherCity = await regions.read(otherCity.id);
-    expect((await tick()).status).toBe("failed");
+    expect(await tick()).toBe("failed");
     expect(wikidataQueries).toBe(1);
     expect(await regions.readOvertureRelease()).toBe(previousRelease);
     expect(await regions.read(before.id)).toMatchObject({
@@ -272,9 +265,40 @@ it.each([
     });
 
     areaAvailable = true;
-    const retries = await Promise.all([tick(), tick()]);
-    expect(retries.map((retry) => retry.status)).toEqual(["success", "success"]);
-    expect(wikidataQueries).toBe(1);
+    // Nothing of the failed load is kept: the next one starts from the latest release and captures the bridge again.
+    expect(await tick()).toBe("success");
+    expect(wikidataQueries).toBe(2);
+    // A load that finds another one running answers busy at once and changes nothing.
+    let letGo: () => void = () => undefined;
+    const held = new Promise<void>((resolve) =>
+    {
+      letGo = resolve;
+    });
+    let begin: () => void = () => undefined;
+    const started = new Promise<void>((resolve) =>
+    {
+      begin = resolve;
+    });
+    const holder = withPostgreSqlOwnership(
+      ownershipPool,
+      ["cities-of-world", "overture-divisions"],
+      async () =>
+      {
+        begin();
+        await held;
+      },
+    );
+    await started;
+    const releaseBefore = await regions.readOvertureRelease();
+    expect(await tick()).toBe("busy");
+    expect(await regions.readOvertureRelease()).toBe(releaseBefore);
+    letGo();
+    await holder;
+    // Two loads at once: the one that finds the other running does nothing, and the one that finds the release
+    // published does nothing either.
+    const later = await Promise.all([tick(), tick()]);
+    expect(later.every((outcome) => outcome === "success" || outcome === "busy")).toBe(true);
+    expect(wikidataQueries).toBe(2);
     const selectLoadedCities = () =>
       database.selectFrom("region").selectAll().where("overture", "is not", null)
         .where("deletedAt", "is", null).orderBy("name").execute();
@@ -304,8 +328,8 @@ it.each([
       expect(await regions.readOvertureBoundary(before.id)).toMatchObject({ divisionId: "foz", release });
       expect((await regions.read(otherCity.id))?.deletedAt).toBeTruthy();
     }
-    expect((await tick()).status).toBe("success");
-    expect(wikidataQueries).toBe(1);
+    expect(await tick()).toBe("success");
+    expect(wikidataQueries).toBe(2);
     expect(await selectLoadedCities()).toEqual(first);
     expect(await regions.readOvertureRelease()).toBe(release);
     expect(
@@ -325,7 +349,6 @@ it.each([
   }
   finally
   {
-    await mastra.shutdown();
     await Promise.all([ownershipPool.end(), database.destroy()]);
     await environment.stop();
   }

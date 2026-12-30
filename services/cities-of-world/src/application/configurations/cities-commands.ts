@@ -1,9 +1,7 @@
-import { Mastra } from "@mastra/core/mastra";
-import { PostgresStoreVNext } from "@mastra/pg";
+import { withPostgreSqlOwnership } from "@agentjarvix/sdk/ownership";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
 import pino from "pino";
-import { createOvertureDivisionsScheduleWorkflow } from "../../infrastructure/mastra/overture-divisions-schedule-workflow.ts";
 import { createCitiesDoor } from "../../infrastructure/mcp/cities-door.ts";
 import {
   type CitiesMcpDependencies,
@@ -16,12 +14,12 @@ import { captureOvertureIbgeBridge } from "../../infrastructure/overture/overtur
 import { PostgreSqlCityBatches } from "../../infrastructure/postgresql/catalog/postgresql-city-batches.ts";
 import { PostgreSqlRegions } from "../../infrastructure/postgresql/catalog/postgresql-regions.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
-import { createOvertureDivisionsWorkflow } from "../overture/overture-divisions-workflow.ts";
+import { loadLatestDivisions } from "../overture/load-latest-divisions.ts";
 
-interface SchemaRow
-{
-  readonly schema: string | null;
-}
+/** Where Overture lists the releases of its data. */
+const overtureCatalogUrl = "https://stac.overturemaps.org/catalog.json";
+/** What the one running load is called to the lock that keeps two from running. */
+const overtureDivisionsLoadId = "overture-divisions";
 
 function requiredVariable(name: string): string
 {
@@ -109,11 +107,14 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
 }
 
 /**
- * Loads Overture's Divisions every day, as a process of its own: it holds a login that writes the regions and
- * Mastra's runs, while the process that answers lookups holds only a reader. It runs until it is stopped.
+ * Loads Overture's Divisions once, as a process of its own, and ends: a daily CronJob starts it. It holds a login that
+ * writes the regions, while the process that answers lookups holds only a reader. Only one load runs at a time, across
+ * every process, and a load that finds another one running does nothing. A failed load ends with an error, so that the
+ * job shows it failed, and the next day's load starts again from the latest release.
  */
 export async function runLoad(shutdown: AbortSignal): Promise<void>
 {
+  const logger = pino({ name: "cities-of-world", level: optionalVariable("LOG_LEVEL") ?? "info" });
   const connectionString = requiredVariable("CITIES_LOADER_DATABASE_URL");
   const pool = new pg.Pool({ connectionString });
   const ownershipPool = new pg.Pool({ connectionString });
@@ -121,51 +122,45 @@ export async function runLoad(shutdown: AbortSignal): Promise<void>
     dialect: new PostgresDialect({ pool }),
     plugins: [new CamelCasePlugin()],
   });
-  // The login's search_path names the service schema, and Mastra keeps its tables there beside the service's own.
-  const databaseSchema = (await pool.query<SchemaRow>("SELECT current_schema() AS schema")).rows[0]?.schema;
-  if (databaseSchema === undefined || databaseSchema === null)
-  {
-    throw new Error("The loader login has no schema");
-  }
-  const storage = new PostgresStoreVNext({
-    id: "cities-of-world",
-    schemaName: databaseSchema,
-    disableInit: true,
-    connectionString,
-    observability: { connectionString, schemaName: databaseSchema },
-  });
   const regions = new PostgreSqlRegions(database);
   const source = new OvertureDivisionsSource();
-  const workflow = createOvertureDivisionsWorkflow({
-    captureBridge: (signal) => captureOvertureIbgeBridge(signal),
-    publish: (input, signal) => loadOvertureDivisions(regions, source, input.release, input.bridge, signal),
-  });
-  const schedule = createOvertureDivisionsScheduleWorkflow(
-    workflow,
-    regions,
-    source,
-    ownershipPool,
-    () => !shutdown.aborted,
-    shutdown,
-  );
-  const mastra = new Mastra({
-    storage,
-    workflows: { [workflow.id]: workflow, [schedule.id]: schedule },
-    recovery: { workflows: "off" },
-    notifications: { dispatch: { enabled: false } },
-  });
   try
   {
-    await mastra.startWorkers();
-    await new Promise<void>((resolve) =>
+    const owned = await withPostgreSqlOwnership(
+      ownershipPool,
+      ["cities-of-world", overtureDivisionsLoadId],
+      async (ownershipSignal) =>
+      {
+        const signal = AbortSignal.any([ownershipSignal, shutdown]);
+        return loadLatestDivisions({
+          releases: (releasesSignal) => source.releases(overtureCatalogUrl, releasesSignal),
+          publishedRelease: () => regions.readOvertureRelease(),
+          captureBridge: (bridgeSignal) => captureOvertureIbgeBridge(bridgeSignal),
+          publish: (input, publishSignal) =>
+            loadOvertureDivisions(regions, source, input.release, input.bridge, publishSignal),
+        }, signal);
+      },
+    );
+    if (owned.status === "busy")
     {
-      if (shutdown.aborted) resolve();
-      shutdown.addEventListener("abort", () => resolve(), { once: true });
-    });
+      logger.info("another load is running");
+      return;
+    }
+    const ran = owned.value;
+    if (ran.status === "CURRENT")
+    {
+      logger.info({ release: ran.release }, "the catalog holds the latest release");
+    }
+    else
+    {
+      logger.info(
+        { release: ran.release, loaded: ran.result.loaded, conflicts: ran.result.conflicts.length },
+        "release loaded",
+      );
+    }
   }
   finally
   {
-    await mastra.shutdown();
     await Promise.all([ownershipPool.end(), database.destroy()]);
   }
 }

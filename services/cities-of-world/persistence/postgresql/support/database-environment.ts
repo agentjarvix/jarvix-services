@@ -28,12 +28,6 @@ export interface DatabaseEnvironment
   stop(): Promise<void>;
 }
 
-export interface EmptyDatabase
-{
-  readonly url: string;
-  stop(): Promise<void>;
-}
-
 interface TestRolePasswords
 {
   readonly cities: string;
@@ -233,26 +227,6 @@ async function sweepStaleDatabases(admin: pg.Client): Promise<void>
       await admin.query(`DROP DATABASE IF EXISTS "${datname}" WITH (FORCE)`);
     }
   }
-}
-
-/** An empty database on the server the run shares, for what a library creates by itself; the URL is an administrator's. */
-export async function startEmptyDatabase(): Promise<EmptyDatabase>
-{
-  const administrator = administratorUrl();
-  const database = `${fileDatabasePrefix}${String(Math.floor(Date.now() / 1000))}_${
-    randomBytes(4).toString("hex")
-  }`;
-  const command = async (sql: string): Promise<void> =>
-  {
-    const admin = new pg.Client({ connectionString: databaseUrl(administrator, "postgres").href });
-    await admin.connect();
-    await admin.query(sql).finally(() => admin.end());
-  };
-  await command(`CREATE DATABASE "${database}"`);
-  return {
-    url: databaseUrl(administrator, database).href,
-    stop: () => command(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`),
-  };
 }
 
 /**

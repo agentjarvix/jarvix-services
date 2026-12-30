@@ -14,14 +14,8 @@ export const OvertureIbgeBridgeSchema = OvertureBridgeInputsSchema.extend({
 });
 export type OvertureIbgeBridge = z.infer<typeof OvertureIbgeBridgeSchema>;
 
-export const overtureDivisionsWorkflowId = "overture-divisions";
-export const pinOvertureBridgeStepId = "pin-municipality-bridge";
-export const publishOvertureDivisionsStepId = "publish-divisions-release";
-
-export const OvertureDivisionReleaseSchema = z.strictObject({
+export const OverturePinnedReleaseSchema = z.strictObject({
   release: z.string().regex(/^\d{4}-\d{2}-\d{2}\.\d+$/u),
-});
-export const OverturePinnedReleaseSchema = OvertureDivisionReleaseSchema.extend({
   bridge: OvertureIbgeBridgeSchema,
 });
 export const OverturePublicationResultSchema = z.strictObject({

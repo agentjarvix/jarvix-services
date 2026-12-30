@@ -7,7 +7,7 @@ the lookups by name, border and point. It has its own data, tests, version and d
 
 | Command | What it does |
 |---|---|
-| `load` | The daily load of Overture's Divisions release into the catalog. |
+| `load --once` | Loads the latest Overture Divisions release into the catalog, once, and ends. A daily job runs it. |
 | `serve` | The MCP server, behind the check of each call's access: `find_city` for the model at `/mcp`, and the batch reads for the applications at `/mcp/application` (`classify_points`, `read_boundaries`, `read_neighboring_cities`). |
 
 ## Run
@@ -19,7 +19,7 @@ pnpm install                                  # at the root of the repository
 docker build -f services/cities-of-world/persistence/postgresql/Dockerfile \
   -t cities-migrate services/cities-of-world/persistence/postgresql   # the migrations; run it against your database
 cd services/cities-of-world
-pnpm start load                               # once, to fill the catalog; then: pnpm start serve
+pnpm start load --once                        # loads the latest release and ends; then: pnpm start serve
 ```
 
 The variables are the `Cities of the world` block of [`.env.example`](../../.env.example): `CITIES_DATABASE_URL` for
