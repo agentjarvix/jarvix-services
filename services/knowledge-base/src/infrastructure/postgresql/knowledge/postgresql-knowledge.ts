@@ -22,6 +22,7 @@ import type {
   UnansweredKind,
   UnansweredQuestionSummary,
   UnansweredToRecord,
+  UploadToAdd,
   UsedPassage,
   VersionToSave,
 } from "../../../domain/repositories/i-knowledge-repository.ts";
@@ -156,6 +157,7 @@ interface ClaimedRow
   readonly language: string;
   readonly checkIntervalSeconds: number;
   readonly needsBrowser: boolean;
+  readonly uploadLink: string | null;
 }
 
 /** The columns of an unanswered question that name the passages that disagreed. */
@@ -430,6 +432,20 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
+  public addUpload(scope: KnowledgeScope, upload: UploadToAdd): Promise<string>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const inserted = await transaction.insertInto("source").values({
+        kind: "FILE",
+        address: upload.name,
+        language: upload.language,
+        uploadLink: upload.link,
+      }).returning("id").executeTakeFirstOrThrow();
+      return inserted.id;
+    });
+  }
+
   public addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>
   {
     return inScope(this.database, scope, (transaction) => insertSource(transaction, source));
@@ -480,7 +496,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         address: row.address,
         language: sourceLanguageOf(row.language),
         checkIntervalSeconds: row.checkIntervalSeconds,
-        nextCheckAt: new Date(row.nextCheckAt).toISOString(),
+        nextCheckAt: row.nextCheckAt === null ? null : new Date(row.nextCheckAt).toISOString(),
         lastCheckedAt: row.lastCheckedAt === null ? null : new Date(row.lastCheckedAt).toISOString(),
         lastError: row.lastError,
         removed: row.removedAt !== null,
@@ -502,8 +518,10 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
+      // A file the person sent and that was read has no address to read again: it has no next check.
       const result = await transaction.updateTable("source").set({ nextCheckAt: sql`now()` })
-        .where("id", "=", sourceId).where("removedAt", "is", null).executeTakeFirst();
+        .where("id", "=", sourceId).where("removedAt", "is", null).where("nextCheckAt", "is not", null)
+        .executeTakeFirst();
       return result.numUpdatedRows > 0n;
     });
   }
@@ -669,7 +687,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         UPDATE source SET next_check_at = ${at.toISOString()}::timestamptz + make_interval(secs => ${leaseSeconds})
         FROM due WHERE source.id = due.id
         RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds,
-          source.needs_browser`.execute(transaction);
+          source.needs_browser, source.upload_link`.execute(transaction);
       const row = rows[0];
       if (row === undefined) return null;
       return {
@@ -679,6 +697,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         language: sourceLanguageOf(row.language),
         checkIntervalSeconds: row.checkIntervalSeconds,
         needsBrowser: row.needsBrowser,
+        uploadLink: row.uploadLink,
       };
     });
   }
@@ -705,7 +724,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         UPDATE source SET next_check_at = ${at.toISOString()}::timestamptz + make_interval(secs => ${leaseSeconds})
         FROM due WHERE source.id = due.id
         RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds,
-          source.needs_browser`
+          source.needs_browser, source.upload_link`
         .execute(
           transaction,
         );
@@ -716,6 +735,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         language: sourceLanguageOf(row.language),
         checkIntervalSeconds: row.checkIntervalSeconds,
         needsBrowser: row.needsBrowser,
+        uploadLink: row.uploadLink,
       }));
     });
   }
@@ -802,7 +822,10 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       await transaction.updateTable("source").set({
         lastCheckedAt: end.at.toISOString(),
         lastError: end.error,
-        nextCheckAt: new Date(end.at.getTime() + end.dueInSeconds * 1000).toISOString(),
+        nextCheckAt: end.dueInSeconds === null
+          ? null
+          : new Date(end.at.getTime() + end.dueInSeconds * 1000).toISOString(),
+        ...(end.clearUploadLink === true ? { uploadLink: null } : {}),
       }).where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
         .where("id", "=", sourceId).execute();
     });

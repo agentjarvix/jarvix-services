@@ -97,6 +97,7 @@ beforeAll(async () =>
     trustedClients: new Set(),
     log: () => undefined,
     knowledge: store,
+    uploadHost: null,
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

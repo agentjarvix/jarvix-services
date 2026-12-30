@@ -19,6 +19,7 @@ import {
   type PublicFetchLimits,
   systemDependencies,
 } from "../../infrastructure/web/public-fetcher.ts";
+import { fetchUpload } from "../../infrastructure/web/upload-fetch.ts";
 import { WebBrowserClient } from "../../infrastructure/web/web-browser-client.ts";
 import { checkDueSources, checkSettings } from "../sources/check-pass.ts";
 import type { FileDependencies } from "../sources/file-reader.ts";
@@ -66,6 +67,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     ),
     log: (size) => logger.info(size, "tool result"),
     knowledge: new PostgreSqlKnowledge(database),
+    uploadHost: optionalVariable("KNOWLEDGE_UPLOAD_HOST") ?? null,
   });
   await new Promise<void>((resolve) => server.listen(positiveInteger("KNOWLEDGE_PORT", 3000), resolve));
   logger.info("listening");
@@ -111,11 +113,13 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
     timeoutMs: positiveInteger("KNOWLEDGE_DOCLING_TIMEOUT_SECONDS", 300) * 1000,
     options: DoclingRequestOptionsSchema.parse({}),
   });
+  const uploadHost = optionalVariable("KNOWLEDGE_UPLOAD_HOST") ?? null;
   const files: FileDependencies = {
     fetchFile: (address) => fetchPublic(address, fileLimits, {}, systemDependencies),
     convert: docling === null
       ? null
-      : (pdf, signal, lastPage) => docling.pdfToMarkdown(pdf, signal, lastPage),
+      : (file, signal, lastPage, contentType) => docling.pdfToMarkdown(file, signal, lastPage, contentType),
+    fetchUpload: (link) => fetchUpload(link, uploadHost, fileLimits),
     signal: shutdown,
     lock: new PostgreSqlConversionLock(pool),
   };

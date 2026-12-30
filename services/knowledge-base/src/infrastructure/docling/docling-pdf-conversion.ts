@@ -82,12 +82,21 @@ export interface PdfConversion
   readonly scannedPages: readonly number[];
 }
 
+/** The name Docling is told a file has, by what the file is: it decides how to read it. */
+const fileExtensions: Readonly<Record<string, string>> = { "image/jpeg": "jpg", "image/png": "png" };
+
 export class DoclingPdfConversion
 {
   constructor(private readonly configuration: DoclingPdfConfiguration)
   {}
 
-  async pdfToMarkdown(pdf: Uint8Array, signal: AbortSignal, lastPage: number): Promise<PdfConversion>
+  /** Turns a PDF, or a photo of a page (JPEG or PNG), into Markdown; a photo is one page, read by OCR. */
+  async pdfToMarkdown(
+    pdf: Uint8Array,
+    signal: AbortSignal,
+    lastPage: number,
+    contentType: string = "application/pdf",
+  ): Promise<PdfConversion>
   {
     async function* chunks(): AsyncGenerator<Uint8Array>
     {
@@ -115,8 +124,10 @@ export class DoclingPdfConversion
         }
       }
       yield Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="document.pdf"\r\n`
-          + "Content-Type: application/pdf\r\n\r\n",
+        `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="document.${
+          fileExtensions[contentType] ?? "pdf"
+        }"\r\n`
+          + `Content-Type: ${contentType}\r\n\r\n`,
       );
       yield* chunks();
       yield Buffer.from(`\r\n--${boundary}--\r\n`);

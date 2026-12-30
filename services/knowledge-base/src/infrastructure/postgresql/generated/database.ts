@@ -80,10 +80,11 @@ export interface Source {
   lastCheckedAt: Timestamp | null;
   lastError: string | null;
   needsBrowser: Generated<boolean>;
-  nextCheckAt: Generated<Timestamp>;
+  nextCheckAt: Generated<Timestamp | null>;
   removedAt: Timestamp | null;
   saidById: string | null;
   tenantId: Generated<string>;
+  uploadLink: string | null;
 }
 
 export interface SourceProblem {

@@ -11,6 +11,8 @@ export interface ClaimedSource
   readonly checkIntervalSeconds: number;
   /** The site came almost empty the simple way once, so its pages are read with the Web Browser. */
   readonly needsBrowser: boolean;
+  /** The link a file the person sent is downloaded from, until it has been read; null for any other source. */
+  readonly uploadLink: string | null;
 }
 
 /** A source that was never read, as the first-load lane finds it: whose it is, and which kind. */
@@ -27,8 +29,10 @@ export interface CheckEnd
   readonly at: Date;
   /** Why the check did not read everything, or null when it did. */
   readonly error: string | null;
-  /** When the source is due again, in seconds from `at`. */
-  readonly dueInSeconds: number;
+  /** When the source is due again, in seconds from `at`; null when it is never checked again. */
+  readonly dueInSeconds: number | null;
+  /** The file the person sent has been read or has ended: its link is not needed any more. */
+  readonly clearUploadLink?: boolean;
 }
 
 /** What the reading of the sources needs besides saving versions: which are due, and what a check leaves behind. */

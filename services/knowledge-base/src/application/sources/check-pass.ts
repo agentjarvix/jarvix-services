@@ -151,7 +151,10 @@ export async function checkDueSources(
       await knowledge.finishCheck(scope, source.id, {
         at: new Date(dependencies.now()),
         error: outcome.error,
-        dueInSeconds: outcome.retrySoon ? retry : source.checkIntervalSeconds,
+        // A file the person sent is read once: kept or in error, it is never checked again, unless it may yet be read.
+        ...(source.uploadLink !== null && !outcome.retrySoon
+          ? { dueInSeconds: null, clearUploadLink: true }
+          : { dueInSeconds: outcome.retrySoon ? retry : source.checkIntervalSeconds }),
       });
     }
     catch (error)

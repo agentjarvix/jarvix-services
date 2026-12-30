@@ -77,6 +77,7 @@ beforeAll(async () =>
     trustedClients: new Set(),
     log: () => undefined,
     knowledge: new PostgreSqlKnowledge(database),
+    uploadHost: "files.example.test",
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -259,6 +260,50 @@ it("lists the sources, changes how often one is checked, asks for a check, and t
         arguments: { kind: "SITE", address, language: "simple" },
       });
       expect(refused.isError).toBe(true);
+    }
+  }
+  finally
+  {
+    await client.close();
+  }
+  expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources).toHaveLength(1);
+});
+
+it("adds a file the person sent only from the one host, for the tenant the call names, and never shows its link", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const link = "https://files.example.test/knowledge-uploads/abc?signature=synthetic";
+  const added = await manage(tenant, "add_upload", {
+    url: link,
+    name: "tabela de precos.pdf",
+    contentType: "application/pdf",
+    language: "portuguese",
+  }, SourceIdSchema);
+  const listed = await manage(tenant, "list_sources", {}, SourcesSchema);
+  expect(listed.sources).toMatchObject([{
+    id: added.sourceId,
+    kind: "FILE",
+    address: "tabela de precos.pdf",
+  }]);
+  expect(JSON.stringify(listed)).not.toContain("signature");
+  expect((await manage(`tenant-${randomUUID()}`, "list_sources", {}, SourcesSchema)).sources).toEqual([]);
+  const client = await connect(tenant, "/mcp/application");
+  try
+  {
+    for (
+      const refused of [
+        { url: "https://other.example.test/x", name: "a.pdf", contentType: "application/pdf" },
+        { url: "https://files.example.test.evil.test/x", name: "a.pdf", contentType: "application/pdf" },
+        { url: link, name: "", contentType: "application/pdf" },
+        { url: link, name: "a.exe", contentType: "application/x-msdownload" },
+      ]
+    )
+    {
+      const result = await client.callTool({
+        name: "add_upload",
+        arguments: { ...refused, language: "simple" },
+      });
+      expect(result.isError).toBe(true);
     }
   }
   finally

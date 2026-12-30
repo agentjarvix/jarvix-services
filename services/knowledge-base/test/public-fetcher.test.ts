@@ -11,6 +11,7 @@ import {
   type PublicFetchDependencies,
   type PublicFetchLimits,
 } from "../src/infrastructure/web/public-fetcher.ts";
+import { fetchUpload, isFromUploadHost } from "../src/infrastructure/web/upload-fetch.ts";
 
 const limits: PublicFetchLimits = { maxBytes: 1000, timeoutMs: 2000, maxRedirects: 3 };
 
@@ -117,6 +118,7 @@ afterAll(async () =>
 const zone: Readonly<Record<string, readonly string[]>> = {
   "site.test": ["127.0.0.1"],
   "other.test": ["127.0.0.1"],
+  "files.test": ["127.0.0.1"],
   "internal.test": ["10.1.2.3"],
   "loopback.test": ["127.0.0.1"],
   "mixed.test": ["93.184.216.34", "192.168.0.10"],
@@ -270,6 +272,33 @@ describe("what is read from a public site", () =>
     expect(await refusal(`http://site.test:${port}/to-metadata`, standIn())).toBe("ADDRESS");
     expect(await refusal(`http://site.test:${port}/to-private-name`, standIn())).toBe("ADDRESS");
     expect(await refusal(`http://site.test:${port}/to-ftp`, standIn())).toBe("SCHEME");
+  });
+
+  it("downloads a file the person sent only from the one host, once, with no redirect, and cut off past its size", async () =>
+  {
+    const host = "files.test";
+    expect(isFromUploadHost(`https://${host}/a`, host)).toBe(true);
+    expect(isFromUploadHost(`https://evil.${host}/a`, host)).toBe(false);
+    expect(isFromUploadHost(`https://${host}.evil.test/a`, host)).toBe(false);
+    expect(isFromUploadHost(`https://${host}/a`, null)).toBe(false);
+    const ok = await fetchUpload(`http://${host}:${port}/page`, host, limits, standIn());
+    expect(ok.status).toBe("OK");
+    // Another host: refused before anything is asked of it.
+    const before = seen.length;
+    await expect(fetchUpload(`http://site.test:${port}/page`, host, limits, standIn())).rejects.toMatchObject(
+      {
+        failure: "ADDRESS",
+      },
+    );
+    expect(seen.length).toBe(before);
+    // A redirect is not followed, even to the same host.
+    await expect(fetchUpload(`http://${host}:${port}/to-page`, host, limits, standIn())).rejects
+      .toMatchObject({
+        failure: "REDIRECTS",
+      });
+    await expect(fetchUpload(`http://${host}:${port}/big`, host, limits, standIn())).rejects.toMatchObject({
+      failure: "TOO_LARGE",
+    });
   });
 
   it("stops a redirect loop, a body that is too large, a slow site and a status that is not good", async () =>

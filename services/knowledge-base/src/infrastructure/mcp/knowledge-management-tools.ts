@@ -7,6 +7,7 @@ import {
   unansweredKinds,
   type UnansweredToRecord,
 } from "../../domain/repositories/i-knowledge-repository.ts";
+import { isFromUploadHost } from "../web/upload-fetch.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
 
 /** What the management tools need besides the caller: the store and where results are logged. */
@@ -14,14 +15,30 @@ export interface KnowledgeManagementDependencies
 {
   readonly knowledge: IKnowledgeRepository;
   readonly log: ResultLog;
+  /** The one host a file the person sent may be downloaded from; null when no uploads are set up. */
+  readonly uploadHost: string | null;
 }
 
 const LanguageSchema = z.enum(sourceLanguages).describe(
   "The language the source is written in: the search by words depends on it. simple for any other.",
 );
 
+/** What a person may send: a PDF, or a photo of a page. */
+export const uploadContentTypes = ["application/pdf", "image/jpeg", "image/png"] as const;
+
 /** A source is read from its address, so only an address of a site or file on the web is taken. */
 const WebAddressSchema = z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000);
+/** What the application says of a file the person sent: where to download it, and what it is called and is. */
+const AddUploadInputSchema = z.strictObject({
+  url: z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000).describe(
+    "The link the file is downloaded from, once. It is valid for a day.",
+  ),
+  name: z.string().trim().min(1).max(200).describe(
+    "The file's name, as the person knows it: it is how the file is shown.",
+  ),
+  contentType: z.enum(uploadContentTypes),
+  language: LanguageSchema,
+});
 const NoteTextSchema = z.string().trim().min(1).max(8000);
 const IntervalSecondsSchema = z.int().min(60).max(31_536_000);
 
@@ -55,7 +72,7 @@ const SourceSummarySchema = z.strictObject({
   address: z.string(),
   language: z.enum(sourceLanguages),
   checkIntervalSeconds: z.int(),
-  nextCheckAt: z.string(),
+  nextCheckAt: z.string().nullable(),
   lastCheckedAt: z.string().nullable(),
   lastError: z.string().nullable(),
   removed: z.boolean(),
@@ -138,7 +155,7 @@ function unansweredOf(input: z.infer<typeof RecordUnansweredInputSchema>): Unans
 export function registerKnowledgeManagementTools(
   server: McpServer,
   scope: KnowledgeScope,
-  { knowledge, log }: KnowledgeManagementDependencies,
+  { knowledge, log, uploadHost }: KnowledgeManagementDependencies,
 ): void
 {
   server.registerTool("add_source", {
@@ -157,6 +174,28 @@ export function registerKnowledgeManagementTools(
           : { checkIntervalSeconds: input.checkIntervalSeconds }),
       }),
     })));
+
+  server.registerTool("add_upload", {
+    description:
+      "Keep a file the person sent, a PDF or a photo of a page, as a source. The application gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that.",
+    inputSchema: AddUploadInputSchema,
+    outputSchema: SourceIdOutputSchema,
+  }, (input) =>
+    sized(log, "add_upload", async () =>
+    {
+      if (uploadHost === null) throw new Error("Uploads are not set up in this service");
+      if (!isFromUploadHost(input.url, uploadHost))
+      {
+        throw new Error("The link is not from the place files are sent to");
+      }
+      return {
+        sourceId: await knowledge.addUpload(scope, {
+          name: input.name,
+          link: input.url,
+          language: input.language,
+        }),
+      };
+    }));
 
   server.registerTool("add_note", {
     description:

@@ -33,6 +33,14 @@ export interface SourceToAdd
   readonly saidById?: string;
 }
 
+/** A file the person sent: it is read once from a link the application gave, and kept under its name. */
+export interface UploadToAdd
+{
+  readonly name: string;
+  readonly link: string;
+  readonly language: SourceLanguage;
+}
+
 /** The bytes a version was read from, kept so that the reading can be done again when it improves. */
 export interface OriginalToSave
 {
@@ -71,7 +79,8 @@ export interface SourceSummary
   readonly address: string;
   readonly language: SourceLanguage;
   readonly checkIntervalSeconds: number;
-  readonly nextCheckAt: string;
+  /** Null for a file sent by the person once it has been read: it is never checked again. */
+  readonly nextCheckAt: string | null;
   readonly lastCheckedAt: string | null;
   readonly lastError: string | null;
   readonly removed: boolean;
@@ -163,6 +172,8 @@ export interface IKnowledgeRepository
    */
   listDocuments(scope: KnowledgeScope, sourceId: string, cursor: string | null): Promise<DocumentList>;
   addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>;
+  /** Keeps a file the person sent as a source named by its name, to be downloaded once from its link; returns its id. */
+  addUpload(scope: KnowledgeScope, upload: UploadToAdd): Promise<string>;
   /** Keeps a note as a source of its own, answering at once; returns the id of the source. */
   addNote(scope: KnowledgeScope, note: NoteToAdd): Promise<string>;
   /** Replaces the text of a note with a new version; false when there is no such note in force. */

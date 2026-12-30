@@ -29,6 +29,8 @@ export interface KnowledgeMcpDependencies
   readonly trustedClients: ReadonlySet<string>;
   readonly log: ResultLog;
   readonly knowledge: IKnowledgeRepository;
+  /** The one host a file the person sent is downloaded from; null when uploads are not set up. */
+  readonly uploadHost: string | null;
 }
 
 /** Who is served by a path: a run's model at /mcp, the application's own client and Runtime at /mcp/application. */

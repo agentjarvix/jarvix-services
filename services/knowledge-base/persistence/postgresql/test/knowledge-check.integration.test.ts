@@ -134,9 +134,12 @@ class FakeFiles
   public readonly files = new Map<string, Buffer | number | string>();
   public readonly converted: Uint8Array[] = [];
   public readonly lastPages: number[] = [];
+  public readonly convertedTypes: string[] = [];
   public conversion: PdfConversion | Error = { markdown: "", pageCount: 0, scannedPages: [] };
   public readonly stopper = new AbortController();
   public readonly fetched: string[] = [];
+  public readonly uploads = new Map<string, Buffer | number | string>();
+  public readonly fetchedUploads: string[] = [];
   public lock: ConversionLock = freeLock;
   /** What converting a file does besides answering: a test makes it slow, to see how many run at once. */
   public onConvert: () => Promise<void> = () => Promise.resolve();
@@ -169,10 +172,32 @@ class FakeFiles
         };
         return Promise.resolve(result);
       },
+      fetchUpload: (link) =>
+      {
+        this.fetchedUploads.push(link);
+        const file = this.uploads.get(link);
+        if (file === undefined || typeof file === "number")
+        {
+          const status = file ?? 404;
+          return Promise.reject(
+            new FetchRefusedError("HTTP_STATUS", `The site answered ${String(status)}`, status),
+          );
+        }
+        if (typeof file === "string") return Promise.reject(new FetchRefusedError("NETWORK", file));
+        return Promise.resolve<PublicFetchResult>({
+          status: "OK",
+          finalUrl: link,
+          contentType: "application/octet-stream",
+          body: file,
+          etag: null,
+          lastModified: null,
+        });
+      },
       convert: configured
-        ? async (pdf, _signal, lastPage) =>
+        ? async (pdf, _signal, lastPage, contentType) =>
         {
           this.converted.push(pdf);
+          this.convertedTypes.push(contentType);
           this.lastPages.push(lastPage);
           await this.onConvert();
           if (this.conversion instanceof Error) throw this.conversion;
@@ -187,6 +212,7 @@ class FakeFiles
 
 const noFiles: FileDependencies = {
   fetchFile: () => Promise.reject(new FetchRefusedError("NETWORK", "No files in this test")),
+  fetchUpload: () => Promise.reject(new FetchRefusedError("NETWORK", "No files in this test")),
   convert: null,
   signal: new AbortController().signal,
   lock: freeLock,
@@ -242,9 +268,10 @@ interface DocumentRow
 interface SourceRow
 {
   readonly needsBrowser: boolean;
+  readonly uploadLink: string | null;
   readonly lastError: string | null;
   readonly lastCheckedAt: Date | null;
-  readonly nextCheckAt: Date;
+  readonly nextCheckAt: Date | null;
 }
 
 let environment: DatabaseEnvironment;
@@ -325,7 +352,7 @@ async function documentsOf(sourceId: string): Promise<readonly DocumentRow[]>
 async function sourceOf(sourceId: string): Promise<SourceRow>
 {
   const rows = await owner.query<SourceRow>(
-    `SELECT last_error AS "lastError", last_checked_at AS "lastCheckedAt", next_check_at AS "nextCheckAt", needs_browser AS "needsBrowser" FROM source WHERE id = $1`,
+    `SELECT last_error AS "lastError", last_checked_at AS "lastCheckedAt", next_check_at AS "nextCheckAt", needs_browser AS "needsBrowser", upload_link AS "uploadLink" FROM source WHERE id = $1`,
     [sourceId],
   );
   const row = rows.rows[0];
@@ -388,7 +415,7 @@ it("reads a site from its address, page by page with a pause, keeps the footer o
   const source = await sourceOf(sourceId);
   expect(source.lastError).toBeNull();
   expect(source.lastCheckedAt).not.toBeNull();
-  expect(source.nextCheckAt.getTime()).toBeGreaterThanOrEqual(start + 3600 * 1000);
+  expect(source.nextCheckAt?.getTime() ?? 0).toBeGreaterThanOrEqual(start + 3600 * 1000);
   expect(await store.listProblems(scope)).toEqual([]);
 });
 
@@ -504,8 +531,8 @@ it("keeps what the site said while it is down, tries again within the hour, and 
   expect(result).toMatchObject({ sources: 1, pages: 0, removed: 0 });
   const source = await sourceOf(sourceId);
   expect(source.lastError).toBe("getaddrinfo ENOTFOUND");
-  expect(source.nextCheckAt.getTime()).toBeLessThanOrEqual(down + 3600 * 1000);
-  expect(source.nextCheckAt.getTime()).toBeGreaterThan(down + 3500 * 1000);
+  expect(source.nextCheckAt?.getTime() ?? 0).toBeLessThanOrEqual(down + 3600 * 1000);
+  expect(source.nextCheckAt?.getTime() ?? 0).toBeGreaterThan(down + 3500 * 1000);
   expect((await store.search(scope, "terça a domingo", 5))[0]).toMatchObject({ version: 1 });
   expect(await store.listProblems(scope)).toMatchObject([{ address: home }]);
   web.pages.set(home, page("Início", "Bem-vindo ao museu.", ["/horarios", "/ingressos"]));
@@ -1067,6 +1094,125 @@ it("gives back a killed pass's claim when its lease ends, and its Docling lock w
   {
     await lockPool.end();
   }
+});
+
+const jpegOf = (tag: string): Buffer =>
+  Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(tag)]);
+const uploadLink = "https://files.example.test/knowledge-uploads/abc?signature=synthetic";
+
+it("reads a file the person sent once from its link, clears the link, and never checks it again", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await store.addUpload(scope, {
+    name: "tabela.pdf",
+    link: uploadLink,
+    language: "portuguese",
+  });
+  const files = new FakeFiles();
+  files.uploads.set(uploadLink, pdfOf("tabela"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  const web = new FakeWeb();
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({
+    files: 1,
+    changed: 1,
+    failed: 0,
+  });
+  expect(files.fetchedUploads).toEqual([uploadLink]);
+  expect(files.fetched).toEqual([]);
+  const source = await sourceOf(sourceId);
+  expect(source).toMatchObject({ uploadLink: null, nextCheckAt: null, lastError: null });
+  expect(source.lastCheckedAt).not.toBeNull();
+  const hits = await store.search(scope, "quanto custa o ingresso", 5);
+  expect(hits[0]).toMatchObject({ address: "tabela.pdf", scanned: false });
+  // A later pass, even a long time later, does not download it again, and a check-now does not wake it.
+  const later = new FakeWeb();
+  later.time = web.time + 90 * 86_400_000;
+  await pass(later, [], checkSettings(), files.dependencies());
+  expect(await store.checkNow(scope, sourceId)).toBe(false);
+  await pass(later, [], checkSettings(), files.dependencies());
+  expect(files.fetchedUploads).toEqual([uploadLink]);
+  expect((await store.listSources(scope))[0]).toMatchObject({
+    address: "tabela.pdf",
+    kind: "FILE",
+    nextCheckAt: null,
+  });
+});
+
+it("reads a photo with OCR and marks it scanned, to be confirmed", async () =>
+{
+  const scope = scopeOf();
+  await store.addUpload(scope, { name: "cardapio.jpg", link: uploadLink, language: "portuguese" });
+  const files = new FakeFiles();
+  files.uploads.set(uploadLink, jpegOf("photo"));
+  files.conversion = {
+    markdown: "## CARDAPIO\n\nPrato do dia custa trinta reais",
+    pageCount: 1,
+    scannedPages: [],
+  };
+  expect(await pass(new FakeWeb(), [], checkSettings(), files.dependencies())).toMatchObject({
+    files: 1,
+    failed: 0,
+  });
+  expect(files.convertedTypes).toEqual(["image/jpeg"]);
+  const hits = await store.search(scope, "prato do dia", 5);
+  expect(hits[0]).toMatchObject({ address: "cardapio.jpg", scanned: true });
+});
+
+it("ends an expired link with the error and no retry, and keeps a link that failed for a moment to try again", async () =>
+{
+  const scope = scopeOf();
+  const expired = await store.addUpload(scope, {
+    name: "velho.pdf",
+    link: uploadLink,
+    language: "portuguese",
+  });
+  const files = new FakeFiles();
+  files.uploads.set(uploadLink, 403);
+  const web = new FakeWeb();
+  await pass(web, [], checkSettings(), files.dependencies());
+  expect(await sourceOf(expired)).toMatchObject({
+    lastError: "O arquivo expirou. Envie de novo.",
+    uploadLink: null,
+    nextCheckAt: null,
+  });
+  const later = new FakeWeb();
+  later.time = web.time + 7 * 86_400_000;
+  await pass(later, [], checkSettings(), files.dependencies());
+  expect(files.fetchedUploads).toEqual([uploadLink]);
+  expect(await store.listProblems(scope)).toMatchObject([{ address: "velho.pdf" }]);
+  // A link the storage could not be reached by is kept, and tried again.
+  const other = "https://files.example.test/knowledge-uploads/def?signature=synthetic";
+  const moment = await store.addUpload(scope, { name: "novo.pdf", link: other, language: "portuguese" });
+  files.uploads.set(other, "connection reset");
+  const retry = new FakeWeb();
+  retry.time = later.time;
+  await pass(retry, [], checkSettings(), files.dependencies());
+  expect(await sourceOf(moment)).toMatchObject({ uploadLink: other });
+  expect((await sourceOf(moment)).nextCheckAt).not.toBeNull();
+  files.uploads.set(other, pdfOf("novo"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  const again = new FakeWeb();
+  again.time = later.time + 2 * 3600_000;
+  expect(await pass(again, [], checkSettings(), files.dependencies())).toMatchObject({
+    files: 1,
+    changed: 1,
+  });
+  expect(await sourceOf(moment)).toMatchObject({ uploadLink: null, nextCheckAt: null, lastError: null });
+});
+
+it("refuses what the person sent that is not a PDF or a photo, and sends the name, not the link, as the address", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await store.addUpload(scope, { name: "x.pdf", link: uploadLink, language: "portuguese" });
+  const files = new FakeFiles();
+  files.uploads.set(uploadLink, Buffer.from("<html>not a file</html>"));
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  expect(await sourceOf(sourceId)).toMatchObject({
+    lastError: "The file is not a PDF, a JPEG or a PNG",
+    uploadLink: null,
+    nextCheckAt: null,
+  });
+  expect(files.converted).toHaveLength(0);
 });
 
 /** What a page draws by script: a heading and enough text that it is not almost empty. */
