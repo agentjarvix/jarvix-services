@@ -67,9 +67,14 @@ export function noticeLeaseSeconds(limit: number): number
 /** One attempt at a kept notice; `deliverReminderEvent` to a target is the real one. */
 export type ReminderNoticeSender = (notice: ReminderNotice, now: Date) => Promise<ReminderNoticeAttempt>;
 
+/** How many notices a sweep claims at once: a sweep that dies holds only this many for the length of their lease. */
+export const noticeClaimSize = 10;
+
 /**
  * Sends the notices of a scope that are due and keeps what came of each, so a notice that failed is sent again at
- * its time even after a restart, and one that was delivered is never sent again. How many it sent.
+ * its time even after a restart, and one that was delivered is never sent again. They are claimed a few at a time, each
+ * claim with a lease for its own sends and counted from the moment it is made, so that a sweep that dies late holds
+ * little and for a short time. How many it sent.
  */
 export async function sendDueNotices(
   reminders: IReminderRepository,
@@ -78,20 +83,30 @@ export async function sendDueNotices(
   now: Date,
   limit: number,
   defaultZone: string,
+  claimSize: number = noticeClaimSize,
 ): Promise<number>
 {
-  const due = await reminders.noticesDue(scope, now.toISOString(), limit, noticeLeaseSeconds(limit));
-  for (const notice of due)
+  const started = Date.now();
+  let sent = 0;
+  while (sent < limit)
   {
-    const attempt = await send(notice, now);
-    await reminders.noticeAttempted(
-      scope,
-      notice.id,
-      attempt.delivery.failure === null,
-      now.toISOString(),
-      attempt.retryAt?.toISOString() ?? null,
-      defaultZone,
-    );
+    const take = Math.min(claimSize, limit - sent);
+    const claimedAt = new Date(now.getTime() + (Date.now() - started));
+    const due = await reminders.noticesDue(scope, claimedAt.toISOString(), take, noticeLeaseSeconds(take));
+    for (const notice of due)
+    {
+      const attempt = await send(notice, claimedAt);
+      await reminders.noticeAttempted(
+        scope,
+        notice.id,
+        attempt.delivery.failure === null,
+        claimedAt.toISOString(),
+        attempt.retryAt?.toISOString() ?? null,
+        defaultZone,
+      );
+    }
+    sent += due.length;
+    if (due.length < take) break;
   }
-  return due.length;
+  return sent;
 }

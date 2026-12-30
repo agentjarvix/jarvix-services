@@ -1854,3 +1854,42 @@ it("gives a claimed notice back after its lease when the sweep died, and counts 
   const retried = await reminders.noticesDue(own, "2999-03-02T12:12:03Z", 10, 120);
   expect(retried[0]?.attempts).toBe(1);
 });
+
+it("claims in small chunks: one sweep sends every notice, and one that dies holds only the chunk it was sending", async () =>
+{
+  const own = freshScope();
+  await keepNotices(own, 5);
+  const at = new Date("2999-03-03T12:00:00Z");
+  const sent: string[] = [];
+  const send: ReminderNoticeSender = async (notice) =>
+  {
+    await Promise.resolve();
+    sent.push(notice.id);
+    return { delivery: { failure: null, status: 200 }, retryAt: null };
+  };
+  expect(await sendDueNotices(reminders, own, send, at, 100, defaultZone, 2)).toBe(5);
+  expect(new Set(sent).size).toBe(5);
+  // A sweep that dies in its second chunk: that chunk stays claimed, and what it never claimed goes out at once.
+  const next = freshScope();
+  await keepNotices(next, 5);
+  const dying: ReminderNoticeSender = async (notice) =>
+  {
+    await Promise.resolve();
+    if (sent.length >= 7) throw new Error("the sweep died");
+    sent.push(notice.id);
+    return { delivery: { failure: null, status: 200 }, retryAt: null };
+  };
+  await expect(sendDueNotices(reminders, next, dying, at, 100, defaultZone, 2)).rejects.toThrow(
+    "the sweep died",
+  );
+  const others: string[] = [];
+  const rescue: ReminderNoticeSender = async (notice) =>
+  {
+    await Promise.resolve();
+    others.push(notice.id);
+    return { delivery: { failure: null, status: 200 }, retryAt: null };
+  };
+  expect(await sendDueNotices(reminders, next, rescue, at, 100, defaultZone, 2)).toBe(1);
+  expect(sent.length + others.length).toBe(8);
+  expect(new Set([...sent, ...others]).size).toBe(8);
+});
