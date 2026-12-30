@@ -45,6 +45,19 @@ const DocumentPageSchema = z.looseObject({
   totalPassages: z.int(),
 });
 
+const DocumentListSchema = z.looseObject({
+  documents: z.array(
+    z.looseObject({
+      document: z.string(),
+      address: z.string(),
+      title: z.string().nullable(),
+      version: z.int(),
+      characters: z.int(),
+    }),
+  ),
+  nextCursor: z.string().nullable(),
+});
+
 interface SourceRow
 {
   readonly source_id: string;
@@ -573,4 +586,88 @@ it("finishes the version it started with when a new one replaces it, saying it i
   expect(again.version).toBe(2);
   expect(again.current).toBe(true);
   expect(again.passages[0]?.text.startsWith("new")).toBe(true);
+});
+
+it("lists the documents of a source ordered by address, a hundred to a page, with title, version and size", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const scope = scopeOf(tenant);
+  const sourceId = await store.addSource(scope, {
+    kind: "SITE",
+    address: "https://example.test/",
+    language: "english",
+  });
+  const wanted: string[] = [];
+  for (let index = 0; index < 130; index += 1)
+  {
+    const address = `https://example.test/page-${String(index).padStart(3, "0")}`;
+    wanted.push(address);
+    await store.saveVersion(scope, {
+      sourceId,
+      address,
+      title: `Page ${String(index)}`,
+      textHash: `list-${String(index)}`,
+      scanned: false,
+      passages: [
+        { path: "a", parentPath: null, heading: null, text: "x".repeat(10), scanned: false },
+        { path: "b", parentPath: null, heading: null, text: "y".repeat(5), scanned: false },
+      ],
+    });
+  }
+  const first = await tool(tenant, "list_documents", { sourceId }, DocumentListSchema);
+  expect(first.documents).toHaveLength(100);
+  expect(first.nextCursor).not.toBeNull();
+  expect(first.documents[0]).toMatchObject({
+    address: wanted[0],
+    title: "Page 0",
+    version: 1,
+    characters: 15,
+  });
+  const second = await tool(
+    tenant,
+    "list_documents",
+    { sourceId, cursor: first.nextCursor ?? "" },
+    DocumentListSchema,
+  );
+  expect(second.nextCursor).toBeNull();
+  expect([...first.documents, ...second.documents].map((document) => document.address)).toEqual(wanted);
+  const read = await tool(
+    tenant,
+    "read_document",
+    { document: first.documents[0]?.document ?? "" },
+    DocumentPageSchema,
+  );
+  expect(read.passages).toHaveLength(2);
+});
+
+it("leaves out removed documents, removed sources and another tenant's source, and a cursor that is not valid", async () =>
+{
+  const mine = `tenant-${randomUUID()}`;
+  const other = `tenant-${randomUUID()}`;
+  const scope = scopeOf(mine);
+  const sourceId = await store.addSource(scope, {
+    kind: "SITE",
+    address: "https://example.test/a",
+    language: "english",
+  });
+  const saved = await store.saveVersion(scope, {
+    sourceId,
+    address: "https://example.test/a/one",
+    title: null,
+    textHash: "ld1",
+    scanned: false,
+    passages: longDocument(2, 50, "one"),
+  });
+  const listed = await tool(mine, "list_documents", { sourceId }, DocumentListSchema);
+  expect(listed.documents.map((document) => document.document)).toEqual([`d_${saved.documentId}`]);
+  expect((await tool(other, "list_documents", { sourceId }, DocumentListSchema)).documents).toEqual([]);
+  expect((await tool(mine, "list_documents", { sourceId, cursor: "nope" }, DocumentListSchema)).documents)
+    .toEqual([]);
+  expect((await tool(mine, "list_documents", { sourceId: "not-an-id" }, DocumentListSchema)).documents)
+    .toEqual([]);
+  await owner.query("UPDATE document SET removed_at = now() WHERE id = $1", [saved.documentId]);
+  expect((await tool(mine, "list_documents", { sourceId }, DocumentListSchema)).documents).toEqual([]);
+  await owner.query("UPDATE document SET removed_at = NULL WHERE id = $1", [saved.documentId]);
+  await store.removeSource(scope, sourceId);
+  expect((await tool(mine, "list_documents", { sourceId }, DocumentListSchema)).documents).toEqual([]);
 });

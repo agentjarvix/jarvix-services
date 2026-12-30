@@ -1,4 +1,10 @@
-import type { DocumentPage, PassageHit, PassageRead, SourceLanguage } from "../entities/passage.ts";
+import type {
+  DocumentList,
+  DocumentPage,
+  PassageHit,
+  PassageRead,
+  SourceLanguage,
+} from "../entities/passage.ts";
 
 /** Whom every call acts for: the application that asked and the tenant it names. Nothing outside it is visible. */
 export interface KnowledgeScope
@@ -151,6 +157,11 @@ export interface IKnowledgeRepository
    * source, and a cursor that is not valid for it.
    */
   readDocument(scope: KnowledgeScope, document: string, cursor: string | null): Promise<DocumentPage | null>;
+  /**
+   * The documents of a source that answer, ordered by address, a page at a time. Empty for a source of another tenant,
+   * a removed source, a source that does not exist and a cursor that is not valid; removed documents are left out.
+   */
+  listDocuments(scope: KnowledgeScope, sourceId: string, cursor: string | null): Promise<DocumentList>;
   addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>;
   /** Keeps a note as a source of its own, answering at once; returns the id of the source. */
   addNote(scope: KnowledgeScope, note: NoteToAdd): Promise<string>;

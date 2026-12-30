@@ -96,6 +96,24 @@ const ReadDocumentOutputSchema = z.strictObject({
   totalPassages: z.int(),
 });
 
+const ListDocumentsInputSchema = z.strictObject({
+  sourceId: z.string().trim().min(1).max(100).describe("The source, as the list of sources gave it."),
+  cursor: z.string().trim().min(1).max(3000).optional().describe(
+    "From the previous page's nextCursor; leave it out for the first page.",
+  ),
+});
+
+const ListDocumentsOutputSchema = z.strictObject({
+  documents: z.array(z.strictObject({
+    document: z.string().describe("Give it to read_document to read the document."),
+    address: z.string(),
+    title: z.string().nullable(),
+    version: z.int(),
+    characters: z.int().describe("The size of its text."),
+  })),
+  nextCursor: z.string().nullable().describe("Give it back as cursor for the next page; null at the end."),
+});
+
 /** The tools of the model's path: both only read, and both for the tenant the call names, never one the model picks. */
 export function registerKnowledgeTools(
   server: McpServer,
@@ -159,4 +177,17 @@ export function registerKnowledgeTools(
       }
       return { found: true, ...page, passages: [...page.passages] };
     }, (result) => result.passages.length));
+
+  server.registerTool("list_documents", {
+    description:
+      "List the documents of one source, ordered by address, with their title and size, so that the right one can be chosen and read with read_document. A page has up to 100; nextCursor gives the next one until it is null.",
+    inputSchema: ListDocumentsInputSchema,
+    outputSchema: ListDocumentsOutputSchema,
+    annotations: { readOnlyHint: true },
+  }, (input) =>
+    sized(log, "list_documents", async () =>
+    {
+      const list = await knowledge.listDocuments(scope, input.sourceId, input.cursor ?? null);
+      return { documents: [...list.documents], nextCursor: list.nextCursor };
+    }, (result) => result.documents.length));
 }

@@ -68,3 +68,23 @@ export interface DocumentPage
   readonly nextCursor: string | null;
   readonly totalPassages: number;
 }
+
+/** A document of a source as a list shows it: enough to choose which to read. */
+export interface DocumentSummary
+{
+  /** The key to give to read the document: d_ and its id. */
+  readonly document: string;
+  readonly address: string;
+  readonly title: string | null;
+  /** The version in force. */
+  readonly version: number;
+  /** The size of its text, in characters, so that a long one is chosen knowingly. */
+  readonly characters: number;
+}
+
+/** A page of the documents of a source, ordered by address, and where the next page begins. */
+export interface DocumentList
+{
+  readonly documents: readonly DocumentSummary[];
+  readonly nextCursor: string | null;
+}

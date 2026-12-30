@@ -175,7 +175,7 @@ it("offers the model only the two tools that read, and the application the tools
   {
     const modelTools = (await model.listTools()).tools.map((tool) => tool.name).sort();
     const applicationTools = (await application.listTools()).tools.map((tool) => tool.name);
-    expect(modelTools).toEqual(["read", "read_document", "search"]);
+    expect(modelTools).toEqual(["list_documents", "read", "read_document", "search"]);
     expect(applicationTools).toContain("erase_tenant");
     expect(applicationTools).toContain("record_use");
     expect(applicationTools).not.toContain("search");

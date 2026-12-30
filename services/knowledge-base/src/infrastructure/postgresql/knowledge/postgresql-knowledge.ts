@@ -2,6 +2,7 @@ import { type Kysely, sql } from "kysely";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type {
+  DocumentList,
   DocumentPage,
   PassageHit,
   PassageNeighbour,
@@ -44,6 +45,8 @@ export const readTextLimit = 12000;
 export const documentPagePassages = 50;
 /** ...and about this many characters of text: a passage is never cut, so one that is larger goes out alone. */
 export const documentPageCharacters = 12000;
+/** A list of documents holds this many to a page. */
+export const documentListPageSize = 100;
 /** How many headings above a passage a read follows. */
 const maximumParentDepth = 12;
 /** How many different words of a question a search weighs. */
@@ -77,6 +80,17 @@ function decodeCursor(cursor: string): z.infer<typeof DocumentCursorSchema> | nu
   {
     return null;
   }
+}
+
+const DocumentListCursorSchema = z.strictObject({ after: z.string().min(1).max(2000) });
+
+interface DocumentListRow
+{
+  readonly id: string;
+  readonly address: string;
+  readonly title: string | null;
+  readonly version: number;
+  readonly characters: number;
 }
 
 interface DocumentVersionRow
@@ -353,6 +367,56 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           ? encodeCursor(row.versionId, last.ordinal)
           : null,
         totalPassages: total.rows[0]?.total ?? 0,
+      };
+    });
+  }
+
+  public listDocuments(scope: KnowledgeScope, sourceId: string, cursor: string | null): Promise<DocumentList>
+  {
+    const none: DocumentList = { documents: [], nextCursor: null };
+    let after: string | null = null;
+    if (cursor !== null)
+    {
+      try
+      {
+        const parsed = DocumentListCursorSchema.safeParse(
+          JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
+        );
+        if (!parsed.success) return Promise.resolve(none);
+        after = parsed.data.after;
+      }
+      catch
+      {
+        return Promise.resolve(none);
+      }
+    }
+    if (!z.uuid().safeParse(sourceId).success) return Promise.resolve(none);
+    const position = after;
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      // The documents answer as `search` does: not when they are removed, nor when their source is.
+      const rows = await sql<DocumentListRow>`
+        SELECT d.id, d.address, d.title, v.number AS version,
+          (SELECT coalesce(sum(length(p.text)), 0)::int FROM passage p WHERE p.version_id = v.id) AS characters
+        FROM document d
+        JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
+        JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
+        WHERE d.source_id = ${sourceId} AND d.removed_at IS NULL
+          AND ${position === null ? sql`true` : sql`d.address > ${position}`}
+        ORDER BY d.address LIMIT ${documentListPageSize + 1}`.execute(transaction);
+      const page = rows.rows.slice(0, documentListPageSize);
+      const last = page.at(-1);
+      return {
+        documents: page.map((row) => ({
+          document: `d_${row.id}`,
+          address: row.address,
+          title: row.title,
+          version: row.version,
+          characters: row.characters,
+        })),
+        nextCursor: last !== undefined && rows.rows.length > page.length
+          ? Buffer.from(JSON.stringify({ after: last.address })).toString("base64url")
+          : null,
       };
     });
   }
