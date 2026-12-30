@@ -1,6 +1,8 @@
 import { type Kysely, sql } from "kysely";
 import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
 import type {
+  DocumentPage,
   PassageHit,
   PassageNeighbour,
   PassageParent,
@@ -28,7 +30,7 @@ import type {
   ClaimedSource,
   IKnowledgeSchedule,
 } from "../../../domain/repositories/i-knowledge-schedule.ts";
-import { parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
+import { parseDocumentKey, parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
 import type { DB } from "../generated/database.ts";
 import { inScope } from "../tenant-transaction.ts";
 
@@ -38,6 +40,10 @@ export const searchTextLimit = 900;
 export const neighbourTextLimit = 2400;
 /** The most a passage's text carries when it is read by its key. */
 export const readTextLimit = 12000;
+/** A page of a document holds at most this many passages... */
+export const documentPagePassages = 50;
+/** ...and about this many characters of text: a passage is never cut, so one that is larger goes out alone. */
+export const documentPageCharacters = 12000;
 /** How many headings above a passage a read follows. */
 const maximumParentDepth = 12;
 /** How many different words of a question a search weighs. */
@@ -49,6 +55,52 @@ const configurations: Readonly<Record<string, string>> = {
   english: "english_unaccent",
   simple: "simple_unaccent",
 };
+
+/** Where the next page of a document starts: the version being read, and the last passage given. */
+const DocumentCursorSchema = z.strictObject({ version: z.uuid(), ordinal: z.int().min(0) });
+
+function encodeCursor(versionId: string, ordinal: number): string
+{
+  return Buffer.from(JSON.stringify({ version: versionId, ordinal })).toString("base64url");
+}
+
+function decodeCursor(cursor: string): z.infer<typeof DocumentCursorSchema> | null
+{
+  try
+  {
+    const parsed = DocumentCursorSchema.safeParse(
+      JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
+    );
+    return parsed.success ? parsed.data : null;
+  }
+  catch
+  {
+    return null;
+  }
+}
+
+interface DocumentVersionRow
+{
+  readonly address: string;
+  readonly title: string | null;
+  readonly versionId: string;
+  readonly version: number;
+  readonly closed: boolean;
+}
+
+interface DocumentPassageRow
+{
+  readonly path: string;
+  readonly ordinal: number;
+  readonly heading: string | null;
+  readonly text: string;
+  readonly scanned: boolean;
+}
+
+interface CountRow
+{
+  readonly total: number;
+}
 
 interface PassageRow
 {
@@ -244,6 +296,63 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         parents,
         previous: neighbourOf(around.rows.find((neighbour) => neighbour.ordinal === row.ordinal - 1)),
         next: neighbourOf(around.rows.find((neighbour) => neighbour.ordinal === row.ordinal + 1)),
+      };
+    });
+  }
+
+  public readDocument(
+    scope: KnowledgeScope,
+    document: string,
+    cursor: string | null,
+  ): Promise<DocumentPage | null>
+  {
+    const documentId = parseDocumentKey(document);
+    const position = cursor === null ? null : decodeCursor(cursor);
+    if (documentId === null || (cursor !== null && position === null)) return Promise.resolve(null);
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      // The document answers as `search` does: not when it is removed, nor when its source is.
+      const found = await sql<DocumentVersionRow>`
+        SELECT d.address, d.title, v.id AS version_id, v.number AS version, v.closed_at IS NOT NULL AS closed
+        FROM document d
+        JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
+        JOIN document_version v ON v.document_id = d.id
+          AND ${position === null ? sql`v.closed_at IS NULL` : sql`v.id = ${position.version}`}
+        WHERE d.id = ${documentId} AND d.removed_at IS NULL`.execute(transaction);
+      const row = found.rows[0];
+      if (row === undefined) return null;
+      const after = position?.ordinal ?? -1;
+      const rows = await sql<DocumentPassageRow>`
+        SELECT path, ordinal, heading, text, scanned FROM passage
+        WHERE version_id = ${row.versionId} AND ordinal > ${after}
+        ORDER BY ordinal LIMIT ${documentPagePassages + 1}`.execute(transaction);
+      const given: DocumentPassageRow[] = [];
+      let characters = 0;
+      for (const passage of rows.rows)
+      {
+        if (given.length >= documentPagePassages) break;
+        if (given.length > 0 && characters + passage.text.length > documentPageCharacters) break;
+        given.push(passage);
+        characters += passage.text.length;
+      }
+      const last = given.at(-1);
+      const total = await sql<CountRow>`
+        SELECT count(*)::int AS total FROM passage WHERE version_id = ${row.versionId}`.execute(transaction);
+      return {
+        address: row.address,
+        title: row.title,
+        version: row.version,
+        current: !row.closed,
+        passages: given.map((passage) => ({
+          key: passageKey(documentId, passage.path),
+          heading: passage.heading,
+          text: passage.text,
+          scanned: passage.scanned,
+        })),
+        nextCursor: last !== undefined && rows.rows.length > given.length
+          ? encodeCursor(row.versionId, last.ordinal)
+          : null,
+        totalPassages: total.rows[0]?.total ?? 0,
       };
     });
   }

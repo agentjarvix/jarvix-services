@@ -44,3 +44,27 @@ export interface PassageRead extends PassageHit
   readonly previous: PassageNeighbour | null;
   readonly next: PassageNeighbour | null;
 }
+
+/** A passage as a document is read page by page: the whole text, never cut. */
+export interface DocumentPassage
+{
+  readonly key: string;
+  readonly heading: string | null;
+  readonly text: string;
+  readonly scanned: boolean;
+}
+
+/** One page of a document read from its start, and where the next one begins. */
+export interface DocumentPage
+{
+  readonly address: string;
+  readonly title: string | null;
+  /** The version the pages come from: a reading that goes on keeps the version it started with. */
+  readonly version: number;
+  /** False when a newer version has replaced the one being read since it started. */
+  readonly current: boolean;
+  readonly passages: readonly DocumentPassage[];
+  /** Opaque: what to give to read the next page; null at the end of the document. */
+  readonly nextCursor: string | null;
+  readonly totalPassages: number;
+}

@@ -36,6 +36,15 @@ const ReadSchema = z.looseObject({
   next: z.looseObject({ key: z.string() }).nullable(),
 });
 
+const DocumentPageSchema = z.looseObject({
+  found: z.boolean(),
+  version: z.int().nullable(),
+  current: z.boolean(),
+  passages: z.array(z.looseObject({ key: z.string(), text: z.string() })),
+  nextCursor: z.string().nullable(),
+  totalPassages: z.int(),
+});
+
 interface SourceRow
 {
   readonly source_id: string;
@@ -410,4 +419,158 @@ it("keeps the footer of a site once, however many pages repeat it, and answers f
     SearchSchema,
   );
   expect(now.passages.some((passage) => passage.text.includes("6h às 22h"))).toBe(false);
+});
+
+/** A document of `count` passages of the same size, each with its own text. */
+function longDocument(count: number, size: number, tag: string): readonly PassageToSave[]
+{
+  return Array.from({ length: count }, (_, index) => ({
+    path: `part-${String(index).padStart(3, "0")}`,
+    parentPath: null,
+    heading: `Part ${String(index)}`,
+    text: `${tag} ${String(index)} `.padEnd(size, "x"),
+    scanned: false,
+  }));
+}
+
+async function pagesOf(
+  tenant: string,
+  document: string,
+): Promise<readonly z.infer<typeof DocumentPageSchema>[]>
+{
+  const pages: z.infer<typeof DocumentPageSchema>[] = [];
+  let cursor: string | null = null;
+  do
+  {
+    const page: z.infer<typeof DocumentPageSchema> = await tool(
+      tenant,
+      "read_document",
+      cursor === null ? { document } : { document, cursor },
+      DocumentPageSchema,
+    );
+    pages.push(page);
+    cursor = page.nextCursor;
+  }
+  while (cursor !== null && pages.length < 50);
+  return pages;
+}
+
+it("reads a whole document page by page, with no gap and no repeat, and a whole passage key names the document", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const passages = longDocument(130, 300, "clause");
+  const saved = await keep(scopeOf(tenant), "english", "https://example.test/long", "long1", passages);
+  const document = `d_${saved.documentId}`;
+  const pages = await pagesOf(tenant, document);
+  expect(pages.length).toBeGreaterThan(2);
+  const keys = pages.flatMap((page) => page.passages.map((passage) => passage.key));
+  expect(keys).toEqual(passages.map((passage) => `${document}/${passage.path}`));
+  expect(pages.every((page) => page.found && page.current && page.totalPassages === 130)).toBe(true);
+  expect(pages.at(-1)?.nextCursor).toBeNull();
+  for (const page of pages) expect(page.passages.length).toBeLessThanOrEqual(50);
+  const byPassageKey = await tool(tenant, "read_document", { document: keys[7] ?? "" }, DocumentPageSchema);
+  expect(byPassageKey.passages[0]?.key).toBe(keys[0]);
+});
+
+it("never gives a page more than about 12,000 characters, but a passage larger than that goes out whole", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const passages = [
+    ...longDocument(2, 15000, "big"),
+    ...longDocument(30, 1000, "small").map((passage) => ({
+      ...passage,
+      path: `s-${passage.path}`,
+    })),
+  ];
+  const saved = await keep(scopeOf(tenant), "english", "https://example.test/mixed", "mixed1", passages);
+  const pages = await pagesOf(tenant, `d_${saved.documentId}`);
+  expect(pages[0]?.passages).toHaveLength(1);
+  expect(pages[0]?.passages[0]?.text).toHaveLength(15000);
+  expect(pages[1]?.passages).toHaveLength(1);
+  expect(pages.flatMap((page) => page.passages)).toHaveLength(32);
+  for (const page of pages.slice(2))
+  {
+    expect(page.passages.reduce((sum, p) => sum + p.text.length, 0)).toBeLessThanOrEqual(12000);
+  }
+});
+
+it("refuses the document and the cursor of another tenant, a removed source, and a cursor that is not valid", async () =>
+{
+  const mine = `tenant-${randomUUID()}`;
+  const other = `tenant-${randomUUID()}`;
+  const address = "https://example.test/mine";
+  const sourceId = await store.addSource(scopeOf(mine), { kind: "SITE", address, language: "english" });
+  const saved = await store.saveVersion(scopeOf(mine), {
+    sourceId,
+    address,
+    title: "Mine",
+    textHash: "m1",
+    scanned: false,
+    passages: longDocument(80, 400, "mine"),
+  });
+  const document = `d_${saved.documentId}`;
+  const first = await tool(mine, "read_document", { document }, DocumentPageSchema);
+  expect(first.found).toBe(true);
+  expect(first.nextCursor).not.toBeNull();
+  expect((await tool(other, "read_document", { document }, DocumentPageSchema)).found).toBe(false);
+  expect(
+    (await tool(other, "read_document", { document, cursor: first.nextCursor ?? "" }, DocumentPageSchema))
+      .found,
+  )
+    .toBe(false);
+  expect((await tool(mine, "read_document", { document, cursor: "not-a-cursor" }, DocumentPageSchema)).found)
+    .toBe(false);
+  expect((await tool(mine, "read_document", { document: "d_nothing" }, DocumentPageSchema)).found).toBe(
+    false,
+  );
+  await store.removeSource(scopeOf(mine), sourceId);
+  expect((await tool(mine, "read_document", { document }, DocumentPageSchema)).found).toBe(false);
+});
+
+it("finishes the version it started with when a new one replaces it, saying it is no longer current", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const scope = scopeOf(tenant);
+  const address = "https://example.test/changing";
+  const sourceId = await store.addSource(scope, { kind: "SITE", address, language: "english" });
+  const first = await store.saveVersion(scope, {
+    sourceId,
+    address,
+    title: null,
+    textHash: "c1",
+    scanned: false,
+    passages: longDocument(100, 300, "old"),
+  });
+  const document = `d_${first.documentId}`;
+  const page1 = await tool(tenant, "read_document", { document }, DocumentPageSchema);
+  expect(page1.current).toBe(true);
+  await store.saveVersion(scope, {
+    sourceId,
+    address,
+    title: null,
+    textHash: "c2",
+    scanned: false,
+    passages: longDocument(100, 300, "new"),
+  });
+  const rest: z.infer<typeof DocumentPageSchema>[] = [];
+  let cursor = page1.nextCursor;
+  while (cursor !== null)
+  {
+    const page: z.infer<typeof DocumentPageSchema> = await tool(
+      tenant,
+      "read_document",
+      { document, cursor },
+      DocumentPageSchema,
+    );
+    rest.push(page);
+    cursor = page.nextCursor;
+  }
+  const pinned = [...page1.passages, ...rest.flatMap((page) => page.passages)];
+  expect(pinned).toHaveLength(100);
+  expect(pinned.every((passage) => passage.text.startsWith("old"))).toBe(true);
+  expect(rest.every((page) => page.version === 1 && !page.current)).toBe(true);
+  const again = await tool(tenant, "read_document", { document }, DocumentPageSchema);
+  expect(again.version).toBe(2);
+  expect(again.current).toBe(true);
+  expect(again.passages[0]?.text.startsWith("new")).toBe(true);
 });

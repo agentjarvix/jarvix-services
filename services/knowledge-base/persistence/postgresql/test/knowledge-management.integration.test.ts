@@ -175,7 +175,7 @@ it("offers the model only the two tools that read, and the application the tools
   {
     const modelTools = (await model.listTools()).tools.map((tool) => tool.name).sort();
     const applicationTools = (await application.listTools()).tools.map((tool) => tool.name);
-    expect(modelTools).toEqual(["read", "search"]);
+    expect(modelTools).toEqual(["read", "read_document", "search"]);
     expect(applicationTools).toContain("erase_tenant");
     expect(applicationTools).toContain("record_use");
     expect(applicationTools).not.toContain("search");
@@ -443,7 +443,7 @@ it("tells Runtime that the passages of search and read can be quoted", async () 
   try
   {
     const tools = (await client.listTools()).tools;
-    for (const name of ["search", "read"])
+    for (const name of ["search", "read", "read_document"])
     {
       expect(tools.find((tool) => tool.name === name)?._meta).toEqual({ "jarvix/givesPassages": true });
     }

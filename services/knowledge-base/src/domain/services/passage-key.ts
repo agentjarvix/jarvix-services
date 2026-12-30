@@ -26,3 +26,11 @@ export function parsePassageKey(key: string): ParsedPassageKey | null
   const path = match?.[2];
   return documentId === undefined || path === undefined ? null : { documentId, path };
 }
+
+const documentKeyPattern = /^d_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u;
+
+/** The document a key names: a document's own key, or a passage's, which names the document it is in. Null for other text. */
+export function parseDocumentKey(key: string): string | null
+{
+  return documentKeyPattern.exec(key)?.[1] ?? parsePassageKey(key)?.documentId ?? null;
+}

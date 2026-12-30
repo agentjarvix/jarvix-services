@@ -1,4 +1,4 @@
-import type { PassageHit, PassageRead, SourceLanguage } from "../entities/passage.ts";
+import type { DocumentPage, PassageHit, PassageRead, SourceLanguage } from "../entities/passage.ts";
 
 /** Whom every call acts for: the application that asked and the tenant it names. Nothing outside it is visible. */
 export interface KnowledgeScope
@@ -144,6 +144,13 @@ export interface IKnowledgeRepository
   search(scope: KnowledgeScope, question: string, limit: number): Promise<readonly PassageHit[]>;
   /** The passage a key names in the version in force, with its headings and one neighbour on each side; null when it is not in force. */
   read(scope: KnowledgeScope, key: string): Promise<PassageRead | null>;
+  /**
+   * A page of a document, passage by passage in the document's order, with no gap and no repeat from one page to the
+   * next. The first page (no cursor) reads the version in force; the cursor keeps that version, so a new reading that
+   * closes it meanwhile does not mix two. Null for a document of another tenant, a removed document, a removed
+   * source, and a cursor that is not valid for it.
+   */
+  readDocument(scope: KnowledgeScope, document: string, cursor: string | null): Promise<DocumentPage | null>;
   addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>;
   /** Keeps a note as a source of its own, answering at once; returns the id of the source. */
   addNote(scope: KnowledgeScope, note: NoteToAdd): Promise<string>;
