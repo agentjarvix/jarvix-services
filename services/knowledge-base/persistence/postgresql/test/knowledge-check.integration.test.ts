@@ -13,6 +13,7 @@ import {
 import { pageBreakMarker } from "../../../src/infrastructure/pdf/pdf-markdown.ts";
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { BrowserNotAvailableError } from "../../../src/infrastructure/web/browser-page-fetch.ts";
 import { FetchRefusedError, type PublicFetchResult } from "../../../src/infrastructure/web/public-fetcher.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
@@ -45,6 +46,8 @@ class FakeWeb
   public onFetch: (address: string) => Promise<void> = () => Promise.resolve();
   /** The pages the Web Browser draws, when the test turns it on; the addresses it was asked for are kept. */
   public browser = false;
+  /** The Web Browser is full or away: it answers that it cannot take the page now. */
+  public browserBusy = false;
   public readonly drawn = new Map<string, string>();
   public readonly rendered: string[] = [];
 
@@ -77,6 +80,10 @@ class FakeWeb
         ? (address) =>
         {
           this.rendered.push(address);
+          if (this.browserBusy)
+          {
+            return Promise.reject(new BrowserNotAvailableError("The Web Browser had no place"));
+          }
           const html = this.drawn.get(address);
           if (html === undefined)
           {
@@ -972,4 +979,56 @@ it("does not mark a site whose page is empty for the browser too, or whose brows
   expect(failures).toEqual([]);
   expect(down.rendered).toEqual([home]);
   expect((await sourceOf(sourceId)).needsBrowser).toBe(false);
+});
+
+it("keeps the versions and records no problem when the browser is full or away on a site that is marked, and reads it again at the next check", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  web.browser = true;
+  web.pages.set(home, emptyShell(["/horarios"]));
+  web.drawn.set(home, drawnPage("Inicio", ["/horarios"]));
+  web.drawn.set("https://exemplo.test/horarios", drawnPage("Horarios", ["/"]));
+  await pass(web);
+  const before = await documentsOf(sourceId);
+  expect(before.length).toBeGreaterThan(1);
+  expect((await sourceOf(sourceId)).needsBrowser).toBe(true);
+  const busy = new FakeWeb();
+  busy.browser = true;
+  busy.browserBusy = true;
+  busy.time = web.time + 7200 * 1000;
+  const failures: unknown[] = [];
+  await pass(busy, failures);
+  expect(failures).toEqual([]);
+  expect(busy.fetched).toEqual([]);
+  expect(await store.listProblems(scope)).toEqual([]);
+  expect(await documentsOf(sourceId)).toEqual(before);
+  expect((await sourceOf(sourceId)).lastError).not.toBeNull();
+  const back = new FakeWeb();
+  back.browser = true;
+  back.drawn.set(home, drawnPage("Inicio", ["/horarios"]));
+  back.drawn.set("https://exemplo.test/horarios", drawnPage("Horarios", ["/"]));
+  back.time = busy.time + 7200 * 1000;
+  await pass(back);
+  expect(back.rendered).toEqual([home, "https://exemplo.test/horarios"]);
+  expect((await sourceOf(sourceId)).lastError).toBeNull();
+});
+
+it("uses the drawn text of a page that is short by itself, but marks the site only when the browser takes it past the threshold", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  web.browser = true;
+  web.pages.set(home, page("Contato", "Fale conosco.", []));
+  web.drawn.set(
+    home,
+    "<html><head><title>Contato</title></head><body><main><h1>Contato</h1><p>Fale conosco. Aceitamos cookies neste site.</p></main></body></html>",
+  );
+  await pass(web);
+  expect(web.rendered).toEqual([home]);
+  expect((await sourceOf(sourceId)).needsBrowser).toBe(false);
+  const hits = await store.search(scope, "aceitamos cookies", 3);
+  expect(hits[0]?.address).toBe(home);
 });

@@ -11,6 +11,7 @@ import {
   scopeOfStart,
   type SiteScope,
 } from "../../domain/services/site-addresses.ts";
+import { BrowserNotAvailableError } from "../../infrastructure/web/browser-page-fetch.ts";
 import { decodeHtml } from "../../infrastructure/web/html-decoder.ts";
 import {
   footerVersion,
@@ -80,7 +81,7 @@ function isGone(error: unknown): boolean
 
 function failureReason(error: unknown): string
 {
-  if (error instanceof FetchRefusedError) return error.message;
+  if (error instanceof FetchRefusedError || error instanceof BrowserNotAvailableError) return error.message;
   if (error instanceof RangeError) return "The page is too deeply nested to be read";
   return "The page could not be read";
 }
@@ -149,7 +150,9 @@ export async function crawlSite(
   catch (error)
   {
     const reason = failureReason(error);
-    await problem(source.address, reason);
+    // The browser being full or away is not the site's problem: nothing is recorded, what the site said stays, and the
+    // site comes back soon, as when it is slow to answer.
+    if (!(error instanceof BrowserNotAvailableError)) await problem(source.address, reason);
     return {
       complete: false,
       error: reason,
@@ -220,6 +223,13 @@ export async function crawlSite(
       }
       catch (failure)
       {
+        if (failure instanceof BrowserNotAvailableError)
+        {
+          // The rest of the site is read at the next check; what it said before keeps answering.
+          complete = false;
+          error = failureReason(failure);
+          break;
+        }
         // A page that fails for a while is still there: what it said keeps answering. A page the site says is gone
         // (404 or 410) is not seen, so that a complete check stops answering with it though it is still linked.
         if (!isGone(failure)) seen.add(address);
@@ -247,14 +257,18 @@ export async function crawlSite(
       let read = readPage(decodeHtml(result.body, result.contentType), source.language);
       if (!usingBrowser && dependencies.renderPage !== null && charactersOf(read) < sparsePageCharacters)
       {
-        // Almost empty the simple way: the browser draws it. The site is marked only when the browser gave more, so that
-        // a page that is empty by itself does not send its whole site to the browser.
+        // Almost empty the simple way: the browser draws it, and the drawn text is used for this page when it gives more.
+        // The site is marked only when the browser took the page past the threshold, so that a page that is short by
+        // itself does not send its whole site to the browser.
         const drawn = await drawnRead(dependencies.renderPage, result.finalUrl, source.language);
         if (drawn !== null && charactersOf(drawn) > charactersOf(read))
         {
           read = drawn;
-          usingBrowser = true;
-          await knowledge.markNeedsBrowser(scope, source.id);
+          if (charactersOf(drawn) >= sparsePageCharacters)
+          {
+            usingBrowser = true;
+            await knowledge.markNeedsBrowser(scope, source.id);
+          }
         }
       }
       const version = pageVersion(source.id, kept, read);

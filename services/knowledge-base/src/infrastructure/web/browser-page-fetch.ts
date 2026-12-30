@@ -18,6 +18,18 @@ const failureOf: Readonly<Record<BrowserFailure, SaidFailure>> = {
   UNAVAILABLE: { failure: "NETWORK", text: "The Web Browser could not be reached" },
 };
 
+/** The Web Browser could not take the page now (busy, not reached, could not open): not the page's fault. */
+export class BrowserNotAvailableError extends Error
+{
+  public constructor(message: string)
+  {
+    super(message);
+    this.name = "BrowserNotAvailableError";
+  }
+}
+
+const notTheirFault: ReadonlySet<BrowserFailure> = new Set(["BUSY", "UNAVAILABLE", "CANNOT_OPEN"]);
+
 /**
  * The page the Web Browser drew, as the reading of a site takes a page it fetched: the same result, and the same
  * refusals, so that a 404 of the site is still a page that is gone. The browser gives text, so it is said to be UTF-8.
@@ -37,6 +49,7 @@ export async function pageFromBrowser(
     if (error instanceof BrowserRefusedError)
     {
       const said = failureOf[error.failure];
+      if (notTheirFault.has(error.failure)) throw new BrowserNotAvailableError(said.text);
       throw new FetchRefusedError(said.failure, said.text);
     }
     throw error;

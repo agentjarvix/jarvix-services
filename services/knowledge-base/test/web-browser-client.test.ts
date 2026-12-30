@@ -3,7 +3,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { pageFromBrowser } from "../src/infrastructure/web/browser-page-fetch.ts";
+import { BrowserNotAvailableError, pageFromBrowser } from "../src/infrastructure/web/browser-page-fetch.ts";
 import { FetchRefusedError } from "../src/infrastructure/web/public-fetcher.ts";
 import {
   type BrowserLane,
@@ -203,7 +203,12 @@ describe("The page of the Web Browser as a fetched page", () =>
       () => Promise.reject(new BrowserRefusedError("BUSY", "busy")),
       "https://example.test/x",
     );
-    await expect(busy).rejects.toBeInstanceOf(FetchRefusedError);
-    await expect(busy).rejects.toMatchObject({ failure: "NETWORK" });
+    await expect(busy).rejects.toBeInstanceOf(BrowserNotAvailableError);
+    const timedOut = pageFromBrowser(
+      () => Promise.reject(new BrowserRefusedError("TIMEOUT", "slow")),
+      "https://example.test/x",
+    );
+    await expect(timedOut).rejects.toBeInstanceOf(FetchRefusedError);
+    await expect(timedOut).rejects.toMatchObject({ failure: "TIMEOUT" });
   });
 });
