@@ -122,7 +122,9 @@ export const SaveReminderInputSchema = z.strictObject({
   title: z.string().trim().min(1).nullable().optional().describe(
     "What to do, buy or remember; required for a new Reminder. Null with newListName to create only the list.",
   ),
-  notes: z.string().trim().min(1).nullable().optional(),
+  notes: z.string().trim().min(1).nullable().optional().describe(
+    "What is known about the Reminder, such as details the person sent for it. On a change, send the whole text it should have now: the old text with the new detail added, or with a corrected detail replaced. Null clears it.",
+  ),
   section: z.string().trim().min(1).nullable().optional().describe(
     "A section of the list, such as \"Feira\".",
   ),
@@ -594,7 +596,7 @@ export function registerReminderTools(
 
   server.registerTool("save_reminder", {
     description:
-      "Create a Reminder, or change one by its id: something to do, buy, pick up or remember, with or without a due date, on one Reminder list. Choose the list by what the Reminder is, or name a new list when none fits; a list asked for with nothing in it yet is created by its name alone, with no title. A Reminder to be reminded of at a moment has an alert at that moment. A Group's Reminder may be assigned to a member by id. A Reminder already completed or a change it does not allow is refused with the reason.",
+      "Create a Reminder, or change one by its id: something to do, buy, pick up or remember, with or without a due date, on one Reminder list. Choose the list by what the Reminder is, or name a new list when none fits; a list asked for with nothing in it yet is created by its name alone, with no title. A Reminder to be reminded of at a moment has an alert at that moment. A Group's Reminder may be assigned to a member by id. A Reminder already completed or a change it does not allow is refused with the reason. Whenever the person gives or corrects a detail of a Reminder, such as a description, an address or a name, in answer to an alert or on their own, change that Reminder by its id in the same turn and keep the detail in its notes, so that the next alert does not ask again.",
     inputSchema: SaveReminderInputSchema,
     outputSchema: SaveReminderOutputSchema,
   }, (input) =>
