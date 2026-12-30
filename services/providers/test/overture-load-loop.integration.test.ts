@@ -85,6 +85,8 @@ function worker(processBatch: Parameters<typeof scanOvertureRegion>[0]["processB
 function loopOf(
   admissions: readonly (typeof fixtureAdmission)[],
   dependencies: Parameters<typeof scanOvertureRegion>[0],
+  cap = 2,
+  lockPool = pool,
 ): OvertureLoadLoop
 {
   return new OvertureLoadLoop({
@@ -96,10 +98,11 @@ function loopOf(
         ])),
       ),
     withRegionLock: (regionId, operation) =>
-      withPipelineOwnership(pool, regionId, overturePipelineName, operation),
+      withPipelineOwnership(lockPool, regionId, overturePipelineName, operation),
     scan: (admission, signal) => scanOvertureRegion(dependencies, admission, signal),
     logger,
     now: Date.now,
+    maxParallelScans: cap,
     intervalMilliseconds: 60000,
   });
 }
@@ -234,4 +237,38 @@ it("starts the cursor again when the input fingerprint changed", async () =>
   const changed = { ...admission, fingerprint: "c".repeat(64) };
   expect(await scanOvertureRegion(dependencies, changed, new AbortController().signal)).toBe("COMPLETED");
   expect(cursors[0]).toBe(0);
+});
+
+it("starts no more scans than its cap, and the other load takes the cities above it, with no wait for a connection", async () =>
+{
+  const first = await city();
+  const second = await city();
+  const gate = new Promise<void>((resolve) => setTimeout(resolve, 600));
+  const scanned: string[] = [];
+  const processBatch = async (input: OvertureBatchInput): Promise<ConfirmedOvertureBatch> =>
+  {
+    scanned.push(input.admission.regionId);
+    await gate;
+    return confirmed(1, null);
+  };
+  // Each load holds one connection for the lock of the one city it scans: the pool of locks is as big as the cap.
+  const pools = [1, 2].map(() =>
+    new pg.Pool({ connectionString: environment.connectionUrl("providers_loader_login"), max: 1 })
+  );
+  try
+  {
+    const loops = pools.map((lockPool) =>
+      loopOf([first, second], worker(processBatch).dependencies, 1, lockPool)
+    );
+    for (const loop of loops) await loop.round(new AbortController().signal);
+    // The first load took the first city and stopped at its cap; the second found that city busy, which did not use up
+    // its cap, and took the second.
+    await vi.waitFor(() => expect(scanned).toHaveLength(2), { timeout: 5000 });
+    expect(scanned.sort()).toEqual([first.regionId, second.regionId].sort());
+    await Promise.all(loops.map((loop) => loop.idle()));
+  }
+  finally
+  {
+    await Promise.all(pools.map((lockPool) => lockPool.end()));
+  }
 });

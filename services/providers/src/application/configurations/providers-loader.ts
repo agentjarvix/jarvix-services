@@ -14,7 +14,7 @@ import { PostgreSqlPipelineStore } from "../../infrastructure/postgresql/pipelin
 import { readOvertureLoadProfile } from "../../infrastructure/postgresql/read-overture-load-profile.ts";
 import { ProviderWriter } from "../../infrastructure/provider-write/provider-writer.ts";
 import { createOvertureBatchProcessor } from "../overture/overture-batch.ts";
-import { OvertureLoadLoop } from "../overture/overture-load-loop.ts";
+import { maximumParallelScans, OvertureLoadLoop } from "../overture/overture-load-loop.ts";
 import { createOverturePublicationReader } from "../overture/overture-publication-reader.ts";
 import { scanOvertureRegion } from "../overture/overture-region-scan.ts";
 import { selectOvertureRegionalWork } from "../overture/overture-regional-selection.ts";
@@ -56,7 +56,23 @@ export async function createProvidersLoader(configuration: ProvidersLoaderConfig
     throw new Error("Elasticsearch username and password must be provided together");
   }
   const queryPool = new pg.Pool({ connectionString: configuration.databaseUrl });
-  const regionalPool = new pg.Pool({ connectionString: configuration.databaseUrl });
+  // Holds one connection per running scan, each for the hours its city's lock is held. A half-open connection (a node
+  // that lost the network) must be noticed in about a minute, not after the server's default of two hours, or the server
+  // would drop the backend and release the lock while this process still scans. The values are the Runtime's JobLocks.
+  const regionalPool = new pg.Pool({
+    connectionString: configuration.databaseUrl,
+    max: maximumParallelScans,
+    keepAlive: true,
+  });
+  regionalPool.on("connect", (client) =>
+  {
+    client.query(
+      "SET tcp_keepalives_idle = 30; SET tcp_keepalives_interval = 10; SET tcp_keepalives_count = 3",
+    )
+      .catch((error: unknown) =>
+        configuration.logger.error({ event: "providers_loader_keepalive_failed", err: error })
+      );
+  });
   const writerPool = new pg.Pool({ connectionString: configuration.databaseUrl });
   for (const pool of [queryPool, regionalPool, writerPool])
   {
@@ -163,6 +179,7 @@ export async function createProvidersLoader(configuration: ProvidersLoaderConfig
       ),
     logger: configuration.logger,
     now: Date.now,
+    maxParallelScans: maximumParallelScans,
     intervalMilliseconds: configuration.roundMilliseconds ?? 60_000,
   });
   const close = (): Promise<void> =>

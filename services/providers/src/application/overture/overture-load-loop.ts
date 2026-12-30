@@ -22,8 +22,17 @@ export interface RegionLockExecuted<Result>
 
 export type RegionLockResult<Result> = RegionLockBusy | RegionLockExecuted<Result>;
 
+/**
+ * How many cities one process scans at once. A city's lock holds a connection for its whole scan, so this is also the size
+ * of the pool that holds the locks. With more pods than cities' worth of scans, the cities above the cap wait for the
+ * next round, where a pod with room takes them through the lock.
+ */
+export const maximumParallelScans = 2;
+
 export interface OvertureLoadLoopDependencies
 {
+  /** How many scans this process runs at once; a new city starts only while fewer are running. */
+  readonly maxParallelScans: number;
   /** The cities that have no receipt for their present input, each with that input; never waits for a lock. */
   readonly due: (now: Date, signal: AbortSignal) => Promise<ReadonlyMap<string, ScheduledPipelineKey>>;
   /** Runs the operation holding the city's lock, or answers busy at once when another process holds it. */
@@ -68,10 +77,19 @@ export class OvertureLoadLoop
     }
     for (const key of work.values())
     {
+      if (this.running.size >= this.dependencies.maxParallelScans) break;
       if (this.running.has(key.regionId)) continue;
       const admission = OvertureRegionalAdmissionSchema.parse(key.inputData);
-      const scanning = this.scanRegion(admission, signal).finally(() => this.running.delete(key.regionId));
+      let decide: (acquired: boolean) => void = () =>
+      {};
+      const decided = new Promise<boolean>((resolve) => decide = resolve);
+      const scanning = this.scanRegion(admission, signal, decide).finally(() =>
+        this.running.delete(key.regionId)
+      );
       this.running.set(key.regionId, scanning);
+      // The next city waits for the answer of this city's lock: a city another process holds does not use up the cap,
+      // so a process whose first city is busy goes on to the next one.
+      if (!await decided) await scanning;
     }
   }
 
@@ -102,14 +120,22 @@ export class OvertureLoadLoop
     await this.idle();
   }
 
-  private async scanRegion(admission: Admission, signal: AbortSignal): Promise<void>
+  private async scanRegion(
+    admission: Admission,
+    signal: AbortSignal,
+    decide: (acquired: boolean) => void,
+  ): Promise<void>
   {
     const { withRegionLock, scan, logger } = this.dependencies;
     try
     {
       const result = await withRegionLock(
         admission.regionId,
-        (lockSignal) => scan(admission, AbortSignal.any([signal, lockSignal])),
+        (lockSignal) =>
+        {
+          decide(true);
+          return scan(admission, AbortSignal.any([signal, lockSignal]));
+        },
       );
       if (result.status === "busy") return;
       logger.info({ event: "overture_scan_ended", regionId: admission.regionId, outcome: result.value });
@@ -123,6 +149,10 @@ export class OvertureLoadLoop
         causes: causeChain(error),
         err: error,
       });
+    }
+    finally
+    {
+      decide(false);
     }
   }
 }
