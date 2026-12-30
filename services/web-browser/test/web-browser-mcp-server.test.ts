@@ -1,0 +1,230 @@
+import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { Server } from "node:http";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import type { PageLogLine } from "../src/application/open-page.ts";
+import {
+  type IPageRenderer,
+  type PageLimits,
+  PageRefusedError,
+  type RenderedPage,
+} from "../src/domain/page-renderer.ts";
+import { Lane } from "../src/domain/services/lane.ts";
+import { webBrowserHttpServer } from "../src/infrastructure/mcp/web-browser-mcp-server.ts";
+
+/** A renderer that gives what the test sets, and waits while the test holds it. */
+class FakeRenderer implements IPageRenderer
+{
+  public html = "<html><body>Opening hours</body></html>";
+  public refuse: PageRefusedError | null = null;
+  public hold: Promise<void> = Promise.resolve();
+  public readonly limits: PageLimits[] = [];
+
+  public async render(address: string, limits: PageLimits): Promise<RenderedPage>
+  {
+    this.limits.push(limits);
+    await this.hold;
+    if (this.refuse !== null) throw this.refuse;
+    return { finalAddress: address, httpStatus: 200, contentType: "text/html", html: this.html };
+  }
+
+  public close(): Promise<void>
+  {
+    return Promise.resolve();
+  }
+}
+
+const PageSchema = z.strictObject({
+  finalAddress: z.string(),
+  httpStatus: z.int(),
+  contentType: z.string(),
+  html: z.string(),
+});
+
+const renderer = new FakeRenderer();
+const lines: PageLogLine[] = [];
+let server: Server;
+let url: URL;
+
+const verify: AccessVerifier = (access) =>
+{
+  if (access === "access-of-knowledge-base") return Promise.resolve("knowledge-base");
+  if (access === "access-of-an-agent") return Promise.resolve("some-agent");
+  if (access === "keys-down") return Promise.reject(new AccessKeysUnavailable("jwks"));
+  return Promise.reject(new AccessRefused("signature"));
+};
+
+beforeAll(async () =>
+{
+  server = webBrowserHttpServer({
+    verify,
+    trustedClients: new Set(["knowledge-base"]),
+    pages: {
+      lanes: { CONVERSATION: new Lane(3), SITE: new Lane(1) },
+      renderer,
+      settings: { conversationMs: 8000, siteMs: 20000, maxBytes: 5 * 1024 * 1024 },
+      log: (line) => lines.push(line),
+      now: () => Date.now(),
+    },
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  url = new URL(`http://127.0.0.1:${String(address.port)}`);
+});
+
+afterAll(async () =>
+{
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+async function connect(access = "access-of-knowledge-base"): Promise<Client>
+{
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", url), {
+      requestInit: { headers: { authorization: `Bearer ${access}` } },
+    }),
+  );
+  return client;
+}
+
+function post(path: string, headers: Record<string, string>): Promise<Response>
+{
+  return fetch(new URL(path, url), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+}
+
+describe("The door of the Web Browser", () =>
+{
+  it("refuses a call with no access, a refused access, keys that are down and a client that is not trusted", async () =>
+  {
+    expect((await post("/mcp", {})).status).toBe(401);
+    expect((await post("/mcp", { authorization: "Bearer forged" })).status).toBe(401);
+    expect((await post("/mcp", { authorization: "Bearer keys-down" })).status).toBe(503);
+    // A valid access of a client that is not trusted: no agent gets in, whatever its signature.
+    expect((await post("/mcp", { authorization: "Bearer access-of-an-agent" })).status).toBe(403);
+    expect((await post("/other", { authorization: "Bearer access-of-knowledge-base" })).status).toBe(404);
+  });
+
+  it("offers one tool, which opens a page, and gives the page as one text block of JSON with no copy", async () =>
+  {
+    const client = await connect();
+    try
+    {
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["open_page"]);
+      const result = await client.callTool({
+        name: "open_page",
+        arguments: { address: "https://example.test/horarios", lane: "SITE" },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+      expect(result.content).toHaveLength(1);
+      const [block] = Array.isArray(result.content) ? result.content : [];
+      expect(JSON.parse(block?.type === "text" ? block.text : "")).toEqual({
+        finalAddress: "https://example.test/horarios",
+        httpStatus: 200,
+        contentType: "text/html",
+        html: "<html><body>Opening hours</body></html>",
+      });
+      expect(renderer.limits.at(-1)).toEqual({ timeoutMs: 20000, maxBytes: 5 * 1024 * 1024 });
+      expect(lines.at(-1)).toMatchObject({ caller: "knowledge-base", lane: "SITE", outcome: "OPENED" });
+    }
+    finally
+    {
+      await client.close();
+    }
+  });
+
+  it("carries a page of several MB whole", async () =>
+  {
+    renderer.html = `<html><body>${"a".repeat(4 * 1024 * 1024)}</body></html>`;
+    const client = await connect();
+    try
+    {
+      const result = await client.callTool({
+        name: "open_page",
+        arguments: { address: "https://example.test/large", lane: "SITE" },
+      });
+      const [block] = Array.isArray(result.content) ? result.content : [];
+      const page = PageSchema.parse(JSON.parse(block?.type === "text" ? block.text : "{}"));
+      expect(page.html.length).toBe(renderer.html.length);
+    }
+    finally
+    {
+      renderer.html = "<html><body>Opening hours</body></html>";
+      await client.close();
+    }
+  });
+
+  it("answers BUSY at once for a lane with no place, and TOO_LARGE or NOT_PUBLIC as errors with a code", async () =>
+  {
+    const client = await connect();
+    let open: () => void = () => undefined;
+    renderer.hold = new Promise<void>((resolve) =>
+    {
+      open = resolve;
+    });
+    try
+    {
+      const first = client.callTool({
+        name: "open_page",
+        arguments: { address: "https://example.test/a", lane: "SITE" },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const second = await connect();
+      try
+      {
+        const busy = await second.callTool({
+          name: "open_page",
+          arguments: { address: "https://example.test/b", lane: "SITE" },
+        });
+        expect(busy.isError).toBe(true);
+        expect(JSON.stringify(busy.content)).toContain("BUSY");
+      }
+      finally
+      {
+        await second.close();
+      }
+      open();
+      expect((await first).isError).not.toBe(true);
+    }
+    finally
+    {
+      renderer.hold = Promise.resolve();
+      await client.close();
+    }
+    renderer.refuse = new PageRefusedError("TOO_LARGE", "The page is too large to be read");
+    const again = await connect();
+    try
+    {
+      const large = await again.callTool({
+        name: "open_page",
+        arguments: { address: "https://example.test/c", lane: "CONVERSATION" },
+      });
+      expect(large.isError).toBe(true);
+      expect(JSON.stringify(large.content)).toContain("TOO_LARGE");
+      renderer.refuse = null;
+      const internal = await again.callTool({
+        name: "open_page",
+        arguments: { address: "http://10.0.0.5/", lane: "CONVERSATION" },
+      });
+      expect(internal.isError).toBe(true);
+      expect(JSON.stringify(internal.content)).toContain("NOT_PUBLIC");
+    }
+    finally
+    {
+      renderer.refuse = null;
+      await again.close();
+    }
+  });
+});

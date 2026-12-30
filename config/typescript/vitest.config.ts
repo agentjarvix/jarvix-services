@@ -108,6 +108,17 @@ export default defineConfig({
       },
       {
         test: {
+          // What needs no browser: the lanes, the address rules, the opening of a page and the MCP door, against a fake engine.
+          name: "web-browser-unit",
+          root: "services/web-browser",
+          include: ["test/**/*.test.ts"],
+          exclude: ["test/chromium/**"],
+          environment: "node",
+          testTimeout: 60000,
+        },
+      },
+      {
+        test: {
           name: "knowledge-base",
           globalSetup: [knowledgePostgresql],
           // Files share the run's PostgreSQL, each file with its own database.
