@@ -135,7 +135,13 @@ export async function runLoad(shutdown: AbortSignal): Promise<void>
         return loadLatestDivisions({
           releases: (releasesSignal) => source.releases(overtureCatalogUrl, releasesSignal),
           publishedRelease: () => regions.readOvertureRelease(),
-          captureBridge: (bridgeSignal) => captureOvertureIbgeBridge(bridgeSignal),
+          captureBridge: (bridgeSignal) =>
+            captureOvertureIbgeBridge(
+              bridgeSignal,
+              fetch,
+              (bridgeSource, dropped, total) =>
+                logger.warn({ source: bridgeSource, dropped, total }, "municipality bridge rows dropped"),
+            ),
           publish: (input, publishSignal) =>
             loadOvertureDivisions(regions, source, input.release, input.bridge, publishSignal),
         }, signal);

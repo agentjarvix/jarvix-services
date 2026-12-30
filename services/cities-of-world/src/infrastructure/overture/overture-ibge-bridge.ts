@@ -10,25 +10,52 @@ import type { OvertureSourceCity } from "./divisions-extract.ts";
 const municipalityCode = z.string().regex(/^\d{7}$/u);
 const wikidataId = z.string().regex(/^Q[1-9]\d*$/u);
 const relationId = z.string().regex(/^[1-9]\d*$/u);
-const WikidataResults = z.object({
-  results: z.object({
-    bindings: z.array(z.object({
-      item: z.object({
-        value: z.string().regex(/^https?:\/\/www\.wikidata\.org\/entity\/Q[1-9]\d*$/u),
-      }),
-      code: z.object({ value: municipalityCode }),
-      relation: z.object({ value: relationId }).optional(),
-    })).nonempty(),
+const WikidataBinding = z.object({
+  item: z.object({
+    value: z.string().regex(/^https?:\/\/www\.wikidata\.org\/entity\/Q[1-9]\d*$/u),
   }),
+  code: z.object({ value: municipalityCode }),
+  relation: z.object({ value: relationId }).optional(),
 });
-const OsmResults = z.object({
-  remark: z.never().optional(),
-  elements: z.array(z.object({
-    type: z.literal("relation"),
-    id: z.int().positive(),
-    tags: z.object({ "IBGE:GEOCODIGO": z.string() }),
-  })).nonempty(),
+const WikidataRows = z.object({ results: z.object({ bindings: z.array(z.unknown()) }) });
+const OsmElement = z.object({
+  type: z.literal("relation"),
+  id: z.int().positive(),
+  tags: z.object({ "IBGE:GEOCODIGO": z.string() }),
 });
+const OsmRows = z.object({ remark: z.never().optional(), elements: z.array(z.unknown()) });
+/** Past this share of rows a source cannot be read, the query or its format changed; a stray bad row is not that. */
+const maximumDroppedShare = 0.01;
+
+export type BridgeSource = "wikidata" | "osm";
+/** Told how many rows of a source were dropped for their shape, never which. */
+export type ReportDroppedRows = (source: BridgeSource, dropped: number, total: number) => void;
+
+function keepValidRows<Row>(
+  source: BridgeSource,
+  rows: readonly unknown[],
+  schema: z.ZodType<Row>,
+  report: ReportDroppedRows,
+): Row[]
+{
+  const kept: Row[] = [];
+  for (const row of rows)
+  {
+    const parsed = schema.safeParse(row);
+    if (parsed.success) kept.push(parsed.data);
+  }
+  const dropped = rows.length - kept.length;
+  if (kept.length === 0) throw new Error(`Municipality bridge has no usable ${source} rows`);
+  if (dropped > rows.length * maximumDroppedShare)
+  {
+    throw new Error(
+      `Municipality bridge dropped ${String(dropped)} of ${String(rows.length)} ${source} rows`,
+    );
+  }
+  if (dropped > 0) report(source, dropped, rows.length);
+  return kept;
+}
+
 const wikidataQuery =
   "SELECT ?item ?code ?relation WHERE { ?item wdt:P1585 ?code. OPTIONAL { ?item wdt:P402 ?relation. } }";
 const osmQuery = "[out:json][timeout:45];relation[\"IBGE:GEOCODIGO\"];out tags;";
@@ -36,6 +63,8 @@ const osmQuery = "[out:json][timeout:45];relation[\"IBGE:GEOCODIGO\"];out tags;"
 export async function captureOvertureIbgeBridge(
   signal: AbortSignal,
   fetchRequest: typeof fetch = fetch,
+  report: ReportDroppedRows = () =>
+  {},
 ): Promise<OvertureIbgeBridge>
 {
   const wikidata = new URL("https://query-next.wikidata.org/sparql");
@@ -72,12 +101,14 @@ export async function captureOvertureIbgeBridge(
   });
   const digest = createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
   const snapshot = { ...inputs, digest };
-  verifiedMunicipalityCodes(snapshot);
+  verifiedMunicipalityCodes(snapshot, report);
   return snapshot;
 }
 
 export function verifiedMunicipalityCodes(
   snapshot: OvertureIbgeBridge,
+  report: ReportDroppedRows = () =>
+  {},
 ): (city: OvertureSourceCity) => readonly string[]
 {
   const inputs = OvertureBridgeInputsSchema.parse(snapshot);
@@ -95,12 +126,19 @@ export function verifiedMunicipalityCodes(
     codes.add(code);
     map.set(key, codes);
   }
-  for (const binding of WikidataResults.parse(JSON.parse(inputs.wikidata)).results.bindings)
+  const bindings = keepValidRows(
+    "wikidata",
+    WikidataRows.parse(JSON.parse(inputs.wikidata)).results.bindings,
+    WikidataBinding,
+    report,
+  );
+  for (const binding of bindings)
   {
     add(wikidataCodes, wikidataId.parse(binding.item.value.split("/").at(-1)), binding.code.value);
     if (binding.relation !== undefined) add(relationCodes, binding.relation.value, binding.code.value);
   }
-  for (const relation of OsmResults.parse(JSON.parse(inputs.osm)).elements)
+  const elements = keepValidRows("osm", OsmRows.parse(JSON.parse(inputs.osm)).elements, OsmElement, report);
+  for (const relation of elements)
   {
     const code = municipalityCode.safeParse(relation.tags["IBGE:GEOCODIGO"]);
     if (code.success) add(osmCodes, String(relation.id), code.data);
