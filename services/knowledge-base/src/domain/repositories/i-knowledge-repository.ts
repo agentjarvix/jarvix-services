@@ -130,7 +130,7 @@ export interface NoteToAdd
 {
   readonly text: string;
   readonly language: SourceLanguage;
-  /** The person who said it, as the application knows them: erasing the person erases the note. */
+  /** The person who said it, as the application knows them: erasing the person keeps the note, with no author. */
   readonly saidById?: string;
 }
 

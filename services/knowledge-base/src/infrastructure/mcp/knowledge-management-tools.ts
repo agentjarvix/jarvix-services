@@ -35,7 +35,7 @@ const AddNoteInputSchema = z.strictObject({
   text: NoteTextSchema,
   language: LanguageSchema,
   saidById: z.string().min(1).max(200).optional().describe(
-    "The person who said it, as the application knows them: erasing the person erases the note.",
+    "The person who said it, as the application knows them. Erasing the person keeps the note as a fact of the business, with no author.",
   ),
 });
 
