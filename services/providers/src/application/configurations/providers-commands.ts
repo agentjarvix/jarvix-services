@@ -178,9 +178,11 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
 }
 
 /**
- * Loads the provider catalog from Overture every day, as a process of its own: it holds a login that writes the
- * catalog and Mastra's runs, while the process that answers requests holds only a reader. It asks cities-of-world
- * over the network, as the application and tenant it is configured with, and runs until it is stopped.
+ * Loads the provider catalog from Overture, as a process of its own: every minute it looks for the cities that have no
+ * receipt for their present input and scans each one, where it stopped, under that city's lock, so that any number of
+ * these processes can run. It holds a login that writes the catalog, while the process that answers requests holds only
+ * a reader. It asks cities-of-world over the network, as the application and tenant it is configured with, and runs
+ * until it is stopped.
  */
 export async function runLoad(shutdown: AbortSignal): Promise<void>
 {
@@ -200,12 +202,7 @@ export async function runLoad(shutdown: AbortSignal): Promise<void>
   });
   try
   {
-    await loader.mastra.startWorkers();
-    await new Promise<void>((resolve) =>
-    {
-      if (shutdown.aborted) resolve();
-      shutdown.addEventListener("abort", () => resolve(), { once: true });
-    });
+    await loader.loop.run(AbortSignal.any([shutdown, loader.shutdown]));
   }
   finally
   {

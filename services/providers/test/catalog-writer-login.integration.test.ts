@@ -59,13 +59,13 @@ it("writes a web Provider's keys with the catalog writer login, which holds noth
   expect(keys.rows.length).toBeGreaterThan(0);
 });
 
-it("cannot read or write the pipeline, Mastra's or any other table, and cannot change the schema", async () =>
+it("cannot read or write the pipeline, the scan progress or any other table, and cannot change the schema", async () =>
 {
   const refused: readonly string[] = [
     "SELECT * FROM pipeline_state",
     "INSERT INTO pipeline_state DEFAULT VALUES",
     "DELETE FROM pipeline_configuration",
-    "SELECT * FROM services_providers.mastra_workflow_snapshot",
+    "SELECT * FROM services_providers.overture_scan_progress",
     "SELECT * FROM provider_history",
     "SELECT * FROM google_places_quota_reservation",
     "CREATE TABLE not_allowed (id int)",

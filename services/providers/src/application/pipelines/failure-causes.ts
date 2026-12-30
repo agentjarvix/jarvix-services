@@ -1,6 +1,6 @@
 /**
- * What each wrapped failure carries, outermost first, for a log line: Mastra wraps a step's original failure in its own
- * error, and a serialized error is a plain object, so the logger's error serializer cannot be relied on to show it.
+ * What each wrapped failure carries, outermost first, for a log line: a failure is often wrapped by the code that
+ * caught it, and a serialized error is a plain object, so the logger's error serializer cannot be relied on to show it.
  */
 export function causeChain(error: unknown): readonly string[]
 {

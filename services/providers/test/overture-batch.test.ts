@@ -1,6 +1,4 @@
 import { OvertureImportError } from "@agentjarvix/sdk/overture";
-import { Mastra } from "@mastra/core/mastra";
-import { InMemoryStore } from "@mastra/core/storage";
 import pino from "pino";
 import { expect, it, vi } from "vitest";
 import { OvertureSettings } from "../src/application/configurations/overture-configuration.ts";
@@ -16,20 +14,17 @@ import {
   overtureContribution,
   type WriteOvertureSources,
 } from "../src/application/overture/overture-provider-output.ts";
-import {
-  captureOvertureRegionalAdmission,
-  createOvertureRegionalAdmissionWorkflow,
-} from "../src/application/overture/overture-regional-admission-workflow.ts";
-import { createOvertureRegionalScanWorkflow } from "../src/application/overture/overture-regional-scan-workflow.ts";
+import { scanOvertureRegion } from "../src/application/overture/overture-region-scan.ts";
+import { captureOvertureRegionalAdmission } from "../src/application/overture/overture-regional-admission-workflow.ts";
 import { selectOvertureRegionalWork } from "../src/application/overture/overture-regional-selection.ts";
-import { createOvertureRegionalWorkflow } from "../src/application/overture/overture-regional-workflow.ts";
 import {
   type IOvertureSource,
   type OverturePlace,
 } from "../src/application/overture/overture-source-contract.ts";
+import type { PipelineCompletion } from "../src/application/pipelines/pipeline-completion-contract.ts";
 import { Provider } from "../src/domain/entities/provider/provider.ts";
 import type { CityPointsRequest } from "../src/domain/repositories/cities/i-cities.ts";
-import { createOvertureBatchWorkflow } from "./support/overture-batch-workflow.ts";
+import { InMemoryScanProgress } from "./support/in-memory-scan-progress.ts";
 import { providerLookup } from "./support/provider-lookup.ts";
 
 const regionId = "019b0000-0000-7000-8000-000000000001";
@@ -104,7 +99,7 @@ it("classifies each bounded batch against its frozen revision before writing", a
       refusal: { identifier: request.identifier, reason: "NO_USABLE_PHONE" as const },
     })))
   );
-  const workflow = createOvertureBatchWorkflow(
+  const processor = createOvertureBatchProcessor(
     source,
     providers,
     () => Promise.resolve(new OvertureSettings(60, 2, 2, null, null)),
@@ -112,35 +107,18 @@ it("classifies each bounded batch against its frozen revision before writing", a
     pino({ enabled: false }),
     { classifyPoints },
   );
-  const mastra = new Mastra({
-    storage: new InMemoryStore({ id: "overture-classification" }),
-    workflows: { workflow },
-    logger: false,
-  });
-  try
-  {
-    expect((await (await workflow.createRun({ runId: "valid" })).start({ inputData: input })).status).toBe(
-      "success",
-    );
-    expect(classifyPoints).toHaveBeenCalledWith([{
-      regionId,
-      revision: input.admission.boundaryRevision,
-      points: [place.position, outside.position],
-    }]);
-    expect(write.mock.calls[0]?.[0].map((request) => request.identifier.value)).toEqual(["gers-one"]);
-    // The whole batch asks for its retained Providers once, with only the candidates inside the boundary.
-    expect(providers.findByIdentifiers).toHaveBeenCalledOnce();
-    expect(providers.findByIdentifiers).toHaveBeenCalledWith([{ system: "GERS", value: "gers-one" }]);
-    expect(
-      (await (await workflow.createRun({ runId: "revision-changed" })).start({ inputData: input })).status,
-    )
-      .toBe("failed");
-    expect(write).toHaveBeenCalledOnce();
-  }
-  finally
-  {
-    await mastra.shutdown();
-  }
+  await processor(input, new AbortController().signal);
+  expect(classifyPoints).toHaveBeenCalledWith([{
+    regionId,
+    revision: input.admission.boundaryRevision,
+    points: [place.position, outside.position],
+  }]);
+  expect(write.mock.calls[0]?.[0].map((request) => request.identifier.value)).toEqual(["gers-one"]);
+  // The whole batch asks for its retained Providers once, with only the candidates inside the boundary.
+  expect(providers.findByIdentifiers).toHaveBeenCalledOnce();
+  expect(providers.findByIdentifiers).toHaveBeenCalledWith([{ system: "GERS", value: "gers-one" }]);
+  await expect(processor(input, new AbortController().signal)).rejects.toThrow();
+  expect(write).toHaveBeenCalledOnce();
 });
 
 it("skips retained facts and confirms the batch only after its writes", async () =>
@@ -186,7 +164,7 @@ it("skips retained facts and confirms the batch only after its writes", async ()
       },
     }));
   });
-  const workflow = createOvertureBatchWorkflow(
+  const processor = createOvertureBatchProcessor(
     source,
     providers,
     () => Promise.resolve(new OvertureSettings(60, 2, 2, null, null)),
@@ -194,15 +172,9 @@ it("skips retained facts and confirms the batch only after its writes", async ()
     pino({ enabled: false }),
     classification,
   );
-  const mastra = new Mastra({
-    storage: new InMemoryStore({ id: "overture-batch-test" }),
-    workflows: { workflow },
-    logger: false,
-  });
   try
   {
-    const run = await workflow.createRun({ runId: "batch" });
-    const pending = run.start({ inputData: input });
+    const pending = processor(input, new AbortController().signal);
     await called;
     expect(write).toHaveBeenCalledOnce();
     expect(write.mock.calls[0]?.[0]).toHaveLength(1);
@@ -214,9 +186,7 @@ it("skips retained facts and confirms the batch only after its writes", async ()
     ]);
     release();
     const result = await pending;
-    expect(result.status).toBe("success");
-    if (result.status !== "success") throw new Error("Expected confirmed batch");
-    expect(result.result).toEqual({
+    expect(result).toEqual({
       nextCursor: { asset: 0, row: 2 },
       scanned: 2,
       skipped: 1,
@@ -227,7 +197,6 @@ it("skips retained facts and confirms the batch only after its writes", async ()
   finally
   {
     release();
-    await mastra.shutdown();
   }
 });
 
@@ -264,7 +233,7 @@ it("updates a retained closed place without creating a new closed place", async 
       refusal: { identifier: request.identifier, reason: "NO_USABLE_PHONE" as const },
     })))
   );
-  const workflow = createOvertureBatchWorkflow(
+  const processor = createOvertureBatchProcessor(
     source,
     providers,
     () => Promise.resolve(new OvertureSettings(60, 2, 2, null, null)),
@@ -272,21 +241,8 @@ it("updates a retained closed place without creating a new closed place", async 
     pino({ enabled: false }),
     classification,
   );
-  const mastra = new Mastra({
-    storage: new InMemoryStore({ id: "overture-closed" }),
-    workflows: { workflow },
-    logger: false,
-  });
-  try
-  {
-    const result = await (await workflow.createRun()).start({ inputData: input });
-    expect(result.status).toBe("success");
-    expect(write.mock.calls[0]?.[0].map((request) => request.identifier.value)).toEqual([place.id]);
-  }
-  finally
-  {
-    await mastra.shutdown();
-  }
+  await processor(input, new AbortController().signal);
+  expect(write.mock.calls[0]?.[0].map((request) => request.identifier.value)).toEqual([place.id]);
 });
 
 it("does not change a retained Overture source missing from a new scan", async () =>
@@ -310,7 +266,7 @@ it("does not change a retained Overture source missing from a new scan", async (
     ...providerLookup(() => retained),
   };
   const write = vi.fn<WriteOvertureSources>();
-  const workflow = createOvertureBatchWorkflow(
+  const processor = createOvertureBatchProcessor(
     source,
     providers,
     () => Promise.resolve(new OvertureSettings(60, 2, 2, null, null)),
@@ -318,23 +274,10 @@ it("does not change a retained Overture source missing from a new scan", async (
     pino({ enabled: false }),
     classification,
   );
-  const mastra = new Mastra({
-    storage: new InMemoryStore({ id: "overture-omission" }),
-    workflows: { workflow },
-    logger: false,
-  });
-  try
-  {
-    const result = await (await workflow.createRun()).start({ inputData: input });
-    expect(result.status).toBe("success");
-    expect(write).not.toHaveBeenCalled();
-    expect(providers.findByIdentifiers).not.toHaveBeenCalled();
-    expect(retained.sources[0]?.sourceRelease).toBe("2026-08-24.0");
-  }
-  finally
-  {
-    await mastra.shutdown();
-  }
+  await processor(input, new AbortController().signal);
+  expect(write).not.toHaveBeenCalled();
+  expect(providers.findByIdentifiers).not.toHaveBeenCalled();
+  expect(retained.sources[0]?.sourceRelease).toBe("2026-08-24.0");
 });
 
 it("advances a regional scan only after each batch is confirmed", async () =>
@@ -363,43 +306,42 @@ it("advances a regional scan only after each batch is confirmed", async () =>
     pino({ enabled: false }),
     classification,
   );
-  const workflow = createOvertureRegionalScanWorkflow(batch, pino({ enabled: false }));
-  const mastra = new Mastra({
-    storage: new InMemoryStore({ id: "overture-scan" }),
-    workflows: { workflow },
-    logger: false,
-  });
-  try
-  {
-    const result = await (await workflow.createRun()).start({
-      inputData: {
-        operationId: input.operationId,
-        admission: {
-          ...input.admission,
-          loadProfile: {
-            catalogUrl: "https://example.invalid/catalog",
-            intervalSeconds: 60,
-            scanBatchSize: 1,
-            writeBatchSize: 1,
-            writeBatchGapMs: 120,
-          },
-        },
+  const progress = new InMemoryScanProgress();
+  const recordCompletion = vi.fn((receipt: PipelineCompletion) => Promise.resolve(receipt));
+  const outcome = await scanOvertureRegion(
+    {
+      progress,
+      processBatch: batch,
+      repository: { readCompletion: () => Promise.resolve(null), recordCompletion },
+      logger: pino({ enabled: false }),
+      now: Date.now,
+    },
+    {
+      ...input.admission,
+      loadProfile: {
+        catalogUrl: "https://example.invalid/catalog",
+        intervalSeconds: 60,
+        scanBatchSize: 1,
+        writeBatchSize: 1,
+        writeBatchGapMs: 120,
       },
-    });
-    expect(result.status).toBe("success");
-    if (result.status !== "success") throw new Error("Expected a confirmed scan");
-    expect(result.result).toMatchObject({ cursor: null, scanned: 2, submitted: 2, refused: 2 });
-    expect(write).toHaveBeenCalledTimes(2);
-    expect((writeTimes[1] ?? 0) - (writeTimes[0] ?? 0)).toBeGreaterThanOrEqual(100);
-    expect(source.batch.mock.calls.map((call) => call[1])).toEqual([
-      { asset: 0, row: 0 },
-      { asset: 0, row: 1 },
-    ]);
-  }
-  finally
-  {
-    await mastra.shutdown();
-  }
+    },
+    new AbortController().signal,
+  );
+  expect(outcome).toBe("COMPLETED");
+  expect(recordCompletion.mock.calls[0]?.[0]).toMatchObject({
+    recordCount: "0",
+    overtureSummary: { refusalCounts: [{ reason: "NO_USABLE_PHONE", count: 2 }] },
+  });
+  expect(progress.rows.size).toBe(0);
+  // The cursor was kept after the first confirmed batch, before the second was read.
+  expect(progress.saves.map((saved) => saved.cursor)).toEqual([{ asset: 0, row: 0 }, { asset: 0, row: 1 }]);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect((writeTimes[1] ?? 0) - (writeTimes[0] ?? 0)).toBeGreaterThanOrEqual(100);
+  expect(source.batch.mock.calls.map((call) => call[1])).toEqual([
+    { asset: 0, row: 0 },
+    { asset: 0, row: 1 },
+  ]);
 });
 
 it("pins the published international Division boundary and release for a regional scan", async () =>
@@ -418,7 +360,7 @@ it("pins the published international Division boundary and release for a regiona
         settings: {},
       }),
     ),
-    recordCompletion: vi.fn((receipt) => Promise.resolve(receipt)),
+    recordCompletion: vi.fn((completion: PipelineCompletion) => Promise.resolve(completion)),
     readCompletion: vi.fn().mockResolvedValue(null),
   };
   const revision = { divisionId: "toronto", release: "2026-09-23.0", boundaryDigest: "a".repeat(64) };
@@ -465,13 +407,6 @@ it("pins the published international Division boundary and release for a regiona
       writeBatchSize: 1,
       writeBatchGapMs: 1000,
     });
-  const admission = createOvertureRegionalAdmissionWorkflow(
-    repository,
-    cities,
-    source,
-    logger,
-    readProfile,
-  );
   const batch = createOvertureBatchProcessor(
     source,
     providers,
@@ -480,25 +415,20 @@ it("pins the published international Division boundary and release for a regiona
     logger,
     classification,
   );
-  const workflow = createOvertureRegionalWorkflow(
-    admission,
-    createOvertureRegionalScanWorkflow(batch, logger),
-    repository,
-  );
-  const mastra = new Mastra({
-    storage: new InMemoryStore({ id: "overture-regional" }),
-    workflows: { workflow },
-    logger: false,
-  });
-  try
+  const progress = new InMemoryScanProgress();
   {
     const pinned = await captureOvertureRegionalAdmission(repository, cities, source, readProfile, [
       regionId,
       "LIVE",
     ], new AbortController().signal);
-    const result = await (await workflow.createRun({ runId: "regional" })).start({ inputData: pinned });
-    expect(result.status).toBe("success");
-    if (result.status !== "success") throw new Error("Expected regional acquisition");
+    const scan = (admitted: typeof pinned) =>
+      scanOvertureRegion(
+        { progress, processBatch: batch, repository, logger, now: Date.now },
+        admitted,
+        new AbortController().signal,
+      );
+    expect(await scan(pinned)).toBe("COMPLETED");
+    const receipt = repository.recordCompletion.mock.calls[0]?.[0];
     expect(pinned.boundaryRevision).toEqual(revision);
     expect(pinned.boundary.countryCode).toBe("CA");
     expect(write.mock.calls[0]?.[0][0]?.contribution.contactCandidates).toMatchObject([
@@ -518,7 +448,7 @@ it("pins the published international Division boundary and release for a regiona
     ]);
     expect(cities.readBoundaries).toHaveBeenCalledWith([regionId]);
     expect(pinned.boundary).not.toHaveProperty("polygons");
-    expect(result.result).toMatchObject({
+    expect(receipt).toMatchObject({
       regionId,
       inputFingerprint: pinned.fingerprint,
       recordCount: "0",
@@ -529,13 +459,12 @@ it("pins the published international Division boundary and release for a regiona
       },
     });
     expect(repository.recordCompletion).toHaveBeenCalledOnce();
-    expect(result.result.overtureSummary?.startedAt).toMatch(/^\d{4}-/u);
-    expect(result.result.overtureSummary?.durationMs).toBeGreaterThanOrEqual(0);
+    expect(receipt?.overtureSummary?.startedAt).toMatch(/^\d{4}-/u);
+    expect(receipt?.overtureSummary?.durationMs).toBeGreaterThanOrEqual(0);
     repository.recordCompletion.mockRejectedValueOnce(new Error("receipt unavailable"));
-    const withoutReceipt = await (await workflow.createRun({ runId: "receipt-failure" })).start({
-      inputData: pinned,
-    });
-    expect(withoutReceipt.status).toBe("failed");
+    await expect(scan(pinned)).rejects.toThrow("receipt unavailable");
+    // The receipt failed after the whole input was read; the progress stays, at its last confirmed batch.
+    expect(progress.rows.size).toBe(1);
     const controls = {
       enabled: vi.fn().mockResolvedValue([{ regionId, mode: "LIVE" }]),
       regions: vi.fn().mockResolvedValue([]),
@@ -568,7 +497,7 @@ it("pins the published international Division boundary and release for a regiona
     expect([...nextTick.keys()][0]).not.toBe([...due.keys()][0]);
     expect(source.releases).not.toHaveBeenCalled();
     expect(source.publication).not.toHaveBeenCalled();
-    repository.readCompletion.mockResolvedValue(result.result);
+    repository.readCompletion.mockResolvedValue(receipt);
     expect(
       (await selectOvertureRegionalWork(
         new Date(),
@@ -584,29 +513,6 @@ it("pins the published international Division boundary and release for a regiona
       ...input.admission.publication,
       taxonomy: { ...taxonomy, contentHash: "changed" },
     });
-    const changed = await (await workflow.createRun({ runId: "changed" })).start({ inputData: pinned });
-    expect(changed.status).toBe("failed");
-    expect(source.batch).toHaveBeenCalledTimes(2);
-    expect(repository.recordCompletion).toHaveBeenCalledTimes(2);
-    source.publication.mockResolvedValue({
-      ...input.admission.publication,
-      assets: input.admission.publication.assets.map((asset) => ({ ...asset, etag: "changed" })),
-    });
-    expect((await (await workflow.createRun({ runId: "changed-asset" })).start({ inputData: pinned })).status)
-      .toBe("failed");
-    expect(source.batch).toHaveBeenCalledTimes(2);
-    source.publication.mockResolvedValue(input.admission.publication);
-    cities.readBoundaries.mockResolvedValueOnce([{
-      regionId,
-      revision: { ...revision, boundaryDigest: "b".repeat(64) },
-      bbox: [0, 0, 1, 1],
-      wkb: new Uint8Array(),
-    }]);
-    expect(
-      (await (await workflow.createRun({ runId: "changed-boundary" })).start({ inputData: pinned })).status,
-    )
-      .toBe("failed");
-    expect(source.batch).toHaveBeenCalledTimes(2);
     cities.readBoundaries.mockResolvedValueOnce([]);
     expect(
       (await selectOvertureRegionalWork(
@@ -664,10 +570,6 @@ it("pins the published international Division boundary and release for a regiona
       )).size,
     ).toBe(1);
   }
-  finally
-  {
-    await mastra.shutdown();
-  }
 });
 
 it("pauses at a confirmed batch boundary and resumes without advancing while disabled", async () =>
@@ -707,27 +609,36 @@ it("pauses at a confirmed batch boundary and resumes without advancing while dis
     pino({ enabled: false }),
     classification,
   );
-  const workflow = createOvertureRegionalScanWorkflow(batch, pino({ enabled: false }));
-  const mastra = new Mastra({
-    storage: new InMemoryStore({ id: "overture-pause" }),
-    workflows: { workflow },
-    logger: false,
-  });
-  try
-  {
-    const run = await workflow.createRun();
-    const pending = run.start({ inputData: { operationId: input.operationId, admission: input.admission } });
-    await pauseObserved;
-    expect(source.batch).toHaveBeenCalledTimes(1);
-    expect(write).toHaveBeenCalledTimes(1);
-    enabled = true;
-    const result = await pending;
-    expect(result.status).toBe("success");
-    expect(write).toHaveBeenCalledTimes(2);
-  }
-  finally
-  {
-    enabled = true;
-    await mastra.shutdown();
-  }
-}, 10000);
+  const progress = new InMemoryScanProgress();
+  const recordCompletion = vi.fn((receipt: PipelineCompletion) => Promise.resolve(receipt));
+  const dependencies = {
+    progress,
+    processBatch: batch,
+    repository: { readCompletion: () => Promise.resolve(null), recordCompletion },
+    logger: pino({ enabled: false }),
+    now: Date.now,
+  };
+  const admission = {
+    ...input.admission,
+    loadProfile: {
+      catalogUrl: "https://example.invalid/catalog",
+      intervalSeconds: 60,
+      scanBatchSize: 1,
+      writeBatchSize: 1,
+      writeBatchGapMs: 0,
+    },
+  };
+  expect(await scanOvertureRegion(dependencies, admission, new AbortController().signal)).toBe("PAUSED");
+  await pauseObserved;
+  expect(source.batch).toHaveBeenCalledTimes(1);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(progress.rows.get(regionId)?.cursor).toEqual({ asset: 0, row: 1 });
+  enabled = true;
+  expect(await scanOvertureRegion(dependencies, admission, new AbortController().signal)).toBe("COMPLETED");
+  expect(write).toHaveBeenCalledTimes(2);
+  // The second round read from the kept cursor and did not read the first batch again.
+  expect(source.batch.mock.calls.map((call) => call[1])).toEqual([
+    { asset: 0, row: 0 },
+    { asset: 0, row: 1 },
+  ]);
+});

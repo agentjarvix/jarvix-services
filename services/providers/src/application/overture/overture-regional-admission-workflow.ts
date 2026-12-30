@@ -1,6 +1,5 @@
 import { compareOvertureReleases, OvertureImportError } from "@agentjarvix/sdk/overture";
 import { createHash } from "node:crypto";
-import type { Logger } from "pino";
 import type { z } from "zod";
 import type { ICities } from "../../domain/repositories/cities/i-cities.ts";
 import type { OvertureLoadProfile } from "../../domain/repositories/provider/overture-load-profile.ts";
@@ -10,7 +9,6 @@ import {
   type OvertureWorkflowInputSchema,
 } from "../configurations/overture-configuration.ts";
 import type { PipelineStore } from "../configurations/pipeline-configuration.ts";
-import { createOvertureRecoveryWorkflow } from "./overture-recovery-workflow.ts";
 import { type IOvertureSource } from "./overture-source-contract.ts";
 
 const RegionalIdentitySchema = OvertureRegionalAdmissionSchema.pick({
@@ -94,38 +92,4 @@ export async function captureOvertureRegionalAdmission(
     fingerprint,
     observedAt: new Date().toISOString(),
   });
-}
-
-/** Revalidate the dispatch input before any Provider writes. */
-export function createOvertureRegionalAdmissionWorkflow(
-  repository: Pick<PipelineStore<unknown, unknown>, "readState" | "readConfiguration">,
-  cities: Pick<ICities, "readRegions" | "readBoundaries">,
-  source: Pick<IOvertureSource, "releases" | "publication">,
-  logger: Logger,
-  readProfile: () => Promise<OvertureLoadProfile>,
-)
-{
-  return createOvertureRecoveryWorkflow(
-    "overture-regional-admission",
-    OvertureRegionalAdmissionSchema,
-    OvertureRegionalAdmissionSchema,
-    async (pinned, signal) =>
-    {
-      if (pinned.loadProfile === undefined)
-      {
-        throw new OvertureImportError("OVERTURE_INPUT_CHANGED");
-      }
-      const current = await captureOvertureRegionalAdmission(
-        repository,
-        cities,
-        source,
-        readProfile,
-        [pinned.regionId, pinned.mode],
-        signal,
-      );
-      if (current.fingerprint !== pinned.fingerprint) throw new OvertureImportError("OVERTURE_INPUT_CHANGED");
-      return pinned;
-    },
-    logger,
-  );
 }

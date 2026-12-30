@@ -38,6 +38,18 @@ export interface OvertureLoadProfile {
   writeBatchSize: number;
 }
 
+export interface OvertureScanProgress {
+  attempts: Generated<number>;
+  counts: Json;
+  cursor: Json;
+  givenUp: Generated<boolean>;
+  inputFingerprint: string;
+  nextAttemptAt: Timestamp | null;
+  regionId: string;
+  startedAt: Timestamp;
+  windowStartedAt: Timestamp | null;
+}
+
 export interface PipelineCompletion {
   completedAt: Generated<Timestamp>;
   inputFingerprint: string;
@@ -71,6 +83,7 @@ export interface ProviderKey {
 
 export interface DB {
   "overtureLoadProfile": OvertureLoadProfile;
+  "overtureScanProgress": OvertureScanProgress;
   "pipelineCompletion": PipelineCompletion;
   "pipelineConfiguration": PipelineConfiguration;
   "pipelineState": PipelineState;

@@ -27,7 +27,7 @@ afterAll(async () =>
 }, 300000);
 
 it(
-  "wires the loader against the real database and index, registers its workflows, and closes without leaving a pool open",
+  "wires the loader against the real database and index, builds its load loop, and closes without leaving a pool open",
   async () =>
   {
     const readRegions = vi.fn<ICities["readRegions"]>();
@@ -46,9 +46,7 @@ it(
     });
     try
     {
-      const workflows = Object.keys(loader.mastra.listWorkflows());
-      expect(workflows).toContain("overture-publication-check");
-      expect(workflows).toContain("schedule");
+      expect(loader.loop).toBeDefined();
       await loader.providers.health();
     }
     finally

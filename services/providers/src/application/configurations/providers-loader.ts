@@ -1,51 +1,30 @@
 import { OvertureImportError } from "@agentjarvix/sdk/overture";
-import { Mastra } from "@mastra/core/mastra";
-import { PostgresStoreVNext } from "@mastra/pg";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { ICities } from "../../domain/repositories/cities/i-cities.ts";
 import { ElasticsearchProviderRepository } from "../../infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
-import {
-  createOverturePublicationCheck,
-  readScheduledOverturePublication,
-} from "../../infrastructure/mastra/overture-publication-check.ts";
-import { OvertureRegionalController } from "../../infrastructure/mastra/overture-regional-controller.ts";
-import {
-  createPipelineScheduleWorkflow,
-  type PipelineScheduleBinding,
-} from "../../infrastructure/mastra/pipeline-schedule-workflow.ts";
 import { OvertureSource } from "../../infrastructure/overture/overture-source.ts";
-import { PinoMastraLogger } from "../../infrastructure/pino/pino-mastra-logger.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
+import { PostgreSqlOvertureScanProgress } from "../../infrastructure/postgresql/overture-scan-progress.ts";
 import { PostgreSqlPipelineControls } from "../../infrastructure/postgresql/pipeline-controls.ts";
+import { withPipelineOwnership } from "../../infrastructure/postgresql/pipeline-ownership.ts";
 import { PostgreSqlPipelineStore } from "../../infrastructure/postgresql/pipeline-store.ts";
 import { readOvertureLoadProfile } from "../../infrastructure/postgresql/read-overture-load-profile.ts";
 import { ProviderWriter } from "../../infrastructure/provider-write/provider-writer.ts";
 import { createOvertureBatchProcessor } from "../overture/overture-batch.ts";
-import { createOvertureRegionalAdmissionWorkflow } from "../overture/overture-regional-admission-workflow.ts";
-import { createOvertureRegionalScanWorkflow } from "../overture/overture-regional-scan-workflow.ts";
+import { OvertureLoadLoop } from "../overture/overture-load-loop.ts";
+import { createOverturePublicationReader } from "../overture/overture-publication-reader.ts";
+import { scanOvertureRegion } from "../overture/overture-region-scan.ts";
 import { selectOvertureRegionalWork } from "../overture/overture-regional-selection.ts";
-import { createOvertureRegionalWorkflow } from "../overture/overture-regional-workflow.ts";
 import type { IOvertureSource } from "../overture/overture-source-contract.ts";
-import { causeChain } from "../pipelines/failure-causes.ts";
 import type { ProviderSourceRequest, ProviderSourceResult } from "../providers/provider-write-contract.ts";
-import {
-  overturePipelineName,
-  overtureProducerVersion,
-  OvertureRegionalAdmissionSchema,
-  OvertureSettings,
-} from "./overture-configuration.ts";
-
-interface SchemaRow
-{
-  readonly schema: string | null;
-}
+import { overturePipelineName, OvertureSettings } from "./overture-configuration.ts";
 
 export interface ProvidersLoaderConfiguration
 {
-  /** The loader's login: it writes the catalog, the pipeline tables and Mastra's runs. */
+  /** The loader's login: it writes the catalog and the pipeline tables. */
   readonly databaseUrl: string;
   readonly elasticsearchUrl: string;
   /** Names every index of this deployment; a test run keeps its own. */
@@ -57,14 +36,15 @@ export interface ProvidersLoaderConfiguration
   readonly cities: ICities;
   /** Where the Overture pipeline reads from; the public Overture catalog when absent. */
   readonly overtureSource?: IOvertureSource;
+  /** How long the load waits between rounds; a minute when absent. */
+  readonly roundMilliseconds?: number;
 }
 
 const OvertureControlMetadataSchema = z.record(z.string(), z.unknown());
 
 /**
  * The process that loads the provider catalog from Overture, apart from the one that answers requests: real
- * repositories, Mastra's own storage and the scheduler that runs one pipeline per city. Operational clients never
- * enter a workflow's durable input.
+ * repositories and the loop that scans each city that has no receipt for its present input, under that city's lock.
  */
 export async function createProvidersLoader(configuration: ProvidersLoaderConfiguration)
 {
@@ -101,7 +81,8 @@ export async function createProvidersLoader(configuration: ProvidersLoaderConfig
   const writer = new ProviderWriter(writerPool, providers);
   const cities = configuration.cities;
   const source = configuration.overtureSource ?? new OvertureSource();
-  const publicationCheck = createOverturePublicationCheck(source);
+  const readPublication = createOverturePublicationReader(source);
+  const progress = new PostgreSqlOvertureScanProgress(database);
   const repository = new PostgreSqlPipelineStore(
     database,
     overturePipelineName,
@@ -151,59 +132,16 @@ export async function createProvidersLoader(configuration: ProvidersLoaderConfig
     configuration.logger,
     cities,
   );
-  const regional = createOvertureRegionalWorkflow(
-    createOvertureRegionalAdmissionWorkflow(
-      repository,
-      cities,
-      source,
-      configuration.logger,
-      () => readOvertureLoadProfile(queryPool),
-    ),
-    createOvertureRegionalScanWorkflow(batch, configuration.logger),
-    repository,
-  );
-  // The login's search_path names the service schema, and Mastra keeps its tables there beside the service's own.
-  const databaseSchema = (await queryPool.query<SchemaRow>("SELECT current_schema() AS schema")).rows[0]
-    ?.schema;
-  if (databaseSchema === undefined || databaseSchema === null)
-  {
-    throw new Error("The loader login has no schema");
-  }
-  const storage = new PostgresStoreVNext({
-    id: "providers",
-    schemaName: databaseSchema,
-    disableInit: true,
-    connectionString: configuration.databaseUrl,
-    observability: { connectionString: configuration.databaseUrl, schemaName: databaseSchema },
-  });
-  const mastra = new Mastra({
-    storage,
-    logger: new PinoMastraLogger(configuration.logger),
-    workflows: { [regional.id]: regional, [publicationCheck.id]: publicationCheck },
-    recovery: { workflows: "off" },
-    notifications: { dispatch: { enabled: false } },
-  });
-  const controller = new OvertureRegionalController(regional, regionalPool);
-  // Aborted first when the loader drains: no scheduled read or run outlives the shutdown holding a pool client.
+  // Aborted first when the loader drains: no round or scan outlives the shutdown holding a pool client.
   const shutdown = new AbortController();
   let closing: Promise<void> | undefined;
-  const binding: PipelineScheduleBinding = {
-    pipelineName: overturePipelineName,
-    workflow: regional,
+  const loop = new OvertureLoadLoop({
     due: async (now, stepSignal) =>
     {
       const signal = AbortSignal.any([stepSignal, shutdown.signal]);
       signal.throwIfAborted();
       const profile = await readOvertureLoadProfile(queryPool);
-      const publication = await readScheduledOverturePublication(
-        publicationCheck,
-        regionalPool,
-        profile.catalogUrl,
-        profile.intervalSeconds,
-        now,
-        signal,
-      );
-      if (publication === null) return new Map();
+      const publication = await readPublication(profile.catalogUrl, profile.intervalSeconds, now, signal);
       return selectOvertureRegionalWork(
         now,
         controls,
@@ -215,14 +153,18 @@ export async function createProvidersLoader(configuration: ProvidersLoaderConfig
         publication,
       );
     },
-    recover: (requestId, regionId) => controller.recover(requestId, regionId),
-    settled: async (admission) =>
-    {
-      const pinned = OvertureRegionalAdmissionSchema.parse(admission);
-      return await repository.readCompletion(pinned.regionId, pinned.fingerprint, overtureProducerVersion)
-        !== null;
-    },
-  };
+    withRegionLock: (regionId, operation) =>
+      withPipelineOwnership(regionalPool, regionId, overturePipelineName, operation),
+    scan: (admission, signal) =>
+      scanOvertureRegion(
+        { progress, processBatch: batch, repository, logger: configuration.logger, now: Date.now },
+        admission,
+        signal,
+      ),
+    logger: configuration.logger,
+    now: Date.now,
+    intervalMilliseconds: configuration.roundMilliseconds ?? 60_000,
+  });
   const close = (): Promise<void> =>
   {
     closing ??= (async () =>
@@ -231,8 +173,7 @@ export async function createProvidersLoader(configuration: ProvidersLoaderConfig
       shutdown.abort(new Error("Providers loader is shutting down"));
       try
       {
-        await mastra.scheduler?.stop();
-        await mastra.shutdown();
+        await loop.idle();
       }
       catch (error)
       {
@@ -250,24 +191,7 @@ export async function createProvidersLoader(configuration: ProvidersLoaderConfig
   try
   {
     await providers.initialize();
-    const schedule = createPipelineScheduleWorkflow(
-      [binding],
-      regionalPool,
-      (failure) =>
-        configuration.logger.error({
-          event: failure.regionId === undefined
-            ? "pipeline_schedule_due_failed"
-            : "pipeline_schedule_region_failed",
-          pipelineName: failure.pipelineName,
-          regionId: failure.regionId,
-          runId: failure.runId,
-          causes: causeChain(failure.error),
-          err: failure.error,
-        }),
-      () => closing === undefined,
-    );
-    mastra.addWorkflow(schedule, "schedule");
-    return { mastra, providers, writer, close };
+    return { providers, writer, loop, shutdown: shutdown.signal, close };
   }
   catch (error)
   {
