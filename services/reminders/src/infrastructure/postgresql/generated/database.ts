@@ -24,9 +24,9 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface Reminder {
+  agentId: Generated<string>;
   alerts: Generated<Json>;
   alertsInPrivate: boolean | null;
-  platformId: Generated<string>;
   assigneeId: string | null;
   caseId: string | null;
   caseOpen: Generated<boolean>;
@@ -42,6 +42,7 @@ export interface Reminder {
   listId: string;
   notes: string | null;
   parentReminderId: string | null;
+  platformId: Generated<string>;
   priority: string | null;
   proposalAskedAt: Timestamp | null;
   proposedAt: Timestamp | null;
@@ -49,46 +50,45 @@ export interface Reminder {
   recurrence: Json | null;
   section: string | null;
   tags: Generated<string[]>;
-  agentId: Generated<string>;
   tenantId: Generated<string>;
   title: string;
 }
 
 export interface ReminderAlert {
-  platformId: Generated<string>;
+  agentId: Generated<string>;
   dueAt: Timestamp;
   id: Generated<string>;
   idempotencyKey: string;
   insistUntilConfirmed: Generated<boolean>;
   notifiedAt: Timestamp | null;
+  platformId: Generated<string>;
   recipientId: string;
   reminderId: string;
-  agentId: Generated<string>;
   tenantId: Generated<string>;
 }
 
 export interface ReminderGroupMember {
-  platformId: Generated<string>;
+  agentId: Generated<string>;
   groupId: string;
   personId: string;
-  agentId: Generated<string>;
+  platformId: Generated<string>;
   tenantId: Generated<string>;
 }
 
 export interface ReminderList {
-  platformId: Generated<string>;
+  agentId: Generated<string>;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
   name: string;
   ownerId: string;
   ownerKind: string;
+  platformId: Generated<string>;
   sections: Generated<string[]>;
-  agentId: Generated<string>;
   tenantId: Generated<string>;
 }
 
 export interface ReminderNotice {
-  platformId: Generated<string>;
+  agentId: Generated<string>;
   attempts: Generated<number>;
   body: string;
   createdAt: Generated<Timestamp>;
@@ -96,33 +96,33 @@ export interface ReminderNotice {
   id: string;
   nextAttemptAt: Timestamp | null;
   offeredMessageIds: Generated<string[]>;
-  agentId: Generated<string>;
+  platformId: Generated<string>;
   tenantId: Generated<string>;
 }
 
 export interface ReminderPersonZone {
-  platformId: Generated<string>;
-  personId: string;
   agentId: Generated<string>;
+  personId: string;
+  platformId: Generated<string>;
   tenantId: Generated<string>;
   timeZone: string;
   updatedAt: Generated<Timestamp>;
 }
 
 export interface ReminderTalkAlert {
+  agentId: Generated<string>;
   alertIndex: number;
-  platformId: Generated<string>;
   firedAt: Timestamp | null;
+  platformId: Generated<string>;
   recipientId: string;
   reminderId: string;
   targetPersonId: string | null;
   targetProviderId: string | null;
-  agentId: Generated<string>;
   tenantId: Generated<string>;
 }
 
 export interface Routine {
-  platformId: Generated<string>;
+  agentId: Generated<string>;
   createdAt: Generated<Timestamp>;
   createdById: string | null;
   failures: Generated<number>;
@@ -137,13 +137,13 @@ export interface Routine {
   ownerKind: string;
   pausedAt: Timestamp | null;
   pauseReason: string | null;
+  platformId: Generated<string>;
   recurrence: Json;
   resultsInPrivate: boolean | null;
   runId: string | null;
   runTime: string;
   runUntil: Timestamp | null;
   startsOn: Timestamp;
-  agentId: Generated<string>;
   tenantId: Generated<string>;
   timeZone: string;
 }
