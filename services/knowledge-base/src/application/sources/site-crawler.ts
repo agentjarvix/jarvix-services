@@ -60,7 +60,7 @@ export interface CrawlDependencies
    * The page as the Web Browser draws it, for a site that comes almost empty the simple way; null when this process
    * has no browser, and then every page is read the simple way.
    */
-  readonly renderPage: ((address: string) => Promise<PublicFetchResult>) | null;
+  readonly renderPage: ((scope: KnowledgeScope, address: string) => Promise<PublicFetchResult>) | null;
   readonly pause: (milliseconds: number) => Promise<void>;
   readonly now: () => number;
   readonly stopped: () => boolean;
@@ -157,10 +157,11 @@ export async function crawlSite(
   };
 
   // A site that needed the browser once goes straight to it; one that has not is read the simple way.
-  let usingBrowser = source.needsBrowser && dependencies.renderPage !== null;
+  const { renderPage } = dependencies;
+  let usingBrowser = source.needsBrowser && renderPage !== null;
   const load = (address: string): Promise<PublicFetchResult> =>
-    usingBrowser && dependencies.renderPage !== null
-      ? dependencies.renderPage(address)
+    usingBrowser && renderPage !== null
+      ? renderPage(scope, address)
       : dependencies.fetchPage(address);
 
   let first: PublicFetchResult;
@@ -310,12 +311,12 @@ export async function crawlSite(
     try
     {
       let read = readPage(decodeHtml(result.body, result.contentType), source.language);
-      if (!usingBrowser && dependencies.renderPage !== null && charactersOf(read) < sparsePageCharacters)
+      if (!usingBrowser && renderPage !== null && charactersOf(read) < sparsePageCharacters)
       {
         // Almost empty the simple way: the browser draws it, and the drawn text is used for this page when it gives more.
         // The site is marked only when the browser took the page past the threshold, so that a page that is short by
         // itself does not send its whole site to the browser.
-        const drawn = await drawnRead(dependencies.renderPage, result.finalUrl, source.language);
+        const drawn = await drawnRead((page) => renderPage(scope, page), result.finalUrl, source.language);
         if (drawn !== null && charactersOf(drawn) > charactersOf(read))
         {
           read = drawn;

@@ -1,5 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
+import type { KnowledgeScope } from "../../domain/repositories/i-knowledge-repository.ts";
 
 /** Which places of the Web Browser a page asks for: a person waits on one, the reading of a site does not. */
 export type BrowserLane = "CONVERSATION" | "SITE";
@@ -58,12 +60,14 @@ export interface WebBrowserCallIdentity
 
 /**
  * The one way the Knowledge Base asks the Web Browser for a page, over the network: one MCP call to its one tool. The
- * connection is kept between pages; one that failed is dropped, and a place that was busy is asked for again on a new
- * connection, which may reach another pod.
+ * connection is kept between pages, and one that failed is dropped. Each call says for which tenant the page is, so that
+ * the browser serves the tenants in turns. With no free place the browser itself waits, within the time of the page.
  */
 export class WebBrowserClient
 {
   private connected: Promise<Client> | undefined;
+  /** For whom the call in progress is: the connection is one for all the tenants, and its requests are made inside it. */
+  private readonly asking = new AsyncLocalStorage<KnowledgeScope>();
 
   public constructor(private readonly endpoint: URL, private readonly identity: WebBrowserCallIdentity)
   {}
@@ -81,6 +85,12 @@ export class WebBrowserClient
         {
           const headers = new Headers(init?.headers);
           headers.set("authorization", `Bearer ${await this.identity.accessToken()}`);
+          const scope = this.asking.getStore();
+          if (scope !== undefined)
+          {
+            headers.set("x-jarvix-application", encodeURIComponent(scope.applicationId));
+            headers.set("x-jarvix-tenant", encodeURIComponent(scope.tenantId));
+          }
           return fetch(input, { ...init, headers });
         },
       });
@@ -97,7 +107,7 @@ export class WebBrowserClient
     await connecting.then((client) => client.close(), () => undefined);
   }
 
-  private async askOnce(address: string, lane: BrowserLane, seconds: number | undefined): Promise<OpenedPage>
+  private async ask(address: string, lane: BrowserLane, seconds: number | undefined): Promise<OpenedPage>
   {
     const connecting = this.connect();
     let result;
@@ -146,27 +156,15 @@ export class WebBrowserClient
     return page.data;
   }
 
-  /**
-   * Opens one page. When there is no place the conversation lane asks once more on a new connection and the site lane
-   * does not, because the reading of a site knows what is left and asks again later.
-   */
-  public async openPage(address: string, lane: BrowserLane, seconds?: number): Promise<OpenedPage>
+  /** Opens one page for a tenant. `BUSY` means that no place came free within the time of the page. */
+  public openPage(
+    scope: KnowledgeScope,
+    address: string,
+    lane: BrowserLane,
+    seconds?: number,
+  ): Promise<OpenedPage>
   {
-    try
-    {
-      return await this.askOnce(address, lane, seconds);
-    }
-    catch (error)
-    {
-      if (!(error instanceof BrowserRefusedError) || error.failure !== "BUSY" || lane !== "CONVERSATION")
-      {
-        throw error;
-      }
-      const connecting = this.connected;
-      this.connected = undefined;
-      if (connecting !== undefined) await connecting.then((client) => client.close(), () => undefined);
-      return this.askOnce(address, lane, seconds);
-    }
+    return this.asking.run(scope, () => this.ask(address, lane, seconds));
   }
 
   public async close(): Promise<void>

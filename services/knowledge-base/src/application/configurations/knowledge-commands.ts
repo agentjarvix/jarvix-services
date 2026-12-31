@@ -151,7 +151,7 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
         fetchPage: (address) => fetchPublic(address, pageLimits, {}, systemDependencies),
         renderPage: browser === null
           ? null
-          : (address) => pageFromBrowser((page) => browser.openPage(page, "SITE"), address),
+          : (scope, address) => pageFromBrowser((page) => browser.openPage(scope, page, "SITE"), address),
         pause: (milliseconds) => sleep(milliseconds, undefined, { signal: shutdown }).catch(() => undefined),
         now: () => Date.now(),
         stopped: () => shutdown.aborted,

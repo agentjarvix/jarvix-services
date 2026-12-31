@@ -97,7 +97,7 @@ class FakeWeb
         return result;
       },
       renderPage: this.browser
-        ? (address) =>
+        ? (_scope, address) =>
         {
           this.rendered.push(address);
           if (this.browserBusy)

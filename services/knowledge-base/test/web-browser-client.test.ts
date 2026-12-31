@@ -33,6 +33,7 @@ interface AskedCall
 {
   readonly lane: string;
   readonly authorization: string | undefined;
+  readonly tenant: string;
   readonly seconds: number | undefined;
 }
 
@@ -48,7 +49,8 @@ beforeAll(async () =>
 {
   server = createServer((request, response) =>
   {
-    const authorization = request.headers.authorization;
+    const { authorization, ...headers } = request.headers;
+    const tenant = `${String(headers["x-jarvix-application"])}/${String(headers["x-jarvix-tenant"])}`;
     const handler = createMcpHandler(() =>
     {
       const mcp = new McpServer({ name: "web-browser", version: "0" });
@@ -57,7 +59,7 @@ beforeAll(async () =>
         inputSchema: InputSchema,
       }, (input) =>
       {
-        asked.push({ lane: input.lane, authorization, seconds: input.seconds });
+        asked.push({ lane: input.lane, authorization, tenant, seconds: input.seconds });
         const answer = answers.length > 1 ? answers.shift() : answers[0];
         if (answer === undefined) throw new Error("No answer was set");
         return {
@@ -86,6 +88,8 @@ afterAll(async () =>
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
+const scope = { applicationId: "app", tenantId: "clínica 1" };
+
 function clientOf(): WebBrowserClient
 {
   return new WebBrowserClient(url, { accessToken: () => Promise.resolve(token) });
@@ -107,7 +111,7 @@ async function failureOf(call: Promise<unknown>): Promise<string>
 
 function ask(client: WebBrowserClient, lane: BrowserLane): Promise<unknown>
 {
-  return client.openPage("https://example.test/page", lane);
+  return client.openPage(scope, "https://example.test/page", lane);
 }
 
 describe("The Web Browser client", () =>
@@ -117,7 +121,7 @@ describe("The Web Browser client", () =>
     answers.splice(0, answers.length, opened("<html><body>Opening hours</body></html>"));
     asked.length = 0;
     const client = clientOf();
-    const page = await client.openPage("https://example.test/page", "SITE", 5);
+    const page = await client.openPage(scope, "https://example.test/page", "SITE", 5);
     expect(page).toEqual({
       finalAddress: "https://example.test/page",
       httpStatus: 200,
@@ -125,27 +129,40 @@ describe("The Web Browser client", () =>
       html: "<html><body>Opening hours</body></html>",
     });
     token = "token-2";
-    await client.openPage("https://example.test/page", "SITE");
+    await client.openPage(scope, "https://example.test/page", "SITE");
     expect(asked.map((call) => call.authorization)).toEqual(["Bearer token-1", "Bearer token-2"]);
     expect(asked[0]).toMatchObject({ lane: "SITE", seconds: 5 });
     await client.close();
   });
 
-  it("asks once more when a conversation finds no place, and never for the reading of a site", async () =>
+  it("says for which tenant each page is, also when several are asked for at once on one connection", async () =>
   {
-    token = "token-1";
-    answers.splice(0, answers.length, refused("BUSY"), opened("<html></html>"));
+    answers.splice(0, answers.length, opened("<html></html>"));
     asked.length = 0;
-    const conversation = clientOf();
-    expect(await ask(conversation, "CONVERSATION")).toMatchObject({ httpStatus: 200 });
-    expect(asked).toHaveLength(2);
-    await conversation.close();
-    answers.splice(0, answers.length, refused("BUSY"), opened("<html></html>"));
-    asked.length = 0;
-    const site = clientOf();
-    expect(await failureOf(ask(site, "SITE"))).toBe("BUSY");
-    expect(asked).toHaveLength(1);
-    await site.close();
+    const client = clientOf();
+    const other = { applicationId: "app", tenantId: "b" };
+    await Promise.all(
+      [scope, other, scope].map((of) => client.openPage(of, "https://example.test/page", "SITE")),
+    );
+    expect(asked.map((call) => call.tenant).toSorted()).toEqual([
+      "app/b",
+      "app/cl%C3%ADnica%201",
+      "app/cl%C3%ADnica%201",
+    ]);
+    await client.close();
+  });
+
+  it("asks only once when no place came, in either lane: the browser already waited for one", async () =>
+  {
+    const client = clientOf();
+    for (const lane of ["CONVERSATION", "SITE"] as const)
+    {
+      answers.splice(0, answers.length, refused("BUSY"), opened("<html></html>"));
+      asked.length = 0;
+      expect(await failureOf(ask(client, lane))).toBe("BUSY");
+      expect(asked).toHaveLength(1);
+    }
+    await client.close();
   });
 
   it("says the reason the browser gave, and when it could not be reached or answered something else", async () =>
