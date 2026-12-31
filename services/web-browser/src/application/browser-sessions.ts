@@ -10,7 +10,7 @@ import {
   type SessionFailureCode,
   type SiteStart,
 } from "../domain/browser-session.ts";
-import type { GivenRequest, MachineUse, PlaceOwner } from "../domain/repositories/i-browser-line.ts";
+import type { GivenRequest, PlaceOwner } from "../domain/repositories/i-browser-line.ts";
 import type { FormBox, FormDescriptor, FormDetails } from "../domain/services/form-descriptor.ts";
 import type { PlacesInLine, SessionHolder } from "./places-in-line.ts";
 
@@ -33,8 +33,6 @@ export interface SessionRefused
   readonly status: "REFUSED";
   readonly code: SessionRefusalCode;
   readonly reason?: NotSentReason;
-  /** How long the place was held, when the session ended with this call. */
-  readonly machineSeconds?: number;
 }
 
 /** A place for a session: its id and the address of the pod that holds it, where the sign-in and the actions go. */
@@ -62,13 +60,6 @@ export interface SessionActed
   readonly content?: PageText;
   readonly form?: FormDescriptor;
   readonly details?: FormDetails;
-}
-
-/** The most sessions at once that whoever asks gives the tenant and the person; the settings when it says none. */
-export interface SessionMosts
-{
-  readonly tenantMost?: number | undefined;
-  readonly personMost?: number | undefined;
 }
 
 export interface SessionSettings
@@ -117,8 +108,8 @@ interface Held
   secrets: readonly string[];
   signedIn: boolean;
   pages: number;
-  /** Its end, once it began: the seconds its place was held. */
-  ending: Promise<number | null> | null;
+  /** Its end, once it began. */
+  ending: Promise<void> | null;
   idleSince: number;
   acting: boolean;
 }
@@ -154,17 +145,6 @@ function boxWithoutSecrets(box: FormBox, secrets: readonly string[]): FormBox
   return withoutSecrets(value, secrets) === value
     ? { ...rest, label, value }
     : { ...rest, label, kind: "OTHER" };
-}
-
-/** What a refusal that ended the session adds: how long its place was held, when the line could say. */
-interface HeldTime
-{
-  readonly machineSeconds?: number;
-}
-
-function heldTime(machineSeconds: number | null): HeldTime
-{
-  return machineSeconds === null ? {} : { machineSeconds };
 }
 
 /**
@@ -239,7 +219,6 @@ export class BrowserSessions implements SessionHolder
   /** Waits in the line for a place. Nothing of the site is said yet: the sign-in comes after, in the pod of the place. */
   public async open(
     owner: PlaceOwner,
-    mosts: SessionMosts,
     signal: AbortSignal,
   ): Promise<SessionOpened | SessionRefused>
   {
@@ -252,8 +231,6 @@ export class BrowserSessions implements SessionHolder
     const place = await this.dependencies.places.ask({
       kind: "SESSION",
       owner,
-      tenantMost: mosts.tenantMost,
-      personMost: mosts.personMost,
       waitMs: this.dependencies.settings.waitMs,
     }, signal);
     this.line(owner.clientId, "OPENED", place === null ? "BUSY" : "OPENED", started);
@@ -311,10 +288,10 @@ export class BrowserSessions implements SessionHolder
     catch (error)
     {
       // No session is kept for a sign-in that did not finish: its process and folder go now.
-      const machineSeconds = await this.end(entry, "CLOSED");
+      await this.end(entry, "CLOSED");
       const code: SessionFailureCode = error instanceof SessionFailure ? error.code : "SITE_ERROR";
       this.line(caller, "SIGNED_IN", code, started);
-      return { status: "REFUSED", code, ...heldTime(machineSeconds) };
+      return { status: "REFUSED", code };
     }
     finally
     {
@@ -354,13 +331,8 @@ export class BrowserSessions implements SessionHolder
     {
       this.line(caller, "ACTION", code, started);
       // A call that ran out of time or was stopped leaves a browser in an unknown state: the session ends with it.
-      const machineSeconds = entry.working.signal.aborted ? await this.end(entry, "CLOSED") : null;
-      return {
-        status: "REFUSED",
-        code,
-        ...(reason === undefined ? {} : { reason }),
-        ...heldTime(machineSeconds),
-      };
+      if (entry.working.signal.aborted) await this.end(entry, "CLOSED");
+      return { status: "REFUSED", code, ...(reason === undefined ? {} : { reason }) };
     };
     const stop = (): void => entry.working.abort();
     signal.addEventListener("abort", stop, { once: true });
@@ -415,23 +387,13 @@ export class BrowserSessions implements SessionHolder
     }
   }
 
-  /** Ends the session and gives the time of its place; ending one that is gone gives the same time again. */
-  public async close(caller: string, id: string): Promise<MachineUse | null>
+  /** Ends the session, and says whether this pod had it for this caller. */
+  public async close(caller: string, id: string): Promise<boolean>
   {
     const entry = this.held.get(id);
-    if (entry !== undefined && entry.caller === caller)
-    {
-      return { machineSeconds: await this.end(entry, "CLOSED") };
-    }
-    const use = await this.useOf(caller, id);
-    // One that is still open, in another pod, is not ended from here.
-    return use?.machineSeconds === null ? null : use;
-  }
-
-  /** The time of a session of any pod, also one that died; its seconds are null while it is still open. */
-  public useOf(caller: string, id: string): Promise<MachineUse | null>
-  {
-    return this.dependencies.places.useOf(id, caller);
+    if (entry === undefined || entry.caller !== caller) return false;
+    await this.end(entry, "CLOSED");
+    return true;
   }
 
   /** Ends the sessions that passed their total time or were idle too long. Called on a timer. */
@@ -451,14 +413,14 @@ export class BrowserSessions implements SessionHolder
     await Promise.all([...this.held.values()].map((entry) => this.end(entry, "CLOSED")));
   }
 
-  /** Ends a session once, whoever asks and however many times, and gives the seconds its place was held. */
-  private end(entry: Held, event: "CLOSED" | "EXPIRED"): Promise<number | null>
+  /** Ends a session once, whoever asks and however many times. */
+  private end(entry: Held, event: "CLOSED" | "EXPIRED"): Promise<void>
   {
     entry.ending ??= this.endNow(entry, event);
     return entry.ending;
   }
 
-  private async endNow(entry: Held, event: "CLOSED" | "EXPIRED"): Promise<number | null>
+  private async endNow(entry: Held, event: "CLOSED" | "EXPIRED"): Promise<void>
   {
     // Out of the table first, so no call finds a session whose process is going away.
     this.held.delete(entry.id);
@@ -477,9 +439,8 @@ export class BrowserSessions implements SessionHolder
       event,
       outcome: event,
       milliseconds: this.dependencies.now() - entry.startedAt,
-      ...heldTime(machineSeconds),
+      ...(machineSeconds === null ? {} : { machineSeconds }),
     });
-    return machineSeconds;
   }
 
   /** The work of a call, or an end of it when its time is over or the call was stopped: the browser is told to stop too. */

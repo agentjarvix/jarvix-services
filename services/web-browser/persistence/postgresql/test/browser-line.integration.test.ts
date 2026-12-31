@@ -13,11 +13,18 @@ let second: PostgreSqlBrowserLine;
 const podA = "10.0.0.1:3000";
 const podB = "10.0.0.2:3000";
 const failures: unknown[] = [];
+/** The most places of a tenant at once, which a test may lower. */
+let tenantMost = 10;
 
 interface TimesRow
 {
   readonly state: string;
   readonly seconds: number;
+}
+
+interface IdRow
+{
+  readonly id: string;
 }
 
 interface CountRow
@@ -46,6 +53,7 @@ beforeAll(async () =>
 
 afterEach(async () =>
 {
+  tenantMost = 10;
   await owner.query("DELETE FROM browser_request");
   await owner.query("DELETE FROM browser_tenant_turn");
 });
@@ -74,8 +82,6 @@ async function enter(
     tenantId,
     agentId: "agent-1",
     kind,
-    tenantMost: 10,
-    personMost: 1,
     waitMs: 60_000,
     pod: podA,
     ...change,
@@ -85,7 +91,7 @@ async function enter(
 
 async function next(line = first, kind: PlaceKind = "SESSION", pod = podA): Promise<string | null>
 {
-  return (await line.giveNext(kind, pod))?.id ?? null;
+  return (await line.giveNext(kind, pod, { tenantMost, personMost: 1 }))?.id ?? null;
 }
 
 it("serves the tenants in turns, and each one's requests in the order they came", async () =>
@@ -105,7 +111,8 @@ it("serves the tenants in turns, and each one's requests in the order they came"
 
 it("never gives a tenant more than its most, whatever the pods that give at once, and another tenant goes in", async () =>
 {
-  for (let count = 0; count < 12; count += 1) await enter("a", "SESSION", { tenantMost: 3 });
+  tenantMost = 3;
+  for (let count = 0; count < 12; count += 1) await enter("a");
   const other = await enter("b");
   const given = await Promise.all(
     Array.from(
@@ -178,19 +185,21 @@ it("lists what had a place and ended in a period, page by page, and nothing that
 
 it("counts each kind of place apart, and each platform's tenant apart from another's with the same id", async () =>
 {
-  const session = await enter("a", "SESSION", { tenantMost: 1 });
-  const page = await enter("a", "SITE", { tenantMost: 1 });
-  const other = await enter("a", "SESSION", { tenantMost: 1, platformId: "other" });
+  tenantMost = 1;
+  const session = await enter("a", "SESSION");
+  const page = await enter("a", "SITE");
+  const other = await enter("a", "SESSION", { platformId: "other" });
   expect(new Set([await next(), await next()])).toEqual(new Set([session, other]));
   expect(await next(first, "SITE")).toBe(page);
 });
 
 it("counts the places of a tenant over all its agents, and never with another tenant's agent of the same id", async () =>
 {
-  const main = await enter("a", "SESSION", { tenantMost: 1, agentId: "main" });
-  const sales = await enter("a", "SESSION", { tenantMost: 1, agentId: "sales" });
-  const ofNoAgent = await enter("a", "SESSION", { tenantMost: 1, agentId: null });
-  const ofAnother = await enter("b", "SESSION", { tenantMost: 1, agentId: "main" });
+  tenantMost = 1;
+  const main = await enter("a", "SESSION", { agentId: "main" });
+  const sales = await enter("a", "SESSION", { agentId: "sales" });
+  const ofNoAgent = await enter("a", "SESSION", { agentId: null });
+  const ofAnother = await enter("b", "SESSION", { agentId: "main" });
   expect([await next(), await next(), await next()]).toEqual([main, ofAnother, null]);
   await first.end(main);
   expect([await next(), await next()]).toEqual([sales, null]);
@@ -235,25 +244,23 @@ it("gives no place to a request whose time passed or that ended while it waited"
   expect(left.rows[0]?.count).toBe(0);
 });
 
-it("measures a place from when it is given until it is free, without the wait, and only for whoever asked", async () =>
+it("measures a place from when it is given until it is free, without the wait", async () =>
 {
   const id = await enter("a");
   await owner.query("UPDATE browser_request SET requested_at = requested_at - interval '50 seconds'");
   expect(await next()).toBe(id);
-  expect(await second.useOf(id, "runtime")).toEqual({ machineSeconds: null });
   await owner.query("UPDATE browser_request SET started_at = started_at - interval '90.2 seconds'");
   const seconds = await first.end(id);
   expect(seconds).toBe(91);
   expect(await first.end(id)).toBe(91);
-  expect(await second.useOf(id, "runtime")).toEqual({ machineSeconds: 91 });
-  expect(await second.useOf(id, "other")).toBeNull();
 });
 
 it("ends what a dead pod held at its last sign of life, gives its place to the next, and tells the pod if it comes back", async () =>
 {
-  const held = await enter("a", "SESSION", { tenantMost: 1 });
+  tenantMost = 1;
+  const held = await enter("a", "SESSION");
   expect(await next()).toBe(held);
-  const waiting = await enter("a", "SESSION", { tenantMost: 1 });
+  const waiting = await enter("a", "SESSION");
   expect(await next(second, "SESSION", podB)).toBeNull();
   await owner.query(
     `UPDATE browser_request SET started_at = started_at - interval '100 seconds', seen_at = seen_at - interval '40 seconds'
@@ -280,8 +287,8 @@ it("forgets what ended long ago and keeps the rest", async () =>
     old,
   ]);
   await first.sweep();
-  expect(await first.useOf(old, "runtime")).toBeNull();
-  expect(await first.useOf(recent, "runtime")).toEqual({ machineSeconds: 0 });
+  const kept = await owner.query<IdRow>("SELECT id FROM browser_request");
+  expect(kept.rows).toEqual([{ id: recent }]);
 });
 
 it("wakes the other pods when a session waits, gets a place or ends", async () =>

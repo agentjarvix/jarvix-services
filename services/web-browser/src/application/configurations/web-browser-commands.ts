@@ -62,8 +62,10 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       SITE: new Lane(positiveInteger("WEB_BROWSER_SITE_PLACES", 1)),
       SESSION: new Lane(positiveInteger("WEB_BROWSER_SESSION_PLACES", 6)),
     },
-    tenantMost: positiveInteger("WEB_BROWSER_TENANT_MOST", 3),
-    personMost: positiveInteger("WEB_BROWSER_PERSON_MOST", 1),
+    mosts: {
+      tenantMost: positiveInteger("WEB_BROWSER_TENANT_MOST", 3),
+      personMost: positiveInteger("WEB_BROWSER_PERSON_MOST", 1),
+    },
     newId: () => randomUUID(),
     failed,
   });

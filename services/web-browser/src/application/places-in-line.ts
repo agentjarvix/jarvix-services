@@ -2,8 +2,8 @@ import type {
   FinishedRequest,
   GivenRequest,
   IBrowserLine,
-  MachineUse,
   PlaceKind,
+  PlaceMosts,
   PlaceOwner,
   UsagePeriod,
 } from "../domain/repositories/i-browser-line.ts";
@@ -21,10 +21,6 @@ export interface PlaceAsk
 {
   readonly kind: PlaceKind;
   readonly owner: PlaceOwner;
-  /** The most places of this kind the tenant may have at once; the setting when whoever asks does not say. */
-  readonly tenantMost?: number | undefined;
-  /** The same, for the person it is for. */
-  readonly personMost?: number | undefined;
   /** The most time in the line; with 0 it gets a place that is free now, or none. */
   readonly waitMs: number;
 }
@@ -43,8 +39,7 @@ export interface PlacesInLineDependencies
   readonly pod: string;
   /** The places of this pod, of each kind. */
   readonly places: Readonly<Record<PlaceKind, Lane>>;
-  readonly tenantMost: number;
-  readonly personMost: number;
+  readonly mosts: PlaceMosts;
   readonly newId: () => string;
   /** The line could not be reached. */
   readonly failed: (error: unknown) => void;
@@ -98,7 +93,7 @@ export class PlacesInLine
   public async ask(ask: PlaceAsk, signal: AbortSignal): Promise<GivenPlace | null>
   {
     if (signal.aborted) return null;
-    const { line, pod, newId, tenantMost, personMost, failed } = this.dependencies;
+    const { line, pod, newId, failed } = this.dependencies;
     const id = newId();
     let answer: Waiter["answer"] = () => undefined;
     const answered = new Promise<GivenPlace | null>((resolve) =>
@@ -122,8 +117,6 @@ export class PlacesInLine
         ...ask.owner,
         id,
         kind: ask.kind,
-        tenantMost: ask.tenantMost ?? tenantMost,
-        personMost: ask.personMost ?? personMost,
         waitMs,
         pod,
       });
@@ -201,7 +194,11 @@ export class PlacesInLine
       let given: GivenRequest | null = null;
       try
       {
-        given = await this.dependencies.line.giveNext(kind, this.dependencies.pod);
+        given = await this.dependencies.line.giveNext(
+          kind,
+          this.dependencies.pod,
+          this.dependencies.mosts,
+        );
       }
       finally
       {
@@ -250,11 +247,6 @@ export class PlacesInLine
     {
       void this.serve();
     }
-  }
-
-  public useOf(id: string, clientId: string): Promise<MachineUse | null>
-  {
-    return this.dependencies.line.useOf(id, clientId);
   }
 
   /** What had a place and ended in a period, for whoever counts the time of the machine. */

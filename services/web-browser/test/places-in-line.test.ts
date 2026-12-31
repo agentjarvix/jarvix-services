@@ -118,9 +118,9 @@ describe("The places of a pod in the line", () =>
       go = resolve;
     });
     const giveNext = line.giveNext.bind(line);
-    line.giveNext = async (kind, pod) =>
+    line.giveNext = async (kind, pod, mosts) =>
     {
-      const given = await giveNext(kind, pod);
+      const given = await giveNext(kind, pod, mosts);
       await held;
       return given;
     };
@@ -139,9 +139,9 @@ describe("The places of a pod in the line", () =>
     const places = podOf(line, { site: 1 });
     const gone = new AbortController();
     const giveNext = line.giveNext.bind(line);
-    line.giveNext = async (kind, pod) =>
+    line.giveNext = async (kind, pod, mosts) =>
     {
-      const given = await giveNext(kind, pod);
+      const given = await giveNext(kind, pod, mosts);
       if (given !== null) gone.abort();
       return given;
     };

@@ -154,9 +154,9 @@ describe("The calls of the sessions", () =>
     );
   });
 
-  it("gives a place, signs in, acts, and answers the end with how long the place was held", async () =>
+  it("gives a place, signs in, acts and ends, and one that ended is unknown", async () =>
   {
-    const opened = await call("POST", "/sessions", { tenantMost: 2 });
+    const opened = await call("POST", "/sessions", {});
     expect(opened.status).toBe(200);
     const { sessionId, pod } = OpenedSchema.parse(await opened.json());
     expect(pod).toBe("10.0.0.7:3000");
@@ -166,20 +166,12 @@ describe("The calls of the sessions", () =>
     const acted = await call("POST", `/sessions/${sessionId}/actions`, { action: "read" });
     expect(acted.status).toBe(200);
     expect(await acted.json()).toEqual({ page: "Page: Home" });
-    expect(await (await call("GET", `/sessions/${sessionId}/use`)).json()).toEqual({ machineSeconds: null });
-    // Ending it again gives the same time.
-    for (const method of ["DELETE", "DELETE"])
-    {
-      const ended = await call(method, `/sessions/${sessionId}`);
-      expect(ended.status).toBe(200);
-      expect(await ended.json()).toEqual({ machineSeconds: 7 });
-    }
-    expect(await (await call("GET", `/sessions/${sessionId}/use`)).json()).toEqual({ machineSeconds: 7 });
+    expect((await call("DELETE", `/sessions/${sessionId}`)).status).toBe(204);
+    expect((await call("DELETE", `/sessions/${sessionId}`)).status).toBe(404);
     const gone = await call("POST", `/sessions/${sessionId}/actions`, { action: "read" });
     expect(gone.status).toBe(404);
     expect(await gone.json()).toEqual({ code: "UNKNOWN_SESSION" });
     expect((await call("DELETE", unknownSession)).status).toBe(404);
-    expect((await call("GET", `${unknownSession}/use`)).status).toBe(404);
   });
 
   it("answers BUSY with 503 when no place came in the time of the line", async () =>
@@ -195,7 +187,7 @@ describe("The calls of the sessions", () =>
   {
     const cases: [string, unknown][] = [
       ["/sessions", signIn],
-      ["/sessions", { tenantMost: 0 }],
+      ["/sessions", { tenantMost: 2 }],
       [`${unknownSession}/sign-in`, { siteUrl: "https://x.example.com/", username: "ana" }],
       [`${unknownSession}/sign-in`, { ...signIn, extra: true }],
       [`${unknownSession}/sign-in`, { ...signIn, siteUrl: "" }],
@@ -271,7 +263,7 @@ describe("The calls of the sessions", () =>
     const { sessionId } = OpenedSchema.parse(await (await call("POST", "/sessions", {})).json());
     const refused = await call("POST", `/sessions/${sessionId}/sign-in`, signIn);
     expect(refused.status).toBe(422);
-    expect(await refused.json()).toEqual({ code: "CODE_NEEDED", machineSeconds: 7 });
+    expect(await refused.json()).toEqual({ code: "CODE_NEEDED" });
     FakeSession.signInFailure = null;
     expect(sessions.count).toBe(0);
   });

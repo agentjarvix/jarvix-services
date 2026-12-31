@@ -18,14 +18,19 @@ export interface LineRequest extends PlaceOwner
 {
   readonly id: string;
   readonly kind: PlaceKind;
-  /** The most places of this kind that the tenant may have at once. */
-  readonly tenantMost: number;
-  /** The most places of this kind that the person may have at once, when it is for a person. */
-  readonly personMost: number;
   /** How long it may wait for a place. */
   readonly waitMs: number;
   /** The pod that holds the call of whoever asked. */
   readonly pod: string;
+}
+
+/** The most places of a kind at once, by the service's setting. */
+export interface PlaceMosts
+{
+  /** Of a tenant, over all its agents. */
+  readonly tenantMost: number;
+  /** Of a person, for the requests that are for one. */
+  readonly personMost: number;
 }
 
 /** A request whose turn came, with a place in the pod that asked for the next one. */
@@ -40,12 +45,6 @@ export interface RequestOutcome
 {
   readonly id: string;
   readonly pod: string | null;
-}
-
-/** How long a place was held; null while it still is. */
-export interface MachineUse
-{
-  readonly machineSeconds: number | null;
 }
 
 /** A request that had a place and ended, and the tenant and the agent its time counts for. */
@@ -78,7 +77,7 @@ export interface IBrowserLine
    * Gives a free place of `pod` to the next request, or null when nobody may have it. The tenant served longest ago
    * goes first, and one at its most waits, as a person at theirs. A page stays in the pod that was asked for it; a session goes to any pod.
    */
-  giveNext(kind: PlaceKind, pod: string): Promise<GivenRequest | null>;
+  giveNext(kind: PlaceKind, pod: string, mosts: PlaceMosts): Promise<GivenRequest | null>;
   /** The requests of `ids` that are not waiting any more. */
   outcomes(ids: readonly string[]): Promise<readonly RequestOutcome[]>;
   /** Ends a request, waiting or with a place, and gives the seconds its place was held. Ending it again changes nothing. */
@@ -87,8 +86,6 @@ export interface IBrowserLine
   keepAlive(ids: readonly string[]): Promise<readonly string[]>;
   /** Ends what a dead pod left behind, at its last sign of life, and forgets what ended long ago. */
   sweep(): Promise<void>;
-  /** The time of a request of this client, or null when there is no such request. */
-  useOf(id: string, clientId: string): Promise<MachineUse | null>;
   /** What had a place and ended in a period, of every client, in the order it ended; at most `limit` of them. */
   finished(period: UsagePeriod, limit: number): Promise<readonly FinishedRequest[]>;
   /** Calls `changed` whenever a request enters, gets a place or ends, in any pod. */

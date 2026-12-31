@@ -5,8 +5,8 @@ import type {
   GivenRequest,
   IBrowserLine,
   LineRequest,
-  MachineUse,
   PlaceKind,
+  PlaceMosts,
   PlaceOwner,
   RequestOutcome,
   UsagePeriod,
@@ -57,12 +57,12 @@ export class MemoryBrowserLine implements IBrowserLine
     return Promise.resolve();
   }
 
-  public giveNext(kind: PlaceKind, pod: string): Promise<GivenRequest | null>
+  public giveNext(kind: PlaceKind, pod: string, { tenantMost }: PlaceMosts): Promise<GivenRequest | null>
   {
     if (this.down) return Promise.reject(new Error("The database is away"));
     const next = this.requests.find(({ request, state }) =>
       state === "WAITING" && request.kind === kind && (kind === "SESSION" || request.pod === pod)
-      && this.running(request) < request.tenantMost
+      && this.running(request) < tenantMost
       // As in the database, a request without time is given nothing.
       && request.waitMs > 0
     );
@@ -99,13 +99,6 @@ export class MemoryBrowserLine implements IBrowserLine
   public sweep(): Promise<void>
   {
     return Promise.resolve();
-  }
-
-  public useOf(id: string, clientId: string): Promise<MachineUse | null>
-  {
-    const entry = this.find(id);
-    if (entry?.request.clientId !== clientId) return Promise.resolve(null);
-    return Promise.resolve({ machineSeconds: entry.state === "DONE" ? this.seconds : null });
   }
 
   public finished(period: UsagePeriod, limit: number): Promise<readonly FinishedRequest[]>
@@ -159,8 +152,7 @@ export function podOf(line: MemoryBrowserLine, settings: PodSettings = {}): Plac
       SITE: new Lane(settings.site ?? 1),
       SESSION: new Lane(settings.session ?? 2),
     },
-    tenantMost: settings.tenantMost ?? 10,
-    personMost: 1,
+    mosts: { tenantMost: settings.tenantMost ?? 10, personMost: 1 },
     newId: settings.newId ?? randomUUID,
     failed: (error) => settings.failures?.push(error),
   });

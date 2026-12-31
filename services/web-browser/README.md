@@ -29,7 +29,8 @@ One line for all the pods, in the schema `services_web_browser` (`persistence/po
 
 - **Turns:** the tenant that was served longest ago goes first. A tenant, or a person of it, at its most waits while
   others go in. Each kind of place (`CONVERSATION`, `SITE`, `SESSION`) is counted apart. A tenant is a customer
-  of a platform, and all its agents share its places.
+  of a platform, and all its agents share its places. The mosts are the service's settings, `WEB_BROWSER_TENANT_MOST` and
+  `WEB_BROWSER_PERSON_MOST`, and no call says others.
 - **Where:** a page is opened by the pod that was asked for it. A session goes to any pod with a free place.
 - **A pod that dies** is noticed after 30 s without a sign of life: what it held ends at that last sign, and its places
   are free.
@@ -48,8 +49,7 @@ Plain JSON over HTTP, for a client that is trusted, with `x-jarvix-platform` and
 | `POST /sessions` | Waits for a place: `{sessionId, pod}`. Every other call goes to that `pod`. |
 | `POST /sessions/:id/sign-in` | The site, and its sign-in when it has one, only now that there is a place: `{page}`. Once per session. |
 | `POST /sessions/:id/actions` | One action: `read`, `open`, `follow`, `back`, `search`, `type`, `choose`, `form` or `submit`. |
-| `DELETE /sessions/:id` | Ends it: `{machineSeconds}`. |
-| `GET /sessions/:id/use` | From any pod, also after its pod died: `{machineSeconds}`, null while it is open. |
+| `DELETE /sessions/:id` | Ends it: 204, or 404 when this pod does not have it. |
 
 - **Only `submit` sends.** Once a page has loaded, every request of it that is not a GET or a HEAD is cut, and the action
   answers `BLOCKED_SEND`. While it loads, its own scripts may use any method, because many systems load their data so. A

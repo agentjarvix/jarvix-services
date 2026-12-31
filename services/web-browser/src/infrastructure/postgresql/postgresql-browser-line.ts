@@ -4,8 +4,8 @@ import type {
   GivenRequest,
   IBrowserLine,
   LineRequest,
-  MachineUse,
   PlaceKind,
+  PlaceMosts,
   RequestOutcome,
   UsagePeriod,
 } from "../../domain/repositories/i-browser-line.ts";
@@ -21,7 +21,7 @@ export interface BrowserLineSettings
   readonly connectionString: string;
   /** A pod that said nothing for this long is dead. */
   readonly deadAfterSeconds: number;
-  /** How long a request that ended is kept, for whoever still has to ask how long it took. */
+  /** How long a request that ended is kept, for whoever still has to count how long it took. */
   readonly keepDays: number;
   readonly failed: (error: unknown) => void;
 }
@@ -72,13 +72,13 @@ const mayBeServed =
   AND request.seen_at > clock_timestamp() - make_interval(secs => $3)
   AND (request.kind = 'SESSION' OR request.asked_pod = $2)`;
 
-/** The tenant of a request has fewer places than its most, and so has its person, when it is for one: a person is of one
+/** The tenant of a request has fewer places than $4, and its person, when it is for one, fewer than $5: a person is of one
  * agent, and another agent may have someone else by the same id. */
-const belowItsMost = `request.tenant_most > (
+const belowItsMost = `$4::integer > (
   SELECT count(*) FROM browser_request AS held
   WHERE held.state = 'RUNNING' AND held.kind = request.kind
     AND held.platform_id = request.platform_id AND held.tenant_id = request.tenant_id)
-AND (request.person_id IS NULL OR request.person_most > (
+AND (request.person_id IS NULL OR $5::integer > (
   SELECT count(*) FROM browser_request AS held
   WHERE held.state = 'RUNNING' AND held.kind = request.kind AND held.platform_id = request.platform_id
     AND held.tenant_id = request.tenant_id AND held.agent_id IS NOT DISTINCT FROM request.agent_id
@@ -96,7 +96,7 @@ const giveToOldest = `UPDATE browser_request
 SET state = 'RUNNING', pod = $2, started_at = clock_timestamp(), seen_at = clock_timestamp()
 WHERE id = (
   SELECT request.id FROM browser_request AS request
-  WHERE request.platform_id = $4 AND request.tenant_id = $5 AND ${mayBeServed} AND ${belowItsMost}
+  WHERE request.platform_id = $6 AND request.tenant_id = $7 AND ${mayBeServed} AND ${belowItsMost}
   ORDER BY request.requested_at, request.id
   LIMIT 1 FOR UPDATE OF request SKIP LOCKED)
 RETURNING id, client_id`;
@@ -135,20 +135,17 @@ export class PostgreSqlBrowserLine implements IBrowserLine
     );
     await this.pool.query(
       `INSERT INTO browser_request
-         (id, client_id, platform_id, tenant_id, kind, tenant_most, asked_pod, deadline_at, person_id, person_most,
-          agent_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + make_interval(secs => $8), $9, $10, $11)`,
+         (id, client_id, platform_id, tenant_id, kind, asked_pod, deadline_at, person_id, agent_id)
+       VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), $8, $9)`,
       [
         request.id,
         request.clientId,
         request.platformId,
         request.tenantId,
         request.kind,
-        request.tenantMost,
         request.pod,
         request.waitMs / 1000,
         request.personId ?? null,
-        request.personMost,
         request.agentId,
       ],
     );
@@ -156,7 +153,7 @@ export class PostgreSqlBrowserLine implements IBrowserLine
     if (request.kind === "SESSION") await this.notify();
   }
 
-  public async giveNext(kind: PlaceKind, pod: string): Promise<GivenRequest | null>
+  public async giveNext(kind: PlaceKind, pod: string, mosts: PlaceMosts): Promise<GivenRequest | null>
   {
     const client = await this.pool.connect();
     let broken = false;
@@ -165,7 +162,7 @@ export class PostgreSqlBrowserLine implements IBrowserLine
       for (let attempt = 0; attempt < attempts; attempt += 1)
       {
         await client.query("BEGIN");
-        const served = [kind, pod, this.settings.deadAfterSeconds];
+        const served = [kind, pod, this.settings.deadAfterSeconds, mosts.tenantMost, mosts.personMost];
         const tenant = (await client.query<TenantRow>(nextTenant, served)).rows[0];
         if (tenant === undefined)
         {
@@ -260,17 +257,6 @@ export class PostgreSqlBrowserLine implements IBrowserLine
       "DELETE FROM browser_request WHERE state = 'DONE' AND ended_at < clock_timestamp() - make_interval(days => $1)",
       [this.settings.keepDays],
     );
-  }
-
-  public async useOf(id: string, clientId: string): Promise<MachineUse | null>
-  {
-    const result = await this.pool.query<SecondsRow>(
-      `SELECT CASE WHEN state = 'DONE' THEN ${secondsHeld} END AS seconds FROM browser_request
-       WHERE id = $1 AND client_id = $2`,
-      [id, clientId],
-    );
-    const row = result.rows[0];
-    return row === undefined ? null : { machineSeconds: row.seconds };
   }
 
   public async finished(period: UsagePeriod, limit: number): Promise<readonly FinishedRequest[]>

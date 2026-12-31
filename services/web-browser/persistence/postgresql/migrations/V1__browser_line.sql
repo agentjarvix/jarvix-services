@@ -2,9 +2,9 @@
 -- kind of work it is: never an address, a password or anything of a page. The service has no other data.
 
 -- One request for a place, from the moment it is made until its place is free again.
-CREATE TABLE ${flyway:defaultSchema}.browser_request (
+CREATE TABLE IF NOT EXISTS ${flyway:defaultSchema}.browser_request (
   id uuid PRIMARY KEY,
-  -- The client that asked: only it may ask about the request.
+  -- The client that asked: only it may use the place.
   client_id text NOT NULL CONSTRAINT browser_request_client_id_check CHECK (length(client_id) BETWEEN 1 AND 200),
   platform_id text NOT NULL
     CONSTRAINT browser_request_platform_id_check CHECK (length(platform_id) BETWEEN 1 AND 200),
@@ -14,9 +14,6 @@ CREATE TABLE ${flyway:defaultSchema}.browser_request (
   kind text NOT NULL CONSTRAINT browser_request_kind_check CHECK (kind IN ('CONVERSATION', 'SITE', 'SESSION')),
   -- The person it is for, by the opaque id of whoever asked, only while the request is open: it goes away at the end.
   person_id text CONSTRAINT browser_request_person_id_check CHECK (length(person_id) BETWEEN 1 AND 200),
-  -- The most places of this kind that the tenant may have at once, as it was when the request was made.
-  tenant_most integer NOT NULL CONSTRAINT browser_request_tenant_most_check CHECK (tenant_most >= 1),
-  person_most integer NOT NULL CONSTRAINT browser_request_person_most_check CHECK (person_most >= 1),
   state text NOT NULL DEFAULT 'WAITING'
     CONSTRAINT browser_request_state_check CHECK (state IN ('WAITING', 'RUNNING', 'DONE')),
   -- The pod that holds the call of whoever asked, and the pod whose place was given: our own addresses, never a site's.
@@ -34,14 +31,14 @@ CREATE TABLE ${flyway:defaultSchema}.browser_request (
   CONSTRAINT browser_request_ended_check CHECK ((state = 'DONE') = (ended_at IS NOT NULL)),
   CONSTRAINT browser_request_forgets_person_check CHECK (state <> 'DONE' OR person_id IS NULL)
 );
-CREATE INDEX browser_request_open_idx
+CREATE INDEX IF NOT EXISTS browser_request_open_idx
   ON ${flyway:defaultSchema}.browser_request (kind, platform_id, tenant_id, state, requested_at)
   WHERE state <> 'DONE';
-CREATE INDEX browser_request_ended_idx ON ${flyway:defaultSchema}.browser_request (ended_at, id) WHERE state = 'DONE';
+CREATE INDEX IF NOT EXISTS browser_request_ended_idx ON ${flyway:defaultSchema}.browser_request (ended_at, id) WHERE state = 'DONE';
 
 -- When each tenant was last given a place of a kind: the one served longest ago goes first. Whoever gives a place holds
 -- this row, so two pods never count the places of one tenant at the same time.
-CREATE TABLE ${flyway:defaultSchema}.browser_tenant_turn (
+CREATE TABLE IF NOT EXISTS ${flyway:defaultSchema}.browser_tenant_turn (
   platform_id text NOT NULL,
   tenant_id text NOT NULL,
   kind text NOT NULL CONSTRAINT browser_tenant_turn_kind_check CHECK (kind IN ('CONVERSATION', 'SITE', 'SESSION')),

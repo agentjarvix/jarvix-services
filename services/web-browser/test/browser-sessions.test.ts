@@ -116,7 +116,7 @@ async function open(
   site: SiteStart = person,
 ): Promise<SessionSignedIn | SessionRefused>
 {
-  const opened = await sessions.open(ownerOf("runtime"), {}, never);
+  const opened = await sessions.open(ownerOf("runtime"), never);
   if (opened.status === "REFUSED") return opened;
   return sessions.signIn("runtime", opened.sessionId, site, never);
 }
@@ -126,7 +126,7 @@ describe("The sessions of a pod", () =>
   it("gives a place with the pod's address, starts no browser before the sign-in, and then gives the first page without the secrets", async () =>
   {
     const { sessions, engine } = setup();
-    const opened = await sessions.open(ownerOf("runtime"), {}, never);
+    const opened = await sessions.open(ownerOf("runtime"), never);
     expect(opened).toEqual({ status: "OPENED", sessionId: "session-1", pod: "10.0.0.7:3000" });
     expect(engine.started).toHaveLength(0);
     const signedIn = await sessions.signIn("runtime", "session-1", person, never);
@@ -139,7 +139,7 @@ describe("The sessions of a pod", () =>
   it("takes no action before the sign-in and no second sign-in, and gives a session only to whoever asked for it", async () =>
   {
     const { sessions } = setup();
-    await sessions.open(ownerOf("runtime"), {}, never);
+    await sessions.open(ownerOf("runtime"), never);
     const refused = { status: "REFUSED", code: "INVALID_REQUEST" };
     expect(await sessions.act("runtime", "session-1", { action: "read" }, never)).toEqual(refused);
     expect(await sessions.signIn("other", "session-1", person, never)).toMatchObject({
@@ -151,16 +151,14 @@ describe("The sessions of a pod", () =>
     expect(await sessions.signIn("runtime", "session-1", person, never)).toEqual(refused);
   });
 
-  it("gives the seconds the place was held when a session ends, and the same again after", async () =>
+  it("ends a session once, only for whoever asked for it", async () =>
   {
     const { sessions } = setup();
     await open(sessions);
-    expect(await sessions.useOf("runtime", "session-1")).toEqual({ machineSeconds: null });
-    expect(await sessions.close("runtime", "session-1")).toEqual({ machineSeconds: 7 });
-    expect(await sessions.close("runtime", "session-1")).toEqual({ machineSeconds: 7 });
-    expect(await sessions.useOf("runtime", "session-1")).toEqual({ machineSeconds: 7 });
-    expect(await sessions.useOf("other", "session-1")).toBeNull();
-    expect(await sessions.close("runtime", "never-was")).toBeNull();
+    expect(await sessions.close("other", "session-1")).toBe(false);
+    expect(await sessions.close("runtime", "session-1")).toBe(true);
+    expect(await sessions.close("runtime", "session-1")).toBe(false);
+    expect(await sessions.close("runtime", "never-was")).toBe(false);
   });
 
   it("ends a session whose place the line took away, and closes its browser", async () =>
@@ -187,11 +185,11 @@ describe("The sessions of a pod", () =>
       });
       return start();
     };
-    await sessions.open(ownerOf("runtime"), {}, never);
+    await sessions.open(ownerOf("runtime"), never);
     const signingIn = sessions.signIn("runtime", "session-1", person, never);
     await sessions.close("runtime", "session-1");
     started();
-    expect(await signingIn).toEqual({ status: "REFUSED", code: "SITE_ERROR", machineSeconds: 7 });
+    expect(await signingIn).toEqual({ status: "REFUSED", code: "SITE_ERROR" });
     expect(engine.started[0]?.closed).toBe(1);
   });
 
@@ -296,7 +294,7 @@ describe("The sessions of a pod", () =>
   {
     const { sessions, engine } = setup(1);
     const refused = await open(sessions, { ...person, siteUrl: "http://10.0.0.5/" });
-    expect(refused).toEqual({ status: "REFUSED", code: "OFF_SITE", machineSeconds: 7 });
+    expect(refused).toEqual({ status: "REFUSED", code: "OFF_SITE" });
     expect(engine.started).toHaveLength(0);
     expect(await open(sessions)).toMatchObject({ status: "SIGNED_IN" });
   });
@@ -321,7 +319,6 @@ describe("The sessions of a pod", () =>
     expect(await open(sessions)).toEqual({
       status: "REFUSED",
       code: "WRONG_CREDENTIALS",
-      machineSeconds: 7,
     });
     expect(engine.started[0]?.closed).toBe(1);
     expect(sessions.count).toBe(0);
@@ -339,7 +336,6 @@ describe("The sessions of a pod", () =>
     expect(await open(sessions)).toEqual({
       status: "REFUSED",
       code: "SITE_ERROR",
-      machineSeconds: 7,
     });
   });
 
@@ -464,7 +460,6 @@ describe("The sessions of a pod", () =>
     expect(await sessions.act("runtime", "session-1", submit, never)).toEqual({
       status: "REFUSED",
       code: "MAY_HAVE_BEEN_SENT",
-      machineSeconds: 7,
     });
     expect(sessions.count).toBe(0);
     expect(engine.started[0]?.closed).toBe(1);
@@ -481,7 +476,6 @@ describe("The sessions of a pod", () =>
     expect(await sessions.act("runtime", "session-1", { action: "read" }, never)).toEqual({
       status: "REFUSED",
       code: "SITE_ERROR",
-      machineSeconds: 7,
     });
   });
 
