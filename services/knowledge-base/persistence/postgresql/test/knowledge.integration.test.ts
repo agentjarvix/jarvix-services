@@ -306,7 +306,7 @@ it("reads a passage with the headings above it and one neighbour on each side", 
   expect(read.next).toMatchObject({
     key: `d_${saved.documentId}/cap-1/art-3`,
     version: 1,
-    scanned: false,
+    scanned: true,
   });
   const missing = await tool(tenant, "read", { key: `d_${saved.documentId}/cap-9` }, ReadSchema);
   expect(missing).toMatchObject({ found: false, passage: null });
