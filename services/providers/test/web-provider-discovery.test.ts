@@ -24,6 +24,7 @@ const request = {
   query: "encanador Foz do Iguaçu",
   cities: ["Foz do Iguaçu", "Santa Terezinha"],
   deadline: Date.now() + 5000,
+  caller: { applicationId: "app", tenantId: "tenant 1" },
   countryCode: "BR",
 };
 
@@ -49,7 +50,8 @@ it("returns a page that writes a telephone, with the numbers normalized as the c
     excerpt: "Encanador 24 horas",
   }]);
   expect(search.mock.calls.map(([query]) => query)).toEqual([request.query]);
-  const [page, limits] = open.mock.calls[0] ?? [];
+  const [page, limits, caller] = open.mock.calls[0] ?? [];
+  expect(caller).toEqual(request.caller);
   expect(page?.url).toBe("https://www.lima.example/contato");
   expect([limits?.maxBytes, limits?.maxRedirects]).toEqual([1048576, 3]);
 });
@@ -114,6 +116,7 @@ it("keeps the numbers written in international form when the search names no cou
     query: request.query,
     cities: request.cities,
     deadline: request.deadline,
+    caller: request.caller,
   });
   expect(result.candidates.map((candidate) => [candidate.site, candidate.phones])).toEqual([
     ["a.example", ["+5520900000010"]],

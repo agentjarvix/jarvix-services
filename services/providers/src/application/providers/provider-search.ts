@@ -322,6 +322,7 @@ export class ProviderSearch
         query: `${criteria.terms.join(" ")} ${location.city}`,
         cities: [location.city, ...(location.neighboringCities ?? []).map(({ city }) => city)],
         deadline: request.deadline,
+        caller: request.audience.scope,
         ...(location.countryCode === undefined ? {} : { countryCode: location.countryCode }),
       }),
     ]);

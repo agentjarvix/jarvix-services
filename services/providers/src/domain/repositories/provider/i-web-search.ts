@@ -13,6 +13,13 @@ export interface WebPageLimits
   readonly maxRedirects: number;
 }
 
+/** For whom a page is read: a service that draws it serves the tenants in turns. */
+export interface WebPageCaller
+{
+  readonly applicationId: string;
+  readonly tenantId: string;
+}
+
 /** The text of a page, or why none could be read. */
 export interface WebPageRead
 {
@@ -26,5 +33,5 @@ export interface IWebSearch
   /** Throws WebSearchQuotaExhausted when the month's quota is spent. */
   search(query: string, timeoutMs: number): Promise<readonly WebSearchResult[]>;
   /** Only a page this search returned. */
-  open(source: WebSearchResult, limits: WebPageLimits): Promise<WebPageRead>;
+  open(source: WebSearchResult, limits: WebPageLimits, caller: WebPageCaller): Promise<WebPageRead>;
 }

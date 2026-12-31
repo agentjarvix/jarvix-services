@@ -1,6 +1,10 @@
 import { Provider } from "../../domain/entities/provider/provider.ts";
 import { WebSearchQuotaExhausted } from "../../domain/exceptions/provider/web-search-quota-exhausted.ts";
-import type { IWebSearch, WebSearchResult } from "../../domain/repositories/provider/i-web-search.ts";
+import type {
+  IWebSearch,
+  WebPageCaller,
+  WebSearchResult,
+} from "../../domain/repositories/provider/i-web-search.ts";
 
 /** A page can be long: only this many characters of its search excerpt reach the caller. */
 export const maximumWebExcerptCharacters = 400;
@@ -30,6 +34,8 @@ export interface WebProviderDiscoveryRequest
   /** The cities the search covers, the Case's first; a page that states none of them is no candidate. */
   readonly cities: readonly string[];
   readonly deadline: number;
+  /** The application and the tenant the search is for. */
+  readonly caller: WebPageCaller;
   readonly countryCode?: string;
 }
 
@@ -84,7 +90,7 @@ export class WebProviderDiscovery
       const results = await this.web.search(request.query, remaining());
       const read = await Promise.all(results.map(async (result) => ({
         result,
-        page: await this.web.open(result, { ...pageLimits, timeoutMs: remaining() }),
+        page: await this.web.open(result, { ...pageLimits, timeoutMs: remaining() }, request.caller),
       })));
       const candidates = read.flatMap(({ result, page }): WebProviderCandidate[] =>
       {

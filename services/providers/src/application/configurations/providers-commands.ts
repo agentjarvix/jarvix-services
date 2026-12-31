@@ -5,6 +5,7 @@ import { GooglePlacesClient } from "../../infrastructure/google-places/google-pl
 import { CitiesMcpClient } from "../../infrastructure/mcp/cities-mcp-client.ts";
 import { createClientCredentialsToken } from "../../infrastructure/mcp/client-credentials-token.ts";
 import { providersMcpHttpServer } from "../../infrastructure/mcp/providers-mcp-server.ts";
+import { WebBrowserPageDrawer } from "../../infrastructure/mcp/web-browser-page-drawer.ts";
 import { PostgreSqlProviderHistory } from "../../infrastructure/postgresql/history/postgresql-provider-history.ts";
 import { PostgreSqlNeighborsOffers } from "../../infrastructure/postgresql/neighbors-offers/postgresql-neighbors-offers.ts";
 import { PostgreSqlCityLoadRequests } from "../../infrastructure/postgresql/postgresql-city-load-requests.ts";
@@ -44,6 +45,18 @@ function optionalVariable(name: string): string | undefined
   return value === undefined || value === "" ? undefined : value;
 }
 
+/** The access with which this process enters another service, as its own client. */
+function ownAccess(audience?: string): () => Promise<string>
+{
+  return createClientCredentialsToken({
+    tokenUrl: new URL(requiredVariable("PROVIDERS_ACCESS_TOKEN_URL")),
+    clientId: requiredVariable("PROVIDERS_ACCESS_CLIENT_ID"),
+    clientSecret: requiredVariable("PROVIDERS_ACCESS_CLIENT_SECRET"),
+    ...(audience === undefined ? {} : { audience }),
+    timeoutMs: positiveInteger("PROVIDERS_ACCESS_TOKEN_TIMEOUT_MS", 10_000),
+  });
+}
+
 /** The one way this process asks cities-of-world: as its own platform, customer and agent, with an access it renews. */
 function citiesClient(): CitiesMcpClient
 {
@@ -51,13 +64,19 @@ function citiesClient(): CitiesMcpClient
     platformId: requiredVariable("PROVIDERS_CITIES_PLATFORM_ID"),
     tenantId: requiredVariable("PROVIDERS_CITIES_TENANT_ID"),
     agentId: requiredVariable("PROVIDERS_CITIES_AGENT_ID"),
-    accessToken: createClientCredentialsToken({
-      tokenUrl: new URL(requiredVariable("PROVIDERS_ACCESS_TOKEN_URL")),
-      clientId: requiredVariable("PROVIDERS_ACCESS_CLIENT_ID"),
-      clientSecret: requiredVariable("PROVIDERS_ACCESS_CLIENT_SECRET"),
-      timeoutMs: positiveInteger("PROVIDERS_ACCESS_TOKEN_TIMEOUT_MS", 10_000),
-    }),
+    accessToken: ownAccess(),
   });
+}
+
+/**
+ * The Web Browser, which draws a page that comes almost empty the simple way; null when the deployment gives no address,
+ * and then every page is only read the simple way.
+ */
+function pageDrawer(): WebBrowserPageDrawer | null
+{
+  const url = optionalVariable("PROVIDERS_BROWSER_URL");
+  if (url === undefined) return null;
+  return new WebBrowserPageDrawer(new URL(url), ownAccess(requiredVariable("PROVIDERS_BROWSER_AUDIENCE")));
 }
 
 function listenPort(): number
@@ -97,6 +116,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     optionalVariable("PROVIDERS_ELASTICSEARCH_INDEX_PREFIX"),
   );
   const cities = citiesClient();
+  const drawer = pageDrawer();
   const writer = new ProviderWriter(writerPool, providers);
   const history = new PostgreSqlProviderHistory(pool);
   const search = new ProviderSearch({
@@ -117,6 +137,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
         new PostgreSqlTavilyQuota(pool),
         new TavilySearch(requiredVariable("PROVIDERS_TAVILY_API_KEY")),
         monthlyCap("PROVIDERS_TAVILY_MONTHLY_CAP"),
+        drawer === null ? null : { drawer, log: (fields) => logger.info(fields, "page drawn") },
       ),
     ),
     cityLoads: new PostgreSqlCityLoadRequests(pool),
@@ -176,7 +197,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       door.close(() => resolve());
       door.closeAllConnections();
     });
-    await Promise.all([cities.close(), pool.end(), writerPool.end()]);
+    await Promise.all([cities.close(), drawer?.close(), pool.end(), writerPool.end()]);
   }
 }
 

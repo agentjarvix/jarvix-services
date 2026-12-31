@@ -14,6 +14,10 @@ recommendations of the community. It has its own data, tests, version and deploy
 A search reads the catalog, and when the configuration says so, live sources: Google Places and a web search (Tavily),
 each with a monthly cap you set.
 
+A page of the web search is read the simple way first. When it comes almost empty, because a script draws it, and
+`PROVIDERS_BROWSER_URL` says where the `web-browser` service is, that service draws it. With the service down or busy, the
+search goes on with what the simple reading brought. Each use is one line in the log, with the site's domain and no address.
+
 ## Run
 
 You need Node.js 26.15 or newer, pnpm, a PostgreSQL database, an Elasticsearch, and a running `cities-of-world` that

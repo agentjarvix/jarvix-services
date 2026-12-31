@@ -1,11 +1,13 @@
 import { z } from "zod";
 
-/** What the loader holds to be a platform of its own at the provider that issues accesses. */
+/** What the process holds to be a platform of its own at the provider that issues accesses. */
 export interface ClientCredentialsConfiguration
 {
   readonly tokenUrl: URL;
   readonly clientId: string;
   readonly clientSecret: string;
+  /** The service the access is for, when the provider needs to be told. */
+  readonly audience?: string;
   /** How long the provider has to answer one request. */
   readonly timeoutMs: number;
 }
@@ -39,13 +41,14 @@ export function createClientCredentialsToken(
         grant_type: "client_credentials",
         client_id: configuration.clientId,
         client_secret: configuration.clientSecret,
+        ...(configuration.audience === undefined ? {} : { audience: configuration.audience }),
       }),
       signal: AbortSignal.timeout(configuration.timeoutMs),
     });
     // The status only: the body may echo the credentials.
     if (!response.ok)
     {
-      throw new Error(`The access provider refused the loader's credentials (${String(response.status)})`);
+      throw new Error(`The access provider refused the credentials (${String(response.status)})`);
     }
     const body = TokenResponseSchema.parse(await response.json());
     kept = { token: body.access_token, expiresAt: now() + body.expires_in * 1000 };
