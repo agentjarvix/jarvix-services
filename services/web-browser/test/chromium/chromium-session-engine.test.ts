@@ -51,11 +51,12 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
   const path = url.pathname;
   const cookie = request.headers.cookie ?? "";
   const signedIn = cookie.includes("sid=ana");
+  // Every body is read before the answer, as a real site does: an unread body can reset the connection.
+  const form = request.method === "POST" ? await bodyOf(request) : new URLSearchParams();
   if (request.method === "POST") posts.push(path);
   if (path === "/login" && request.method === "GET") html(response, loginForm());
   else if (path === "/login")
   {
-    const form = await bodyOf(request);
     if (form.get("user") === "ana" && form.get("pass") === "s3cret")
     {
       redirect(response, "/home", { "set-cookie": "sid=ana; Path=/" });
@@ -71,7 +72,7 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
         response,
         `<h1>Welcome ana</h1><a href="/form">Request form</a> <a href="/expired">Old page</a> <a href="/big">Big page</a> <a href="${
           elsewhere("/home")
-        }">Other system</a> <a href="${idp("/home")}">Identity page</a> <a href="/me">Who am I</a>`,
+        }">Other system</a> <a href="${idp("/me")}">Identity page</a> <a href="/me">Who am I</a>`,
       );
     }
   }
@@ -85,19 +86,21 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
   }
   else if (path === "/form")
   {
-    const form = await bodyOf(request);
     html(
       response,
       `<h1>Thanks</h1><p>subject=${form.get("subject") ?? ""};kind=${form.get("kind") ?? ""}</p>`,
     );
   }
   else if (path === "/expired") html(response, loginForm("Your session ended"));
-  else if (path === "/big") html(response, `<p>${"a".repeat(300_000)}</p>`);
-  else if (path === "/step1")
+  else if (path === "/big")
+  {
+    html(response, Array.from({ length: 300 }, () => `<p>${"a".repeat(1000)}</p>`).join(""));
+  }
+  else if (path === "/step1" && request.method === "GET")
   {
     html(
       response,
-      `<form method="post" action="/step1"><input name="user" type="email"><button type="submit">Next</button></form>`,
+      `<form method="post" action="/step1"><input name="user" type="text"><button type="submit">Next</button></form>`,
     );
   }
   else if (path === "/step2" || (path === "/step1" && request.method === "POST"))
@@ -117,7 +120,8 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
       }"><input name="user" type="text"><input name="pass" type="password"><button type="submit">Enter</button></form>`,
     );
   }
-  else if (path === "/idp-login") redirect(response, own("/home"), { "set-cookie": "sid=ana; Path=/" });
+  else if (path === "/idp-login") redirect(response, own("/return"));
+  else if (path === "/return") redirect(response, "/home", { "set-cookie": "sid=ana; Path=/" });
   else if (path === "/code" && request.method === "GET")
   {
     html(
@@ -134,7 +138,6 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
   }
   else if (path === "/code2")
   {
-    const form = await bodyOf(request);
     if (form.get("code") === "123456") redirect(response, "/home", { "set-cookie": "sid=ana; Path=/" });
     else
     {

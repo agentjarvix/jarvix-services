@@ -42,11 +42,18 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
       (value ?? "").replace(/\s+/gu, " ").trim().slice(0, max);
     const labelOf = (element: HTMLElement): string =>
     {
-      const labelled = element instanceof HTMLInputElement
+      const label = element instanceof HTMLInputElement
           || element instanceof HTMLSelectElement
           || element instanceof HTMLTextAreaElement
-        ? element.labels?.[0]?.innerText
+        ? element.labels?.[0]
         : undefined;
+      // A label that wraps its box holds the box's own text too (a choice's options): only the words of the label count.
+      const copy = label?.cloneNode(true);
+      if (copy instanceof HTMLElement)
+      {
+        for (const control of copy.querySelectorAll("select, input, textarea, button")) control.remove();
+      }
+      const labelled = copy?.textContent;
       const candidates: (string | null | undefined)[] = [
         element.getAttribute("aria-label"),
         labelled,
