@@ -11,6 +11,7 @@ import {
 } from "../../domain/repositories/i-knowledge-repository.ts";
 import { ExternalIdSchema } from "../../domain/services/external-id.ts";
 import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
+import { pageAddress } from "../../domain/services/site-addresses.ts";
 import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
 import { sitePage } from "../web/site-page.ts";
 import { isFromUploadHost } from "../web/upload-fetch.ts";
@@ -178,9 +179,12 @@ const AddSourceInputSchema = z.strictObject({
 
 const KeepSitePageInputSchema = z.strictObject({
   siteId: z.uuid(),
-  url: WebAddressSchema.describe("The page's own address: the same one is the same page, read again."),
-  title: z.string().trim().min(1).max(500),
-  text: z.string().trim().min(1).describe("What a person reads on the page, a paragraph to a line."),
+  url: WebAddressSchema.describe(
+    "The page's own address: the same one is the same page, read again. Nothing of it that is a session or a secret is kept.",
+  ),
+  html: z.string().min(1).describe(
+    "The page as the browser drew it. Only the text that a person reads is taken out of it and kept.",
+  ),
   useNow: z.boolean().describe(
     "The owner's guidance says that the page may be used right away. Changes nothing for a site with no sign-in, whose pages always are.",
   ),
@@ -198,9 +202,9 @@ const KeepSitePageInputSchema = z.strictObject({
   });
 });
 const KeepSitePageOutputSchema = z.strictObject({
-  versionId: z.string(),
-  state: z.enum(pageStates).describe(
-    "ANSWERS: it is used from now on. WAITS: a person has to confirm it. REFUSED: a person refused this same text before, so it is not used and nobody is asked again.",
+  versionId: z.string().optional().describe("Left out when the state is EMPTY."),
+  state: z.enum([...pageStates, "EMPTY"]).describe(
+    "ANSWERS: it is used from now on. WAITS: a person has to confirm it. REFUSED: a person refused this same text before, so it is not used and nobody is asked again. EMPTY: nothing could be read on it, so nothing changed, and it is in list_source_problems until it is read well.",
   ),
   changed: z.boolean().describe("False when the same text was kept already."),
 });
@@ -417,9 +421,19 @@ export function registerKnowledgeManagementTools(
     inputSchema: KeepSitePageInputSchema,
     outputSchema: KeepSitePageOutputSchema,
   }, (input) =>
-    sized(log, "keep_site_page", async () => ({
-      ...await knowledge.keepSitePage(scope, input.siteId, sitePage(input), input.guidanceDigest ?? null),
-    })));
+    sized(log, "keep_site_page", async () =>
+    {
+      const { siteId } = input;
+      const digest = input.guidanceDigest ?? null;
+      const { address, footer, page, problem } = sitePage(input, {
+        siteId,
+        ...await knowledge.readSite(scope, siteId),
+      });
+      if (footer !== null) await knowledge.keepSitePage(scope, siteId, footer, digest);
+      if (page !== null) return { ...await knowledge.keepSitePage(scope, siteId, page, digest) };
+      await knowledge.recordSiteProblem(scope, siteId, address, problem);
+      return { state: "EMPTY", changed: false };
+    }));
 
   server.registerTool("forget_site_page", {
     description:
@@ -428,7 +442,7 @@ export function registerKnowledgeManagementTools(
     outputSchema: DoneOutputSchema,
   }, (input) =>
     sized(log, "forget_site_page", async () => ({
-      done: await knowledge.forgetSitePage(scope, input.siteId, input.url),
+      done: await knowledge.forgetSitePage(scope, input.siteId, pageAddress(input.url) ?? input.url),
     })));
 
   server.registerTool("list_waiting_pages", {

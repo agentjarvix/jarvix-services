@@ -17,6 +17,8 @@ const DoneSchema = z.looseObject({ done: z.boolean() });
 const SearchSchema = z.looseObject({
   passages: z.array(z.looseObject({ key: z.string(), text: z.string() })),
 });
+const KeptSchema = z.looseObject({ state: z.string() });
+const ProblemsSchema = z.looseObject({ problems: z.array(z.looseObject({ address: z.string() })) });
 const FoundSchema = z.looseObject({ found: z.boolean() });
 const DocumentsSchema = z.looseObject({ documents: z.array(z.looseObject({ document: z.string() })) });
 const SourcesSchema = z.looseObject({
@@ -442,4 +444,37 @@ it("takes the agents of a site by the tools, whole or with exceptions, and refus
     await expect(manage(tenant, name, input, z.unknown()), JSON.stringify(input)).rejects.toThrow();
   }
   expect(await listed()).toMatchObject([{ agentIds: [], exceptAgentIds: [] }]);
+});
+
+it("reads a page that the platform sends: its text only, the footer of the site, and one that says nothing", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const siteId = randomUUID();
+  const address = "https://sistema.exemplo.test/";
+  await manage(tenant, "add_source", {
+    kind: "SITE",
+    address,
+    language: "portuguese",
+    siteId,
+    hasSignIn: false,
+  }, SourceIdSchema);
+  const keep = (url: string, html: string): Promise<z.infer<typeof KeptSchema>> =>
+    manage(tenant, "keep_site_page", { siteId, url, html, useNow: false }, KeptSchema);
+  const problems = (): Promise<z.infer<typeof ProblemsSchema>> =>
+    manage(tenant, "list_source_problems", {}, ProblemsSchema);
+  // More than a call of the model may bring.
+  const large = `<h1>Prazos</h1><p>A matrícula vai até sexta.</p><i hidden>${"x".repeat(2 * 1024 * 1024)}</i>
+    <footer>Telefone da secretaria: +5548000000001</footer>`;
+  expect((await keep(address, large)).state).toBe("ANSWERS");
+  expect(await seenBy(tenant, "agent-one", siteId, "telefone da secretaria")).toMatchObject({ documents: 2 });
+  const empty = `${address}notas?aba=2`;
+  expect(await keep(`${empty}&token=segredo`, "<form><input value='digitado'></form>")).toEqual({
+    state: "EMPTY",
+    changed: false,
+  });
+  expect((await problems()).problems).toMatchObject([{ address: empty }]);
+  expect((await keep(empty, "<p>As notas saem na segunda.</p>")).state).toBe("ANSWERS");
+  expect((await problems()).problems).toEqual([]);
+  expect(await manage(tenant, "forget_site_page", { siteId, url: `${empty}&token=outro` }, DoneSchema))
+    .toEqual({ done: true });
 });

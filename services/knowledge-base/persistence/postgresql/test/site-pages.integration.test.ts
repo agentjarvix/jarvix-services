@@ -8,6 +8,7 @@ import type {
   KnowledgeScope,
   PageDecision,
   SavedSitePage,
+  SitePageToSave,
   SiteToKeep,
 } from "../../../src/domain/repositories/i-knowledge-repository.ts";
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
@@ -20,6 +21,11 @@ const url = "https://sistema.exemplo.test/aluno?tela=3";
 const digest = "b".repeat(64);
 const eight = "A secretaria abre às oito.";
 const nine = "A secretaria abre às nove.";
+
+interface AddressRow
+{
+  readonly address: string;
+}
 
 let environment: DatabaseEnvironment;
 let database: Kysely<DB>;
@@ -62,14 +68,26 @@ function siteWith(changes: Partial<SiteToKeep> = {}): SiteToKeep
   };
 }
 
+/** A page as the platform sends it, at the address that it is kept by. */
+function pageOf(text: string, at = url): SitePageToSave
+{
+  const { page } = sitePage(
+    { url: at, html: `<title>Aluno</title><p>${text}</p>` },
+    { siteId: "", address: "https://sistema.exemplo.test/", language: "portuguese" },
+  );
+  if (page === null) throw new Error("The page says nothing");
+  return page;
+}
+
 function keep(
   scope: KnowledgeScope,
   siteId: string,
   text: string,
   guidance: string | null = null,
+  at = url,
 ): Promise<SavedSitePage>
 {
-  return store.keepSitePage(scope, siteId, sitePage({ url, title: "Aluno", text }), guidance);
+  return store.keepSitePage(scope, siteId, pageOf(text, at), guidance);
 }
 
 async function answers(scope: KnowledgeScope): Promise<readonly string[]>
@@ -440,7 +458,7 @@ it("takes over a site that was read here: what it says, its corrections and its 
     agentIds: ["agent-a"],
   });
   await store.saveVersion(scope, {
-    ...sitePage({ url, title: "Aluno", text: eight }),
+    ...pageOf(eight),
     sourceId: siteId,
   });
   const key = (await store.search(scope, "secretaria abre", 10))[0]?.key ?? "";
@@ -463,4 +481,60 @@ it("takes over a site that was read here: what it says, its corrections and its 
   // Now it is a site of the platform: what is read behind the sign-in waits, and the old reading answers meanwhile.
   expect((await keep(scope, siteId, "A secretaria fechou.")).state).toBe("WAITS");
   expect(await foundBy(scope, "agent-a")).toEqual([nine, eight]);
+});
+
+it("keeps two pages that only the query tells apart, and one page once under a session that nobody knows", async () =>
+{
+  const scope = newScope();
+  const site = siteWith();
+  await store.keepSite(scope, site);
+  const at = (query: string): string => `https://sistema.exemplo.test/sistema.php?${query}`;
+  const twelve = await keep(scope, site.siteId, eight, null, at("pagina=12"));
+  const thirteen = await keep(scope, site.siteId, nine, null, at("pagina=13&PHPSESSID=segredo"));
+  expect(await waiting(scope, site.siteId)).toEqual([eight, nine]);
+  // The same text under another query is the same page, while it waits, once it answers and once it was refused.
+  expect(await keep(scope, site.siteId, eight, null, at("pagina=12&visita=a1"))).toMatchObject({
+    versionId: twelve.versionId,
+    changed: false,
+  });
+  expect(await decide(scope, twelve.versionId, "CONFIRMED")).toBe(true);
+  expect(await decide(scope, thirteen.versionId, "REFUSED")).toBe(true);
+  expect(await keep(scope, site.siteId, eight, null, at("pagina=12&visita=a2"))).toMatchObject({
+    versionId: twelve.versionId,
+    state: "ANSWERS",
+  });
+  expect((await keep(scope, site.siteId, nine, null, at("pagina=13&visita=a2"))).state).toBe("REFUSED");
+  // At another path the same text is another page.
+  expect((await keep(scope, site.siteId, eight, null, "https://sistema.exemplo.test/outra")).state).toBe(
+    "WAITS",
+  );
+  const kept = await owner.query<AddressRow>(
+    "SELECT address FROM document WHERE source_id = $1 ORDER BY address",
+    [site.siteId],
+  );
+  expect(kept.rows.map(({ address }) => address)).toEqual([
+    "https://sistema.exemplo.test/outra",
+    at("pagina=12"),
+    at("pagina=13"),
+  ]);
+});
+
+it("lists a page that could not be read once, until it is kept or is not on the site any more", async () =>
+{
+  const scope = newScope();
+  const site = siteWith();
+  await store.keepSite(scope, site);
+  const { address } = pageOf(eight);
+  await store.recordSiteProblem(scope, site.siteId, address, "made up");
+  await store.recordSiteProblem(scope, site.siteId, address, "made up again");
+  expect(await store.listProblems(scope)).toMatchObject([{ address, reason: "made up again" }]);
+  await keep(scope, site.siteId, eight);
+  expect(await store.listProblems(scope)).toEqual([]);
+  await store.recordSiteProblem(scope, site.siteId, address, "made up");
+  expect(await store.forgetSitePage(scope, site.siteId, address)).toBe(true);
+  expect(await store.listProblems(scope)).toEqual([]);
+  await expect(store.recordSiteProblem(newScope(), site.siteId, address, "made up")).rejects.toThrow(
+    SiteNotKeptError,
+  );
+  await expect(store.readSite(newScope(), site.siteId)).rejects.toThrow(SiteNotKeptError);
 });

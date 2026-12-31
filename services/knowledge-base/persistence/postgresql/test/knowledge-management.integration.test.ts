@@ -1116,11 +1116,12 @@ it("keeps the pages of a site that the platform reads, and a person confirms or 
   expect(await manage(tenant, "add_source", site, SourceIdSchema)).toEqual({ sourceId: siteId });
   expect(await manage(tenant, "check_source_now", { sourceId: siteId }, DoneSchema)).toEqual({ done: false });
 
-  const page = { siteId, url: "https://sistema.exemplo.test/notas?aluno=1", title: "Notas", useNow: false };
+  const page = { siteId, url: "https://sistema.exemplo.test/notas?aluno=1", useNow: false };
+  const says = (text: string): string => `<title>Notas</title><p>${text}</p>`;
   const first = await manage(
     tenant,
     "keep_site_page",
-    { ...page, text: "A prova vale dez." },
+    { ...page, html: says("A prova vale dez.") },
     KeptPageSchema,
   );
   expect(first).toMatchObject({ state: "WAITS", changed: true });
@@ -1137,7 +1138,7 @@ it("keeps the pages of a site that the platform reads, and a person confirms or 
   const second = await manage(
     tenant,
     "keep_site_page",
-    { ...page, text: "A prova vale oito." },
+    { ...page, html: says("A prova vale oito.") },
     KeptPageSchema,
   );
   expect(await manage(tenant, "list_waiting_pages", { siteId }, WaitingPagesSchema)).toMatchObject({
@@ -1163,13 +1164,13 @@ it("keeps the pages of a site that the platform reads, and a person confirms or 
   expect((await search(tenant, "prova")).passages).toMatchObject([{ text: "A prova vale dez." }]);
   expect(await manage(tenant, "list_waiting_pages", { siteId }, WaitingPagesSchema)).toEqual({ pages: [] });
 
-  const allowed = { ...page, text: "A prova vale nove.", useNow: true };
+  const allowed = { ...page, html: says("A prova vale nove."), useNow: true };
   await expect(manage(tenant, "keep_site_page", allowed, KeptPageSchema)).rejects.toThrow("digest");
   expect(
     await manage(tenant, "keep_site_page", { ...allowed, guidanceDigest: "c".repeat(64) }, KeptPageSchema),
   ).toMatchObject({ state: "ANSWERS" });
   await expect(
-    manage(tenant, "keep_site_page", { ...page, siteId: randomUUID(), text: "Nada." }, KeptPageSchema),
+    manage(tenant, "keep_site_page", { ...page, siteId: randomUUID(), html: says("Nada.") }, KeptPageSchema),
   )
     .rejects.toThrow("There is no such site");
   const gone = { siteId, url: page.url };

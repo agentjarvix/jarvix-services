@@ -9,7 +9,7 @@ import { problemReasons } from "../../domain/services/problem-reasons.ts";
 import {
   followedAddress,
   insideScope,
-  pageAddress,
+  requestedAddress,
   scopeOfStart,
   type SiteScope,
 } from "../../domain/services/site-addresses.ts";
@@ -182,7 +182,7 @@ export async function crawlSite(
       footerAddress: null,
     };
   }
-  const startAddress = pageAddress(first.finalUrl) ?? first.finalUrl;
+  const startAddress = requestedAddress(first.finalUrl) ?? first.finalUrl;
   const footerAddress = `${siteScope.origin}#footer`;
   const queued = new Set<string>([startAddress]);
   const queue: string[] = [startAddress];
@@ -246,7 +246,7 @@ export async function crawlSite(
       seen.add(address);
       continue;
     }
-    const kept = pageAddress(result.finalUrl);
+    const kept = requestedAddress(result.finalUrl);
     if (kept === null || !insideScope(kept, siteScope)) continue;
     seen.add(address);
     // A page reached by two addresses is read once, under the address it ends at.

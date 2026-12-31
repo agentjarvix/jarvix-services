@@ -20,6 +20,7 @@ const silentTags: ReadonlySet<string> = new Set([
   "embed",
   "canvas",
   "select",
+  "textarea",
   "button",
 ]);
 

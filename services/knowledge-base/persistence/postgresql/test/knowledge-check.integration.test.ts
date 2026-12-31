@@ -25,6 +25,7 @@ import {
 } from "../../../src/infrastructure/postgresql/postgresql-conversion-lock.ts";
 import { BrowserNotAvailableError } from "../../../src/infrastructure/web/browser-page-fetch.ts";
 import { FetchRefusedError, type PublicFetchResult } from "../../../src/infrastructure/web/public-fetcher.ts";
+import { sitePage } from "../../../src/infrastructure/web/site-page.ts";
 import { spreadsheetOf, wordOf, zipOf } from "../../../test/support/zip.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
@@ -1697,3 +1698,51 @@ it.each(["saved", "failed"])(
     expect(await store.listSources(scope)).toMatchObject([{ nextCheckAt: null, lastError: null }]);
   },
 );
+
+it("goes on with the page of a site that the platform takes over: the same version, its correction and what is new", async () =>
+{
+  const scope = scopeOf();
+  const siteId = await siteOf(scope);
+  const web = new FakeWeb();
+  const prices = `<h1>Bilhetes</h1><p>O bilhete custa dez reais.</p>`;
+  const html = (body: string): string => `<title>Museu</title><body>${body}</body>`;
+  web.pages.set(home, { html: html(`${prices}<script>var segredo = 1;</script>`) });
+  await pass(web);
+  const found = (await store.search(scope, "bilhete custa reais", 5))[0];
+  await store.addNote(scope, {
+    text: "O bilhete custa doze reais.",
+    language: "portuguese",
+    replaces: { key: found?.key ?? "", version: 1 },
+  });
+  const site = { siteId, address: home, language: "portuguese" } as const;
+  await store.keepSite(scope, { ...site, hasSignIn: false });
+  const keep = (body: string): ReturnType<typeof store.keepSitePage> =>
+  {
+    const { page } = sitePage({ url: `${home}index.html?utm_source=x`, html: html(body) }, site);
+    if (page === null) throw new Error("The page says nothing");
+    return store.keepSitePage(scope, siteId, page, null);
+  };
+  const corrected = async (): Promise<unknown> => await store.read(scope, found?.key ?? "");
+  const before = await corrected();
+  expect(await keep(prices)).toMatchObject({ changed: false, state: "ANSWERS" });
+  expect(await corrected()).toEqual(before);
+  expect(JSON.stringify(before)).toContain("doze reais");
+  // What is added to the page is learned, and the correction keeps its place.
+  expect((await keep(`${prices}<h1>Horários</h1><p>O museu abre às nove.</p>`)).changed).toBe(true);
+  expect((await store.search(scope, "museu abre nove", 5))[0]?.text).toContain("abre às nove");
+  expect(JSON.stringify(await corrected())).toContain("doze reais");
+  expect((await store.listDocuments(scope, siteId, null)).documents).toHaveLength(1);
+});
+
+it("keeps the query of a start address that says which page it is", async () =>
+{
+  const scope = scopeOf();
+  const address = `${home}portal.php?id=3`;
+  const siteId = await store.addSource(scope, { kind: "SITE", address, language: "portuguese" });
+  const web = new FakeWeb();
+  web.pages.set(address, page("Portal", "Bem-vindo ao museu dos trens.", ["/portal.php?id=4"]));
+  await pass(web);
+  expect(web.fetched).toEqual([address]);
+  expect((await store.listDocuments(scope, siteId, null)).documents.map((document) => document.address))
+    .toEqual(["https://exemplo.test#footer", address]);
+});

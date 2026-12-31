@@ -769,6 +769,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       if (new URL(existing.address).origin !== new URL(site.address).origin)
       {
         await forgetPages(transaction, site.siteId);
+        await endProblems(transaction, scope, site.siteId);
       }
       await transaction.updateTable("source").set({
         ...given,
@@ -778,9 +779,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       if (takesOver)
       {
         // Nobody reads the site here any more, so nobody would ever say that they are over.
-        await transaction.updateTable("sourceProblem").set({ resolvedAt: sql`now()` })
-          .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
-          .where("sourceId", "=", site.siteId).where("resolvedAt", "is", null).execute();
+        await endProblems(transaction, scope, site.siteId);
       }
       if (comesBack || site.agentIds !== undefined)
       {
@@ -808,12 +807,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      // The site is held until the page is kept, so that a page never comes into a site that is being removed.
-      const site = await transaction.selectFrom("source").select("siteHasSignIn")
-        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
-        .where("id", "=", siteId).where("removedAt", "is", null).where("siteHasSignIn", "is not", null)
-        .forUpdate().executeTakeFirst();
-      if (site === undefined) throw new SiteNotKeptError();
+      const site = await holdSite(transaction, scope, siteId);
       const allowed: Pick<VersionToSave, "confirmation"> = site.siteHasSignIn !== true
         ? {}
         : {
@@ -821,7 +815,9 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
             ? { kind: "WAITS" }
             : { kind: "GUIDANCE", digest: guidanceDigest },
         };
-      const saved = await insertVersion(transaction, { ...page, sourceId: siteId, ...allowed });
+      const address = await addressOfSameText(transaction, siteId, page) ?? page.address;
+      const saved = await insertVersion(transaction, { ...page, address, sourceId: siteId, ...allowed });
+      await endProblems(transaction, scope, siteId, page.address);
       const version = await transaction.selectFrom("documentVersion").select(["confirmedAt", "refusedAt"])
         .where("id", "=", saved.versionId).executeTakeFirstOrThrow();
       return {
@@ -832,15 +828,38 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
+  public async readSite(
+    scope: KnowledgeScope,
+    siteId: string,
+  ): Promise<Pick<SiteToKeep, "address" | "language">>
+  {
+    return await inScope(this.database, scope, async (transaction) =>
+    {
+      const { address, language } = await holdSite(transaction, scope, siteId);
+      return { address, language };
+    });
+  }
+
+  public recordSiteProblem(
+    scope: KnowledgeScope,
+    siteId: string,
+    address: string,
+    reason: string,
+  ): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await holdSite(transaction, scope, siteId);
+      await openProblem(transaction, scope, siteId, address, reason);
+    });
+  }
+
   public forgetSitePage(scope: KnowledgeScope, siteId: string, address: string): Promise<boolean>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const site = await transaction.selectFrom("source").select("id")
-        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
-        .where("id", "=", siteId).where("removedAt", "is", null).where("siteHasSignIn", "is not", null)
-        .forUpdate().executeTakeFirst();
-      if (site === undefined) throw new SiteNotKeptError();
+      await holdSite(transaction, scope, siteId);
+      await endProblems(transaction, scope, siteId, address);
       return await forgetPages(transaction, siteId, address) > 0;
     });
   }
@@ -1374,28 +1393,17 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const open = await transaction.updateTable("sourceProblem").set({ reason })
-        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
-        .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
-        .executeTakeFirst();
-      if (open.numUpdatedRows > 0n) return;
+      // A site that the platform reads is not of the check that says this any more.
       const ofPlatform = await transaction.selectFrom("source").select("id")
         .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
         .where("id", "=", sourceId).where("siteHasSignIn", "is not", null).executeTakeFirst();
-      if (ofPlatform !== undefined) return;
-      await transaction.insertInto("sourceProblem").values({ sourceId, address, reason }).execute();
+      if (ofPlatform === undefined) await openProblem(transaction, scope, sourceId, address, reason);
     });
   }
 
   public resolveProblem(scope: KnowledgeScope, sourceId: string, address: string): Promise<void>
   {
-    return inScope(this.database, scope, async (transaction) =>
-    {
-      await transaction.updateTable("sourceProblem").set({ resolvedAt: sql`now()` })
-        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
-        .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
-        .execute();
-    });
+    return inScope(this.database, scope, (transaction) => endProblems(transaction, scope, sourceId, address));
   }
 
   public openOriginalHash(scope: KnowledgeScope, sourceId: string, address: string): Promise<string | null>
@@ -1700,6 +1708,95 @@ async function forgetVersions(transaction: Kysely<DB>, sourceId: string): Promis
  * The pages of a site, or the one of this address, stop answering, and nobody is asked about them any more. What a
  * person confirmed or refused is kept, so that a page that comes back with the same text needs no word again.
  */
+interface HeldSite extends Pick<SiteToKeep, "address" | "language">
+{
+  readonly siteHasSignIn: boolean | null;
+}
+
+/** The site as it was added, held until the transaction ends, so that nothing comes into one that is being removed. */
+async function holdSite(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  siteId: string,
+): Promise<HeldSite>
+{
+  const site = await transaction.selectFrom("source").select(["address", "language", "siteHasSignIn"])
+    .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+    .where("id", "=", siteId).where("removedAt", "is", null).where("siteHasSignIn", "is not", null)
+    .forUpdate().executeTakeFirst();
+  if (site === undefined) throw new SiteNotKeptError();
+  return { ...site, language: sourceLanguageOf(site.language) };
+}
+
+/** Says once that a page could not be read: again for the same address, only the reason changes. */
+async function openProblem(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  sourceId: string,
+  address: string,
+  reason: string,
+): Promise<void>
+{
+  const open = await transaction.updateTable("sourceProblem").set({ reason })
+    .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+    .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
+    .executeTakeFirst();
+  if (open.numUpdatedRows > 0n) return;
+  await transaction.insertInto("sourceProblem").values({ sourceId, address, reason }).execute();
+}
+
+/** The problems of a source, or the one of this address, are over. */
+async function endProblems(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  sourceId: string,
+  address?: string,
+): Promise<void>
+{
+  const open = transaction.updateTable("sourceProblem").set({ resolvedAt: sql`now()` })
+    .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+    .where("sourceId", "=", sourceId).where("resolvedAt", "is", null);
+  await (address === undefined ? open : open.where("address", "=", address)).execute();
+}
+
+/**
+ * The address of another page of the site that already says exactly this at the same path, for an address that is not
+ * there yet: a session in the query, under a name that nobody knows, does not make one page two. A reading that waits
+ * or was refused counts, so that nobody is asked the same twice.
+ */
+async function addressOfSameText(
+  transaction: Kysely<DB>,
+  siteId: string,
+  page: SitePageToSave,
+): Promise<string | null>
+{
+  const there = await transaction.selectFrom("document").select("address")
+    .where("sourceId", "=", siteId).where("removedAt", "is", null)
+    .where(
+      sql<string>`regexp_replace(address, '[?][^#]*', '', 'g')`,
+      "=",
+      page.address.replace(/\?[^#]*/gu, ""),
+    )
+    .where((where) =>
+      where.or([
+        where("address", "=", page.address),
+        where.exists(
+          where.selectFrom("documentVersion").select("documentVersion.id")
+            .whereRef("documentVersion.documentId", "=", "document.id")
+            .where("documentVersion.textHash", "=", page.textHash)
+            .where((version) =>
+              version.or([
+                version("documentVersion.closedAt", "is", null),
+                version("documentVersion.confirmedAt", "is", null),
+              ])
+            ),
+        ),
+      ])
+    )
+    .orderBy(sql`address = ${page.address}`, "desc").orderBy("address").limit(1).executeTakeFirst();
+  return there?.address ?? null;
+}
+
 async function forgetPages(transaction: Kysely<DB>, siteId: string, address?: string): Promise<number>
 {
   const there = transaction.updateTable("document").set({ removedAt: sql`now()` })

@@ -184,8 +184,7 @@ async function teamSite(tenant: string, text: string, teamOnly: boolean): Promis
   await manage(tenant, "keep_site_page", {
     siteId,
     url: `https://${randomUUID()}.exemplo.test/pagina`,
-    title: "Escala",
-    text,
+    html: `<title>Escala</title><p>${text}</p>`,
     useNow: false,
   }, AnythingSchema);
   return siteId;

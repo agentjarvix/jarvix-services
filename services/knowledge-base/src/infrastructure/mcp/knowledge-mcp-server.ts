@@ -19,8 +19,14 @@ import type { ResultLog } from "./tool-result-size.ts";
 /** A caller sends the headers of its person and groups: the default 16 KB is too small for them. */
 const maxHeaderSize = 64 * 1024;
 
-/** The largest request body the server reads: no tool takes a file, so a call is small. */
-const maxRequestBodySize = 1024 * 1024;
+/**
+ * The largest request body the server reads: no tool takes a file, so a call is small. The platform's also brings a
+ * whole page of a site.
+ */
+const maxRequestBodySizes: Readonly<Record<KnowledgeSurface, number>> = {
+  MODEL: 1024 * 1024,
+  PLATFORM: 6 * 1024 * 1024,
+};
 
 /** What the Knowledge Base MCP server reads, and where it logs each result's size. */
 export interface KnowledgeMcpDependencies
@@ -160,6 +166,7 @@ async function answer(
     response.writeHead(caller).end();
     return;
   }
+  const maxRequestBodySize = maxRequestBodySizes[surface];
   // Stateless: one server for each call, so nothing from one tenant reaches another's call.
   const handler = createMcpHandler(() => createKnowledgeMcpServer(caller, dependencies, surface), {
     maxRequestBodySize,

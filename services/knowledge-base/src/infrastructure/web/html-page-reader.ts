@@ -48,6 +48,30 @@ function pageFooters(parent: HtmlParent, found: HtmlParent[]): void
   }
 }
 
+const pageInFormTags: ReadonlySet<string> = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "main", "article"]);
+/** How much of what a page says is inside a form, for the form to be the page and not a part to act on. */
+const pageInFormShare = 0.8;
+
+/**
+ * Some systems write the whole page inside a form. One that holds a heading, a main or an article, or nearly all that
+ * the page says, is read as any other part of it; a search box or a sign-up stays out.
+ */
+function openPageForms(body: HtmlParent): void
+{
+  const forms = outermost(body, new Set(["form"])).filter((form) => !isHidden(form)).map((form) => ({
+    form,
+    length: plainText(form).length,
+  }));
+  const total = plainText(body).length + forms.reduce((sum, { length }) => sum + length, 0);
+  for (const { form, length } of forms)
+  {
+    if (length === 0) continue;
+    if (length < total * pageInFormShare && outermost(form, pageInFormTags).length === 0) continue;
+    form.tagName = "div";
+    form.nodeName = "div";
+  }
+}
+
 function textOfSections(sections: readonly RawSection[]): string
 {
   return sections.flatMap((
@@ -72,6 +96,7 @@ export function readPage(html: string, language: SourceLanguage): ReadPage
   let footer: string | null = null;
   if (body !== null)
   {
+    openPageForms(body);
     const mains = outermost(body, contentTags);
     const articles = mains.length > 0 ? [] : outermost(body, articleTags);
     const roots = mains.length > 0 ? mains : articles.length > 0 ? articles : [body];

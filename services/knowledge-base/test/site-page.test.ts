@@ -1,29 +1,68 @@
-import { expect, it } from "vitest";
-import { passageTextLimit } from "../src/infrastructure/web/page-passages.ts";
-import { sitePage } from "../src/infrastructure/web/site-page.ts";
+import { describe, expect, it } from "vitest";
+import { pageVersion, readPage } from "../src/infrastructure/web/html-page-reader.ts";
+import { type SiteOfPage, sitePage } from "../src/infrastructure/web/site-page.ts";
 
-const url = "https://sistema.exemplo.test/aluno?tela=3#notas";
+const site: SiteOfPage = {
+  siteId: "site",
+  address: "https://sistema.exemplo.test/index.php",
+  language: "portuguese",
+};
+const url = "https://sistema.exemplo.test/aluno/?tela=3&PHPSESSID=segredo#notas";
+const facts = `<script type="application/ld+json">{"@type":"School","telephone":"+5548000000001"}</script>`;
+const said =
+  `<h1>Prazos</h1><h2>Matrícula</h2><p>Até <b>sexta</b>.</p><footer><p>Telefone do rodapé</p></footer>`;
 
-it("keeps the address as it is and the text a paragraph to a line, with the same hash for the same words", () =>
+describe("a page that the platform read", () =>
 {
-  const page = sitePage({ url, title: "Aluno", text: "  Secretaria \n\n\tAbre   às oito.\n" });
-  expect(page).toMatchObject({
-    address: url,
-    title: "Aluno",
-    scanned: false,
-    passages: [{ path: "p-1", text: "Secretaria\nAbre às oito.", heading: null }],
+  it("gives the passages, the keys and the hash of the same page read here, under an address with no session", () =>
+  {
+    // As the site sends it, and as the browser gives it: with no script, style, box or attribute that says nothing.
+    const sent = `<!doctype html><html><head><title>Aluno</title><style>p{color:red}</style>${facts}</head>
+      <body class="a" data-token="segredo"><script>var segredo = 1;</script>${said}
+      <input type="hidden" value="segredo"><p style="display:none">Escondido</p></body></html>`;
+    const drawn = `<html><head><title>Aluno</title>${facts}</head><body>${said}
+      <p style="display:none">Escondido</p></body></html>`;
+    const address = "https://sistema.exemplo.test/aluno?tela=3";
+    const read = sitePage({ url, html: drawn }, site);
+    expect(read).toMatchObject({ address, footer: null });
+    expect(read.page).toEqual(pageVersion("site", address, readPage(sent, "portuguese")));
+    expect(read.page?.passages.map(({ path }) => path)).toEqual(expect.arrayContaining(["prazos/matricula"]));
+    expect(JSON.stringify(read)).not.toContain("segredo");
   });
-  expect(sitePage({ url, title: "Outro", text: "Secretaria\nAbre às oito." }).textHash).toBe(page.textHash);
-  expect(sitePage({ url, title: "Aluno", text: "Secretaria\nAbre às nove." }).textHash).not.toBe(
-    page.textHash,
-  );
-});
 
-it("divides a long page and loses nothing of it", () =>
-{
-  const lines = Array.from({ length: 200 }, (_, index) => `Linha ${String(index)} ${"x".repeat(50)}`);
-  const { passages } = sitePage({ url, title: "Aluno", text: lines.join("\n") });
-  expect(passages.length).toBeGreaterThan(1);
-  expect(passages.every(({ text }) => text.length <= passageTextLimit)).toBe(true);
-  expect(passages.map(({ text }) => text).join("\n")).toBe(lines.join("\n"));
+  it("gives the footer of the site from the site's own address only", () =>
+  {
+    const html = `<title>Início</title><body>${said}</body>`;
+    expect(sitePage({ url: "https://sistema.exemplo.test/#topo", html }, site).footer).toMatchObject({
+      address: "https://sistema.exemplo.test#footer",
+      passages: [{ text: "Telefone do rodapé" }],
+    });
+    expect(sitePage({ url, html }, site).footer).toBeNull();
+  });
+
+  it("keeps two pages apart when the site says that both have the same canonical address", () =>
+  {
+    const kept = ["12", "13"].map((page) =>
+      sitePage({
+        url: `https://sistema.exemplo.test/sistema.php?pagina=${page}`,
+        html: `<link rel="canonical" href="https://sistema.exemplo.test/"><p>Página ${page}</p>`,
+      }, site).page
+    );
+    expect(kept.map((page) => page?.address)).toEqual([
+      "https://sistema.exemplo.test/sistema.php?pagina=12",
+      "https://sistema.exemplo.test/sistema.php?pagina=13",
+    ]);
+    expect(kept.map((page) => page?.passages.map(({ text }) => text))).toEqual([
+      ["Página 12"],
+      ["Página 13"],
+    ]);
+  });
+
+  it("has no page for one that says nothing", () =>
+  {
+    const html = `<title>Aluno</title><body><nav>Menu</nav><form><input value="digitado"></form></body>`;
+    const { page, problem } = sitePage({ url, html }, site);
+    expect(page).toBeNull();
+    expect(problem).toBe("The page says nothing a reader can use");
+  });
 });

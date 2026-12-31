@@ -17,7 +17,13 @@ answer a question and answers only from them. It has its own data, tests, versio
   asked again only when the page changes.
 - A site that the platform reads itself is added with the platform's own id (`siteId` and `hasSignIn` on `add_source`)
   and is never checked here. Its pages come by `keep_site_page` and leave by `forget_site_page`; `list_waiting_pages` shows the ones that wait, and
-  `decide_pages` says what a person decided about them.
+  `decide_pages` says what a person decided about them. With the id of a site that is read here, the platform takes it
+  over, and what it says, its corrections and its agents stay.
+- A page is read the same way by both paths, so the same page gives the same keys: `keep_site_page` takes the page's HTML,
+  and only the text that the reading takes out of it is kept. One that says nothing is in `list_source_problems` until it
+  is read well.
+- A page is kept by an address without what is a session, a secret or tracking. The rest of the query stays, and so does a
+  fragment that is a route (`#/alunos/12`), because they may be what tells one page from another.
 - The search is by words, in the language of each source, with accents ignored. The tools hide how it works, so it can
   change later.
 - The data of each tenant is kept apart by the database. Which tenant it is comes from the access, never from the model.

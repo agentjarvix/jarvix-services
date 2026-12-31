@@ -171,6 +171,22 @@ describe("what a page says", () =>
     expect(header).toContain("Desde 1999");
   });
 
+  it("reads a page that is written whole inside a form, as the same page without it", () =>
+  {
+    const said = `<h1>Prazos</h1><p>A matrícula vai até sexta.</p>`;
+    const inForm = `<form action="x.aspx"><input type="hidden" name="__VIEWSTATE" value="segredo">${said}
+      <input value="digitado"><textarea>rascunho</textarea><select><option selected>Ana</option></select></form>`;
+    expect(readPage(page(inForm), "portuguese").passages).toEqual(
+      readPage(page(said), "portuguese").passages,
+    );
+    const table = `<table><tr><td>Matrícula dos alunos novos</td><td>até sexta</td></tr></table>`;
+    expect(textsOf(page(`<p>Portal</p><form>${table}</form>`))).toBe(
+      "Portal\nMatrícula dos alunos novos; até sexta",
+    );
+    expect(textsOf(page(`<p>Aberto todos os dias, das oito às dez.</p><form>Busca <input value="x"></form>`)))
+      .toBe("Aberto todos os dias, das oito às dez.");
+  });
+
   it("reads the main when there is one, every article when there are several, and the whole body otherwise", () =>
   {
     expect(textsOf(page(`<p>Fora.</p><main><p>Dentro.</p></main>`))).toBe("Dentro.");

@@ -3,6 +3,7 @@ import {
   followedAddress,
   insideScope,
   pageAddress,
+  requestedAddress,
   scopeOfStart,
 } from "../src/domain/services/site-addresses.ts";
 import { decodeHtml } from "../src/infrastructure/web/html-decoder.ts";
@@ -22,13 +23,70 @@ describe("the address a page is kept by", () =>
       "https://exemplo.com.br/servicos",
       "https://exemplo.com.br/servicos/index.html",
       "https://exemplo.com.br:443/servicos/#horarios",
-      "https://exemplo.com.br/servicos/?utm=1",
+      "https://exemplo.com.br/servicos/?utm_source=x&fbclid=y",
     ];
     expect(new Set(names.map(pageAddress))).toEqual(new Set(["https://exemplo.com.br/servicos"]));
     expect(pageAddress("https://exemplo.com.br")).toBe("https://exemplo.com.br/");
     expect(pageAddress("https://exemplo.com.br/index.php")).toBe("https://exemplo.com.br/");
     expect(pageAddress("ftp://exemplo.com.br/")).toBeNull();
     expect(pageAddress("not an address")).toBeNull();
+  });
+
+  const system = "https://sistema.exemplo.test/sistema.php";
+
+  it.each([
+    ["pagina=12", "pagina=13"],
+    ["sessao=12", "sessao=13"],
+    ["code=12", "code=13"],
+    ["ticket=481", "ticket=482"],
+    ["state=SP", "state=RJ"],
+    ["author=ana", "author=bia"],
+    ["nome=a%E7%E3o", "nome=a%E7%F5es"],
+  ])("tells %s from %s, each with an address that opens it", (one, other) =>
+  {
+    expect(pageAddress(`${system}?${one}`)).toBe(`${system}?${one}`);
+    expect(pageAddress(`${system}?${other}`)).toBe(`${system}?${other}`);
+  });
+
+  it("names a page once whatever the order of its query and wherever the visit came from", () =>
+  {
+    const names = ["?b=2&pagina=12", "?pagina=12&b=2&utm_source=x", "?UTM_Medium=y&&pagina=12&b=2#fim"];
+    expect(new Set(names.map((query) => pageAddress(system + query)))).toEqual(
+      new Set([`${system}?b=2&pagina=12`]),
+    );
+  });
+
+  it.each([
+    "PHPSESSID=abc",
+    "sid=1",
+    "Token=1",
+    "%74oken=1",
+    "X-Amz-Signature=1",
+    "code=Xk29fQ0aLmZ71bTq88Rw",
+    "code=Xk29fQ0a%2BLmZ71bTq88Rw%3D",
+    "code=Xk29fQ0a+LmZ71bTq88Rw=",
+    "key=0b2f6d1e-3c4a-4f5b-8a6d-7e8f9a0b1c2d",
+  ])("never keeps %s", (secret) =>
+  {
+    expect(pageAddress(`${system}?${secret}&pagina=12`)).toBe(`${system}?pagina=12`);
+    expect(pageAddress(`${system}?${secret}`)).toBe(system);
+  });
+
+  it("tells apart the pages that a script draws by the fragment, and no others", () =>
+  {
+    const app = "https://sistema.exemplo.test/app";
+    expect(pageAddress(`${app}/#/alunos/12`)).toBe(`${app}#/alunos/12`);
+    expect(pageAddress(`${app}/#/alunos/13?token=1&aba=2`)).toBe(`${app}#/alunos/13?aba=2`);
+    expect(pageAddress(`${app}#!/notas`)).toBe(`${app}#!/notas`);
+    expect(pageAddress(`${app}#secao`)).toBe(app);
+    expect(requestedAddress(`${app}#/alunos/12`)).toBe(app);
+  });
+
+  it("never keeps a session that is written in the path", () =>
+  {
+    expect(pageAddress("https://exemplo.test/aluno;jsessionid=A1B2.no1?tela=3")).toBe(
+      "https://exemplo.test/aluno?tela=3",
+    );
   });
 });
 

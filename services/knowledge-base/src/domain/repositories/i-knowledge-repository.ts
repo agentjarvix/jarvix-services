@@ -335,8 +335,9 @@ export interface IKnowledgeRepository
   keepSite(scope: KnowledgeScope, site: SiteToKeep): Promise<void>;
   /**
    * Keeps a page of a site that `keepSite` added. It answers at once when the site has no sign-in, or by the digest of
-   * the guidance that allows it, and otherwise waits. A text that a person refused before stays refused. Throws
-   * SiteNotKeptError when there is no such site.
+   * the guidance that allows it, and otherwise waits. A text that a person refused before stays refused. A page that
+   * says exactly what another one at the same path says is that one, by whatever query it was reached. A problem that
+   * its address had is over. Throws SiteNotKeptError when there is no such site.
    */
   keepSitePage(
     scope: KnowledgeScope,
@@ -344,6 +345,13 @@ export interface IKnowledgeRepository
     page: SitePageToSave,
     guidanceDigest: string | null,
   ): Promise<SavedSitePage>;
+  /** The address and the language of a site that `keepSite` added. Throws SiteNotKeptError when there is no such site. */
+  readSite(scope: KnowledgeScope, siteId: string): Promise<Pick<SiteToKeep, "address" | "language">>;
+  /**
+   * A page of the site could not be read, for the customer to see, until it is kept or forgotten; what it said before
+   * goes on answering. Told again, it says it once. Throws SiteNotKeptError as `keepSitePage` does.
+   */
+  recordSiteProblem(scope: KnowledgeScope, siteId: string, address: string, reason: string): Promise<void>;
   /**
    * A page is not on the site any more: it stops answering, and nobody is asked about it. False when there was no such
    * page. Throws SiteNotKeptError as `keepSitePage` does.
