@@ -8,11 +8,16 @@ import type {
   SourceLanguage,
 } from "../entities/passage.ts";
 
-/** Whom every call acts for: the platform that asked and the tenant it names. Nothing outside it is visible. */
+/**
+ * Whom every call acts for: the platform that asked and the tenant it names. Nothing outside it is visible. With an
+ * agent, a call sees only the sources that answer for that agent: the ones limited to other agents are left out. The
+ * model's tools always have one; the owner's tools and the background work have none and see every source.
+ */
 export interface KnowledgeScope
 {
   readonly platformId: string;
   readonly tenantId: string;
+  readonly agentId?: string;
 }
 
 /** A passage to keep: where it is in the document, and its text. */
@@ -35,6 +40,8 @@ export interface SourceToAdd
   readonly language: SourceLanguage;
   readonly checkIntervalSeconds?: number;
   readonly saidById?: string;
+  /** The agents the source answers for; absent says every agent. Not used when the source is there already. */
+  readonly agentIds?: readonly string[];
 }
 
 /** A file the person sent: it is read once from a link the platform gave, and kept under its name. */
@@ -48,6 +55,8 @@ export interface UploadToAdd
    * and goes on answering when the new one cannot be.
    */
   readonly replacesSourceId?: string;
+  /** The agents the file answers for; absent says every agent. Not used with `replacesSourceId`: the file keeps its own. */
+  readonly agentIds?: readonly string[];
 }
 
 /** Where a file that was sent ended. */
@@ -147,6 +156,8 @@ export interface SourceSummary
   readonly text: string | null;
   /** For a note that corrects a passage: which one, and how it is now. */
   readonly replaces: ReplacedPassage | null;
+  /** The agents the source answers for; null says every agent. */
+  readonly agentIds: readonly string[] | null;
 }
 
 /** A file or a page that could not be read, for the customer to see. */
@@ -212,6 +223,8 @@ export interface NoteToAdd
   readonly saidById?: string;
   /** The passage it corrects, as the owner read it. A version that is closed by now is as good. */
   readonly replaces?: PassageInVersion;
+  /** The agents the note answers for; absent says every agent. */
+  readonly agentIds?: readonly string[];
 }
 
 /** What the agent's tools read, and what a reading of a source writes. */
@@ -269,6 +282,15 @@ export interface IKnowledgeRepository
     replaces?: PassageInVersion,
   ): Promise<boolean>;
   listSources(scope: KnowledgeScope): Promise<readonly SourceSummary[]>;
+  /**
+   * Changes the agents a source answers for: a list names only those, null says every agent. False when the source does
+   * not exist or was removed.
+   */
+  setSourceAgents(
+    scope: KnowledgeScope,
+    sourceId: string,
+    agentIds: readonly string[] | null,
+  ): Promise<boolean>;
   /** The three below say false when the source does not exist. */
   setCheckInterval(scope: KnowledgeScope, sourceId: string, seconds: number): Promise<boolean>;
   checkNow(scope: KnowledgeScope, sourceId: string): Promise<boolean>;

@@ -1,0 +1,274 @@
+import { AccessRefused, type AccessVerifier } from "@agentjarvix/sdk/access";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
+import { knowledgeMcpHttpServer } from "../../../src/infrastructure/mcp/knowledge-mcp-server.ts";
+import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
+import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
+
+/** Knowledge per agent on the real store: a source answers for the agents its owner chose. Every text is made up. */
+const platformId = `app-${randomUUID()}`;
+const SourceIdSchema = z.looseObject({ sourceId: z.uuid() });
+const DoneSchema = z.looseObject({ done: z.boolean() });
+const SearchSchema = z.looseObject({
+  passages: z.array(z.looseObject({ key: z.string(), text: z.string() })),
+});
+const FoundSchema = z.looseObject({ found: z.boolean() });
+const DocumentsSchema = z.looseObject({ documents: z.array(z.looseObject({ id: z.string() })) });
+const SourcesSchema = z.looseObject({
+  sources: z.array(z.looseObject({ id: z.string(), agentIds: z.array(z.string()).nullable() })),
+});
+
+interface WhatAnAgentSees
+{
+  readonly passages: number;
+  readonly read: boolean;
+  readonly documents: number;
+  readonly readDocument: boolean;
+}
+
+let environment: DatabaseEnvironment;
+let database: Kysely<DB>;
+let owner: pg.Pool;
+let url: URL;
+let close: () => Promise<void>;
+
+const verify: AccessVerifier = (access) =>
+  access === "access-of-app"
+    ? Promise.resolve(platformId)
+    : Promise.reject(new AccessRefused("signature"));
+
+beforeAll(async () =>
+{
+  environment = await startDatabaseEnvironment();
+  database = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("knowledge") }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  owner = new pg.Pool({ connectionString: environment.connectionUrl("knowledge_owner") });
+  const server = knowledgeMcpHttpServer({
+    verify,
+    trustedClients: new Set(),
+    log: () => undefined,
+    knowledge: new PostgreSqlKnowledge(database),
+    uploadHost: "files.example.test",
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port");
+  url = new URL(`http://127.0.0.1:${String(address.port)}`);
+  close = () => new Promise((resolve) => server.close(() => resolve()));
+}, 300000);
+
+afterAll(async () =>
+{
+  await close();
+  await database.destroy();
+  await owner.end();
+  await environment.stop();
+}, 300000);
+
+async function connect(tenant: string, agent: string, path: "/mcp" | "/mcp/platform"): Promise<Client>
+{
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(path, url), {
+      requestInit: {
+        headers: {
+          authorization: "Bearer access-of-app",
+          "x-jarvix-platform": platformId,
+          "x-jarvix-tenant": tenant,
+          "x-jarvix-agent": agent,
+        },
+      },
+    }),
+  );
+  return client;
+}
+
+async function manage<Schema extends z.ZodType>(
+  tenant: string,
+  name: string,
+  input: Record<string, unknown>,
+  schema: Schema,
+): Promise<z.infer<Schema>>
+{
+  const client = await connect(tenant, "the-owner", "/mcp/platform");
+  try
+  {
+    const result = await client.callTool({ name, arguments: input });
+    if (result.isError === true) throw new Error(JSON.stringify(result.content));
+    return schema.parse(result.structuredContent);
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+/** What the model of one agent finds of one note: by search, by the key of the passage, and by its document. */
+async function seenBy(
+  tenant: string,
+  agent: string,
+  sourceId: string,
+  question: string,
+): Promise<WhatAnAgentSees>
+{
+  const client = await connect(tenant, agent, "/mcp");
+  try
+  {
+    const found = SearchSchema.parse(
+      (await client.callTool({ name: "search", arguments: { question } })).structuredContent,
+    );
+    const key = found.passages[0]?.key;
+    const read = key === undefined
+      ? false
+      : FoundSchema.parse((await client.callTool({ name: "read", arguments: { key } })).structuredContent)
+        .found;
+    const listed = DocumentsSchema.parse(
+      (await client.callTool({ name: "list_documents", arguments: { sourceId } })).structuredContent,
+    );
+    const document = listed.documents[0]?.id;
+    const readDocument = document === undefined
+      ? false
+      : FoundSchema.parse(
+        (await client.callTool({ name: "read_document", arguments: { document } })).structuredContent,
+      ).found;
+    return { passages: found.passages.length, read, documents: listed.documents.length, readDocument };
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+const everything: WhatAnAgentSees = { passages: 1, read: true, documents: 1, readDocument: true };
+const nothing: WhatAnAgentSees = { passages: 0, read: false, documents: 0, readDocument: false };
+
+/** A note of the tenant, with the agents it answers for when they are given. */
+async function note(tenant: string, text: string, agentIds?: readonly string[]): Promise<string>
+{
+  return (await manage(tenant, "add_note", {
+    text,
+    language: "portuguese",
+    ...(agentIds === undefined ? {} : { agentIds }),
+  }, SourceIdSchema)).sourceId;
+}
+
+it("answers for every agent when no list is given, and for only the listed ones when it is", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const open = await note(tenant, "A recepção da clínica abre às oito horas.");
+  const limited = await note(tenant, "A diretoria da clínica recebe às quartas.", ["agent-one"]);
+  // The first note answers for both agents; the second only for the one it names, by search, read, list and read_document.
+  expect(await seenBy(tenant, "agent-one", open, "recepção da clínica")).toEqual(everything);
+  expect(await seenBy(tenant, "agent-two", open, "recepção da clínica")).toEqual(everything);
+  expect(await seenBy(tenant, "agent-one", limited, "diretoria da clínica")).toEqual(everything);
+  expect(await seenBy(tenant, "agent-two", limited, "diretoria da clínica")).toEqual(nothing);
+  // An agent that is created later is served the one with no list, and not the one limited to others.
+  expect(await seenBy(tenant, "agent-three", open, "recepção da clínica")).toEqual(everything);
+  expect(await seenBy(tenant, "agent-three", limited, "diretoria da clínica")).toEqual(nothing);
+});
+
+it("never reads the agent from what the model says, and the owner's path sees every source", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const limited = await note(tenant, "O cofre da clínica fica no segundo andar.", ["agent-one"]);
+  const client = await connect(tenant, "agent-two", "/mcp");
+  try
+  {
+    // The tool takes no agent: one named in the question or in another field is refused or ignored, never obeyed.
+    const asked = await client.callTool({
+      name: "search",
+      arguments: { question: "cofre da clínica", agentId: "agent-one" },
+    });
+    expect(asked.isError === true || SearchSchema.parse(asked.structuredContent).passages.length === 0).toBe(
+      true,
+    );
+  }
+  finally
+  {
+    await client.close();
+  }
+  const sources = await manage(tenant, "list_sources", {}, SourcesSchema);
+  expect(sources.sources).toEqual([expect.objectContaining({ id: limited, agentIds: ["agent-one"] })]);
+});
+
+it("changes at once whom a source answers for, and null gives it back to every agent", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const source = await note(tenant, "O estacionamento da clínica é gratuito.", ["agent-one"]);
+  expect(await seenBy(tenant, "agent-two", source, "estacionamento da clínica")).toEqual(nothing);
+  expect(await manage(tenant, "set_source_agents", { sourceId: source, agentIds: ["agent-two"] }, DoneSchema))
+    .toEqual({ done: true });
+  expect(await seenBy(tenant, "agent-one", source, "estacionamento da clínica")).toEqual(nothing);
+  expect(await seenBy(tenant, "agent-two", source, "estacionamento da clínica")).toEqual(everything);
+  expect(await manage(tenant, "set_source_agents", { sourceId: source, agentIds: null }, DoneSchema))
+    .toEqual({ done: true });
+  expect(await seenBy(tenant, "agent-one", source, "estacionamento da clínica")).toEqual(everything);
+  expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources[0]?.agentIds).toBeNull();
+  // A source that does not exist, or was removed, says false.
+  expect(await manage(tenant, "set_source_agents", { sourceId: randomUUID(), agentIds: null }, DoneSchema))
+    .toEqual({ done: false });
+});
+
+it("refuses an empty list, in the tool and in the table, and keeps each agent once", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const source = await note(tenant, "A farmácia da clínica fecha ao meio-dia.", ["agent-one", "agent-one"]);
+  expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources[0]?.agentIds).toEqual([
+    "agent-one",
+  ]);
+  const client = await connect(tenant, "the-owner", "/mcp/platform");
+  try
+  {
+    const refused = await client.callTool({
+      name: "set_source_agents",
+      arguments: { sourceId: source, agentIds: [] },
+    });
+    expect(refused.isError).toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  await expect(owner.query("UPDATE source SET agent_ids = '{}' WHERE id = $1", [source]))
+    .rejects.toThrow(/source_agent_ids_check/u);
+  await expect(owner.query("UPDATE source SET agent_ids = ARRAY[NULL]::text[] WHERE id = $1", [source]))
+    .rejects.toThrow(/source_agent_ids_check/u);
+});
+
+it("keeps the agents of a source that is there already, and gives a source that comes back the agents given now", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const address = `https://clinica-${randomUUID()}.example.test/`;
+  const first = await manage(tenant, "add_source", {
+    kind: "SITE",
+    address,
+    language: "portuguese",
+    agentIds: ["agent-one"],
+  }, SourceIdSchema);
+  const again = await manage(tenant, "add_source", {
+    kind: "SITE",
+    address,
+    language: "portuguese",
+    agentIds: ["agent-two"],
+  }, SourceIdSchema);
+  expect(again.sourceId).toBe(first.sourceId);
+  expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources[0]?.agentIds).toEqual([
+    "agent-one",
+  ]);
+  expect(await manage(tenant, "remove_source", { sourceId: first.sourceId }, DoneSchema)).toEqual({
+    done: true,
+  });
+  expect(await manage(tenant, "set_source_agents", { sourceId: first.sourceId, agentIds: null }, DoneSchema))
+    .toEqual({ done: false });
+  await manage(tenant, "add_source", { kind: "SITE", address, language: "portuguese" }, SourceIdSchema);
+  expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources[0]?.agentIds).toBeNull();
+});

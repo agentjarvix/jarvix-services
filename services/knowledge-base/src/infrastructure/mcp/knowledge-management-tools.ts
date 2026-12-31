@@ -9,6 +9,7 @@ import {
 } from "../../domain/repositories/i-knowledge-repository.ts";
 import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
 import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
+import { ExternalIdSchema } from "../../domain/services/external-id.ts";
 import { isFromUploadHost } from "../web/upload-fetch.ts";
 import { ReplacedPassageSchema } from "./knowledge-tools.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
@@ -24,6 +25,11 @@ export interface KnowledgeManagementDependencies
 
 const LanguageSchema = z.enum(sourceLanguages).describe(
   "The language the source is written in: the search by words depends on it. simple for any other.",
+);
+
+/** The agents a source answers for. Without it, every agent of the tenant, now and later; a list names only those. */
+const AgentIdsSchema = z.array(ExternalIdSchema).min(1).describe(
+  "The agents of the tenant the source answers for, by their ids. Leave it out for every agent, which includes the ones created later.",
 );
 
 /** What a person may send: a PDF, a Word file, a spreadsheet, a photo of a page, or an audio, which arrives as the text of what was said in it. */
@@ -51,8 +57,9 @@ const AddUploadInputSchema = z.strictObject({
   ),
   language: LanguageSchema,
   replacesSourceId: z.uuid().optional().describe(
-    "The file sent before whose place this one takes. It keeps its name, answers until the new one is read, and goes on answering when the new one cannot be read.",
+    "The file sent before whose place this one takes. It keeps its name and the agents it answers for, answers until the new one is read, and goes on answering when the new one cannot be read.",
   ),
+  agentIds: AgentIdsSchema.optional(),
 });
 const NoteTextSchema = z.string().trim().min(1).max(8000);
 const IntervalSecondsSchema = z.int().min(60).max(31_536_000);
@@ -83,6 +90,7 @@ const AddNoteInputSchema = z.strictObject({
     "The person who said it, as the platform knows them. Erasing the person keeps the note as a fact of the business, with no author.",
   ),
   replaces: ReplacesInputSchema.optional(),
+  agentIds: AgentIdsSchema.optional(),
 });
 
 const AddSourceInputSchema = z.strictObject({
@@ -90,6 +98,13 @@ const AddSourceInputSchema = z.strictObject({
   address: WebAddressSchema,
   language: LanguageSchema,
   checkIntervalSeconds: IntervalSecondsSchema.optional().describe("One day when not given."),
+  agentIds: AgentIdsSchema.optional(),
+});
+const SetSourceAgentsInputSchema = z.strictObject({
+  sourceId: z.uuid(),
+  agentIds: AgentIdsSchema.nullable().describe(
+    "The agents the source answers for, or null for every agent, which includes the ones created later.",
+  ),
 });
 
 const CorrectNoteInputSchema = z.strictObject({
@@ -123,6 +138,9 @@ const SourceSummarySchema = z.strictObject({
   text: z.string().nullable().describe("What a note in force says; null for anything else."),
   replaces: ReplacedPassageSchema.nullable().describe(
     "For a note of the owner that corrects a passage: which one, and how it is now. Null for anything else.",
+  ),
+  agentIds: z.array(z.string()).nullable().describe(
+    "The agents the source answers for; null says every agent.",
   ),
 });
 const ListSourcesOutputSchema = z.strictObject({ sources: z.array(SourceSummarySchema) });
@@ -211,7 +229,7 @@ export function registerKnowledgeManagementTools(
 {
   server.registerTool("add_source", {
     description:
-      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, and one that was removed comes back and answers once it is read again.",
+      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent.",
     inputSchema: AddSourceInputSchema,
     outputSchema: SourceIdOutputSchema,
   }, (input) =>
@@ -223,6 +241,7 @@ export function registerKnowledgeManagementTools(
         ...(input.checkIntervalSeconds === undefined
           ? {}
           : { checkIntervalSeconds: input.checkIntervalSeconds }),
+        ...(input.agentIds === undefined ? {} : { agentIds: input.agentIds }),
       }),
     })));
 
@@ -244,6 +263,7 @@ export function registerKnowledgeManagementTools(
         link: input.url,
         language: input.language,
         ...(input.replacesSourceId === undefined ? {} : { replacesSourceId: input.replacesSourceId }),
+        ...(input.agentIds === undefined ? {} : { agentIds: input.agentIds }),
       });
       return { sourceId, added };
     }));
@@ -260,6 +280,7 @@ export function registerKnowledgeManagementTools(
         language: input.language,
         ...(input.saidById === undefined ? {} : { saidById: input.saidById }),
         ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
+        ...(input.agentIds === undefined ? {} : { agentIds: input.agentIds }),
       }),
     })));
 
@@ -283,6 +304,16 @@ export function registerKnowledgeManagementTools(
     outputSchema: ListSourcesOutputSchema,
     annotations: { readOnlyHint: true },
   }, () => sized(log, "list_sources", async () => ({ sources: [...await knowledge.listSources(scope)] })));
+
+  server.registerTool("set_source_agents", {
+    description:
+      "Change the agents a source answers for: a list names only those, null says every agent. An agent left out no longer finds the source, at once. The source is not read again and nothing is lost.",
+    inputSchema: SetSourceAgentsInputSchema,
+    outputSchema: DoneOutputSchema,
+  }, (input) =>
+    sized(log, "set_source_agents", async () => ({
+      done: await knowledge.setSourceAgents(scope, input.sourceId, input.agentIds),
+    })));
 
   server.registerTool("set_source_interval", {
     description: "Change how often a source is checked again, in seconds, at least one minute.",

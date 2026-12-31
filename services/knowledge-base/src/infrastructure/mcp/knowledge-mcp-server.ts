@@ -61,9 +61,11 @@ export function createKnowledgeMcpServer(
 ): McpServer
 {
   const server = new McpServer({ name: "knowledge-base", version: "0.1.0" });
-  const scope = { platformId: caller.platformId, tenantId: caller.tenantId };
-  if (surface === "PLATFORM") registerKnowledgeManagementTools(server, scope, dependencies);
-  else registerKnowledgeTools(server, scope, dependencies);
+  const owner = { platformId: caller.platformId, tenantId: caller.tenantId };
+  // The model answers for the agent the Runtime named, and never for the one it says: a source limited to other agents
+  // is not there for it. The platform's own path acts for the whole tenant and sees every source.
+  if (surface === "PLATFORM") registerKnowledgeManagementTools(server, owner, dependencies);
+  else registerKnowledgeTools(server, { ...owner, agentId: caller.agentId }, dependencies);
   return server;
 }
 

@@ -1,4 +1,4 @@
-import { type Kysely, sql } from "kysely";
+import { type Kysely, type RawBuilder, sql } from "kysely";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type {
@@ -405,6 +405,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
           JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
           JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
+          AND ${answersFor(scope)}
           WHERE p.language = ${language} AND p.tsv @@ ${query}
           ORDER BY rank DESC, p.document_id, p.ordinal
           LIMIT ${limit}`.execute(transaction);
@@ -447,6 +448,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
         JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
+          AND ${answersFor(scope)}
         WHERE p.document_id = ${parsed.documentId} AND p.path = ${parsed.path}`.execute(transaction);
       const row = found.rows[0];
       if (row === undefined) return null;
@@ -498,6 +500,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         SELECT d.address, d.title, v.id AS version_id, v.number AS version, v.closed_at IS NOT NULL AS closed
         FROM document d
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
+          AND ${answersFor(scope)}
         JOIN document_version v ON v.document_id = d.id
           AND ${
             position === null
@@ -579,6 +582,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           (SELECT coalesce(sum(length(p.text)), 0)::int FROM passage p WHERE p.version_id = v.id) AS characters
         FROM document d
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
+          AND ${answersFor(scope)}
         JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
         WHERE d.source_id = ${sourceId} AND d.removed_at IS NULL
           AND ${position === null ? sql`true` : sql`d.address > ${position}`}
@@ -623,6 +627,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         address: upload.name,
         language: upload.language,
         uploadLink: upload.link,
+        ...(upload.agentIds === undefined ? {} : { agentIds: upload.agentIds }),
       });
     });
   }
@@ -668,6 +673,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         address,
         language: note.language,
         ...(note.saidById === undefined ? {} : { saidById: note.saidById }),
+        ...(note.agentIds === undefined ? {} : { agentIds: note.agentIds }),
       }, note.replaces);
       await insertVersion(transaction, noteVersion(sourceId, address, note.text));
       return sourceId;
@@ -761,7 +767,24 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         hasText: Boolean(row.hasText) && row.removedAt === null,
         scanned: Boolean(row.scanned) && row.removedAt === null,
         ...noteFieldsOf(noteOf.get(row.id)),
+        agentIds: row.agentIds,
       }));
+    });
+  }
+
+  public setSourceAgents(
+    scope: KnowledgeScope,
+    sourceId: string,
+    agentIds: readonly string[] | null,
+  ): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const result = await transaction.updateTable("source").set({
+        agentIds: agentIdsOf(agentIds ?? undefined),
+      })
+        .where("id", "=", sourceId).where("removedAt", "is", null).executeTakeFirst();
+      return result.numUpdatedRows > 0n;
     });
   }
 
@@ -1271,6 +1294,17 @@ function leaseEnd(at: Date, leaseSeconds: number): Date
   return new Date(at.getTime() + leaseSeconds * 1000);
 }
 
+/**
+ * The part of a read's query that leaves out a source limited to other agents. The source is `s`. A call with no agent
+ * sees every source; with one, a source answers when it has no list or the list has the agent.
+ */
+function answersFor(scope: KnowledgeScope): RawBuilder<boolean>
+{
+  return scope.agentId === undefined
+    ? sql<boolean>`true`
+    : sql<boolean>`(s.agent_ids IS NULL OR ${scope.agentId}::text = ANY(s.agent_ids))`;
+}
+
 interface SourceToKeep extends SourceToAdd
 {
   readonly uploadLink?: string;
@@ -1289,6 +1323,7 @@ async function addOrRestore(
   const given = {
     language: source.language,
     uploadLink: source.uploadLink ?? null,
+    agentIds: agentIdsOf(source.agentIds),
     ...(source.checkIntervalSeconds === undefined
       ? {}
       : { checkIntervalSeconds: source.checkIntervalSeconds }),
@@ -1328,6 +1363,12 @@ async function addOrRestore(
   return { sourceId: existing.id, added: true };
 }
 
+/** The agents a source answers for as the column keeps them: no list says every agent, and a list is kept once for each id. */
+function agentIdsOf(agentIds: readonly string[] | undefined): string[] | null
+{
+  return agentIds === undefined ? null : [...new Set(agentIds)];
+}
+
 async function insertSource(
   transaction: Kysely<DB>,
   source: SourceToAdd,
@@ -1344,6 +1385,7 @@ async function insertSource(
     saidById: source.saidById ?? null,
     replacesKey: replaces?.key ?? null,
     replacesVersion: replaces?.version ?? null,
+    agentIds: agentIdsOf(source.agentIds),
   }).returning("id").executeTakeFirstOrThrow();
   return inserted.id;
 }

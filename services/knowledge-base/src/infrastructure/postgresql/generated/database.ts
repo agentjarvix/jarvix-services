@@ -75,6 +75,7 @@ export interface Passage {
 
 export interface Source {
   address: string;
+  agentIds: string[] | null;
   platformId: Generated<string>;
   checkIntervalSeconds: Generated<number>;
   createdAt: Generated<Timestamp>;
