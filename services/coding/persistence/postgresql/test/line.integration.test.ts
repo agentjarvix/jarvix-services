@@ -92,7 +92,7 @@ it("keeps a tenant at its most waiting while another one goes in", async () =>
   expect(await taken(9)).toBe("next");
   expect(await taken(9)).toBeUndefined();
   if (first === null) throw new Error("Nobody got the first place");
-  await line.end(first);
+  await line.end(first, "DONE");
   expect(await taken(9)).toBe("full");
 });
 
@@ -104,7 +104,7 @@ it("gives a person one place at a time, and another person of the tenant goes ah
   expect((await line.takePlace(9))?.id).toBe(first.id);
   expect((await line.takePlace(9))?.id).toBe(third.id);
   expect(await line.takePlace(9)).toBeNull();
-  await line.end(first);
+  await line.end(first, "DONE");
   expect((await line.takePlace(9))?.id).toBe(second.id);
 });
 
@@ -146,16 +146,20 @@ it("counts the machine from its start to its end, rounded up, and never the time
   expect(await line.start(reference)).toBe(true);
   expect(await line.start(reference)).toBe(false);
   await goBack(reference, "started_at", 100);
-  expect(await line.end(reference)).toMatchObject({ state: "DONE", endReason: "ENDED", machineSeconds: 101 });
+  expect(await line.end(reference, "DONE")).toMatchObject({
+    state: "DONE",
+    endReason: "ENDED",
+    machineSeconds: 101,
+  });
   await delay(1100);
-  expect(await line.end(reference)).toMatchObject({ endReason: "ENDED", machineSeconds: 101 });
+  expect(await line.end(reference, "DONE")).toMatchObject({ endReason: "ENDED", machineSeconds: 101 });
 });
 
 it("counts nothing for a computer that never started", async () =>
 {
   const reference = await add("tenant", "ana");
   await line.takePlace(9);
-  expect(await line.end(reference)).toMatchObject({ endReason: "ENDED", machineSeconds: 0 });
+  expect(await line.end(reference, "DONE")).toMatchObject({ endReason: "ENDED", machineSeconds: 0 });
 });
 
 it("tells a computer to stop at its time limit, and when its place is gone", async () =>
@@ -168,7 +172,7 @@ it("tells a computer to stop at its time limit, and when its place is gone", asy
   expect(await line.signOfLife(reference)).toBe("GO_ON");
   await goBack(reference, "started_at", 60);
   expect(await line.signOfLife(reference)).toBe("STOP");
-  await line.end(reference);
+  await line.end(reference, "DONE");
   expect(await line.signOfLife(reference)).toBe("STOP");
 });
 
@@ -226,7 +230,7 @@ it("shows a tenant nothing of another one", async () =>
   const { id } = await add("tenant", "ana");
   expect(await line.read({ scope: { applicationId: "app", tenantId: "other" }, id })).toBeNull();
   expect(await line.read({ scope: { applicationId: "another", tenantId: "tenant" }, id })).toBeNull();
-  expect(await line.end({ scope: { applicationId: "app", tenantId: "other" }, id })).toBeNull();
+  expect(await line.end({ scope: { applicationId: "app", tenantId: "other" }, id }, "DONE")).toBeNull();
   expect((await sql`SELECT id FROM coding_request`.execute(database)).rows).toEqual([]);
   await expect(sql`SELECT * FROM coding_tenant_turn`.execute(database)).rejects.toThrow("permission denied");
 });
@@ -255,7 +259,7 @@ it("rings when a request comes in and when a place is freed, and comes back alon
     expect(await waiting).toBeLessThan(10_000);
     await line.takePlace(9);
     const freed = elapsed(30_000);
-    await line.end(reference);
+    await line.end(reference, "DONE");
     expect(await freed).toBeLessThan(10_000);
     expect(failures).toEqual([]);
   }
@@ -263,4 +267,90 @@ it("rings when a request comes in and when a place is freed, and comes back alon
   {
     await bell.close();
   }
+});
+
+it("knows a computer by its token while its work runs, whatever the tenant", async () =>
+{
+  const reference = await add("tenant", "ana");
+  expect(await line.expectToken(reference, "hash")).toBe(false);
+  await line.takePlace(9);
+  expect(await line.expectToken(reference, "hash")).toBe(true);
+  expect(await line.byToken("hash")).toMatchObject({ ...reference, personId: "ana" });
+  expect(await line.byToken("another")).toBeNull();
+  await line.end(reference, "DONE");
+  expect(await line.byToken("hash")).toBeNull();
+});
+
+it("gives each ended request to one pod to settle, again later until it is settled", async () =>
+{
+  const done = await add("tenant", "ana");
+  const lost = await add("tenant", "bia");
+  const late = await add("other", "ana");
+  await line.takePlace(2);
+  await line.takePlace(2);
+  await line.start(lost);
+  await line.end(done, "MONEY_LIMIT");
+  await goBack(lost, "seen_at", 100);
+  await goBack(late, "waits_until", 600);
+  await line.endOverdue(90, 300);
+  const taken = (await Promise.all([line.takeUnsettled(10), line.takeUnsettled(10), line.takeUnsettled(10)]))
+    .flat();
+  expect(new Map(taken.map(({ id, outcome }) => [id, outcome]))).toEqual(
+    new Map([[done.id, "MONEY_LIMIT"], [lost.id, "FAILED"], [late.id, "COULD_NOT_START"]]),
+  );
+  expect(taken).toHaveLength(3);
+  expect(await line.takeUnsettled(10)).toEqual([]);
+  await line.settled(done);
+  await owner.query("UPDATE coding_request SET settle_after = settle_after - interval '61 seconds'");
+  expect((await line.takeUnsettled(10)).map(({ id }) => id).sort()).toEqual([lost.id, late.id].sort());
+  await owner.query("UPDATE coding_request SET settle_after = settle_after - interval '61 seconds'");
+  expect(await line.takeUnsettled(10)).toEqual([]);
+});
+
+it("takes a person out of the line and of every request, and keeps the machine time", async () =>
+{
+  const running = await add("tenant", "ana");
+  await line.takePlace(9);
+  await line.start(running);
+  const waiting = await add("tenant", "ana");
+  const namesake = await add("other", "ana");
+  const ended = await line.endPerson(running.scope, "ana");
+  expect([...ended].sort()).toEqual([running.id, waiting.id].sort());
+  expect(await line.endPerson(running.scope, "ana")).toHaveLength(2);
+  await line.forgetPerson(running.scope, "ana");
+  expect(await line.endPerson(running.scope, "ana")).toEqual([]);
+  expect(await line.takeUnsettled(10)).toEqual([]);
+  expect(await line.read(running)).toMatchObject({ personId: null, state: "DONE", machineSeconds: 1 });
+  expect(await line.read(namesake)).toMatchObject({ personId: "ana", state: "WAITING" });
+});
+
+it("gives the machine time of every tenant of one application, by pages, and only of what started", async () =>
+{
+  const first = await add("a", "1");
+  const second = await add("b", "1");
+  const unstarted = await add("c", "1");
+  for (let place = 0; place < 3; place++) await line.takePlace(9);
+  for (const reference of [first, second])
+  {
+    await line.start(reference);
+    await line.end(reference, "DONE");
+  }
+  await line.end(unstarted, "COULD_NOT_START");
+  const period = {
+    applicationId: "app",
+    from: new Date(Date.now() - 3_600_000).toISOString(),
+    to: new Date(Date.now() + 3_600_000).toISOString(),
+  };
+  const [one, ...others] = await line.usage({ ...period, most: 1 });
+  expect(others).toEqual([]);
+  if (one === undefined) throw new Error("There is no usage");
+  expect(one).toMatchObject({ requestId: first.id, tenantId: "a", machineSeconds: 1 });
+  expect(await line.usage({ ...period, after: one, most: 10 })).toMatchObject([{
+    requestId: second.id,
+    tenantId: "b",
+  }]);
+  expect(await line.usage({ ...period, applicationId: "another", most: 10 })).toEqual([]);
+  // The end of a period is not in it, to the last digit, so that two periods in a row never give one twice.
+  expect(await line.usage({ ...period, to: one.finishedAt, most: 10 })).toEqual([]);
+  expect(await line.usage({ ...period, from: one.finishedAt, most: 10 })).toHaveLength(2);
 });

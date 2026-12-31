@@ -18,16 +18,14 @@ export interface ServeLineDependencies
   readonly places: number;
   /** Starts the computer of a request that got a place. It is not waited for, and it handles its own failures. */
   readonly begin: (request: WorkRequest) => void;
-  /** A request that ended with nobody to say so: it waited too long, or its computer died. */
-  readonly overdue: (request: WorkRequest) => void;
   readonly logError: (message: string, error: unknown) => void;
 }
 
 /** Ends the overdue ones, and then gives a place to each one that may go in now. */
 async function look(dependencies: ServeLineDependencies, stopped: () => boolean): Promise<void>
 {
-  const { begin, line, overdue, places } = dependencies;
-  for (const request of await line.endOverdue(silentSeconds, startSeconds)) overdue(request);
+  const { begin, line, places } = dependencies;
+  await line.endOverdue(silentSeconds, startSeconds);
   while (!stopped())
   {
     const next = await line.takePlace(places);

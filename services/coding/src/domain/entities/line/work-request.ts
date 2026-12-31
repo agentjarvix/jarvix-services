@@ -1,3 +1,5 @@
+import type { WorkOutcome } from "../work/work-result.ts";
+
 /** Whom a piece of work belongs to, by the application's own ids. */
 export interface WorkScope
 {
@@ -29,11 +31,14 @@ export type WorkEndReason = "ENDED" | "LOST" | "WAITED_TOO_LONG";
 /** One piece of work, from entering the line until its computer ends. */
 export interface WorkRequest extends WorkRequestReference
 {
-  readonly personId: string;
+  /** Null once the person was erased, which leaves only the times. */
+  readonly personId: string | null;
   readonly state: WorkRequestState;
   readonly limits: WorkLimits;
   /** Null until it is DONE. */
   readonly endReason: WorkEndReason | null;
+  /** What its application is told; null until it is DONE. */
+  readonly outcome: WorkOutcome | null;
   /** How long its computer ran, rounded up; null until it is DONE, and 0 when it never started. */
   readonly machineSeconds: number | null;
 }

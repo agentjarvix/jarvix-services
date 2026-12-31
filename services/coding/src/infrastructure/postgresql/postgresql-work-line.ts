@@ -5,10 +5,13 @@ import type {
   WorkRequestReference,
   WorkScope,
 } from "../../domain/entities/line/work-request.ts";
+import type { WorkOutcome } from "../../domain/entities/work/work-result.ts";
 import type {
   IWorkLine,
   SignOfLifeAnswer,
   WorkRequestToAdd,
+  WorkUsage,
+  WorkUsageQuery,
 } from "../../domain/repositories/line/i-work-line.ts";
 import type { CodingRequest, DB } from "./generated/database.ts";
 
@@ -17,6 +20,24 @@ export const lineChannel = "services_coding_line";
 
 const StateSchema = z.enum(["WAITING", "RUNNING", "DONE"]);
 const EndReasonSchema = z.enum(["ENDED", "LOST", "WAITED_TOO_LONG"]).nullable();
+const OutcomeSchema = z.enum([
+  "DONE",
+  "TIME_LIMIT",
+  "MONEY_LIMIT",
+  "ACCOUNT_USED_UP",
+  "COULD_NOT_START",
+  "FAILED",
+])
+  .nullable();
+
+/** A row of the usage, as its function names the columns. */
+interface UsageRow
+{
+  readonly id: string;
+  readonly tenantId: string;
+  readonly machineSeconds: number;
+  readonly finishedAt: string;
+}
 
 const databaseNow = sql<Date>`clock_timestamp()`;
 
@@ -32,6 +53,7 @@ function requestOf(row: Selectable<CodingRequest>): WorkRequest
       timeLimitSeconds: row.timeLimitSeconds,
     },
     endReason: EndReasonSchema.parse(row.endReason),
+    outcome: OutcomeSchema.parse(row.outcome),
     machineSeconds: row.machineSeconds,
   };
 }
@@ -117,13 +139,39 @@ export class PostgreSqlWorkLine implements IWorkLine
     });
   }
 
-  public end(reference: WorkRequestReference): Promise<WorkRequest | null>
+  public expectToken({ id, scope }: WorkRequestReference, tokenHash: string): Promise<boolean>
+  {
+    return this.inScope(scope, async (transaction) =>
+    {
+      const kept = await transaction.updateTable("codingRequest").set({ computerTokenHash: tokenHash })
+        .where("id", "=", id).where("state", "=", "RUNNING")
+        .returning("id").executeTakeFirst();
+      return kept !== undefined;
+    });
+  }
+
+  public async byToken(tokenHash: string): Promise<WorkRequest | null>
+  {
+    const found = await sql<Selectable<CodingRequest>>`SELECT * FROM coding_by_token(${tokenHash})`
+      .execute(this.database);
+    const row = found.rows[0];
+    return row === undefined ? null : requestOf(row);
+  }
+
+  public end(reference: WorkRequestReference, outcome: WorkOutcome): Promise<WorkRequest | null>
   {
     const { id, scope } = reference;
     return this.inScope(scope, async (transaction) =>
     {
       const ended = await transaction.updateTable("codingRequest")
-        .set({ state: "DONE", endReason: "ENDED", endedAt: databaseNow })
+        .set({
+          state: "DONE",
+          endReason: "ENDED",
+          endedAt: databaseNow,
+          outcome,
+          computerTokenHash: null,
+          settleAfter: databaseNow,
+        })
         .where("id", "=", id).where("state", "=", "RUNNING")
         .returningAll().executeTakeFirst();
       if (ended !== undefined)
@@ -145,6 +193,65 @@ export class PostgreSqlWorkLine implements IWorkLine
     >`SELECT * FROM coding_end_overdue(${silentSeconds}::integer, ${startSeconds}::integer)`
       .execute(this.database);
     return ended.rows.map(requestOf);
+  }
+
+  public async takeUnsettled(most: number): Promise<readonly WorkRequest[]>
+  {
+    const taken = await sql<Selectable<CodingRequest>>`SELECT * FROM coding_take_unsettled(${most}::integer)`
+      .execute(this.database);
+    return taken.rows.map(requestOf);
+  }
+
+  public async settled({ id, scope }: WorkRequestReference): Promise<void>
+  {
+    await this.inScope(
+      scope,
+      (transaction) =>
+        transaction.updateTable("codingRequest").set({ settleAfter: null }).where("id", "=", id)
+          .where("state", "=", "DONE").execute(),
+    );
+  }
+
+  public endPerson(scope: WorkScope, personId: string): Promise<readonly string[]>
+  {
+    return this.inScope(scope, async (transaction) =>
+    {
+      const ended = await transaction.updateTable("codingRequest").set({
+        state: "DONE",
+        endReason: "ENDED",
+        endedAt: databaseNow,
+        outcome: "FAILED",
+        computerTokenHash: null,
+        settleAfter: databaseNow,
+      }).where("personId", "=", personId).where("state", "<>", "DONE").returning("id").execute();
+      if (ended.length > 0) await ring(transaction);
+      const unsettled = await transaction.selectFrom("codingRequest").select("id")
+        .where("personId", "=", personId).where("settleAfter", "is not", null).execute();
+      return unsettled.map(({ id }) => id);
+    });
+  }
+
+  public async forgetPerson(scope: WorkScope, personId: string): Promise<void>
+  {
+    await this.inScope(
+      scope,
+      (transaction) =>
+        transaction.updateTable("codingRequest").set({ personId: null, settleAfter: null })
+          .where("personId", "=", personId).where("state", "=", "DONE").execute(),
+    );
+  }
+
+  public async usage({ after, applicationId, from, most, to }: WorkUsageQuery): Promise<readonly WorkUsage[]>
+  {
+    const found = await sql<UsageRow>`SELECT * FROM coding_usage(${applicationId}, ${from}::timestamptz,
+      ${to}::timestamptz, ${after?.finishedAt ?? null}::timestamptz, ${after?.requestId ?? null}::uuid,
+      ${most}::integer)`.execute(this.database);
+    return found.rows.map(({ finishedAt, id, machineSeconds, tenantId }) => ({
+      requestId: id,
+      tenantId,
+      machineSeconds,
+      finishedAt,
+    }));
   }
 
   /** One transaction that acts for the application and the tenant, and for nobody afterwards. */

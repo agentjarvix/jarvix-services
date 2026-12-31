@@ -17,13 +17,17 @@ export interface CodingCapacity {
 
 export interface CodingRequest {
   applicationId: Generated<string>;
+  computerTokenHash: string | null;
   endedAt: Timestamp | null;
   endReason: string | null;
   id: string;
   machineSeconds: Generated<number | null>;
-  personId: string;
+  outcome: string | null;
+  personId: string | null;
   requestedAt: Generated<Timestamp>;
   seenAt: Timestamp | null;
+  settleAfter: Timestamp | null;
+  settleAttempts: Generated<number>;
   startedAt: Timestamp | null;
   state: Generated<string>;
   tenantId: Generated<string>;

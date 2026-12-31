@@ -11,11 +11,12 @@ function request(id: string): WorkRequest
     state: "RUNNING",
     limits: { tenantMost: 1, timeLimitSeconds: 60 },
     endReason: null,
+    outcome: null,
     machineSeconds: null,
   };
 }
 
-it("tells of the overdue ones, begins everyone who gets a place, and looks again after each ring", async () =>
+it("ends the overdue ones, begins everyone who gets a place, and looks again after each ring", async () =>
 {
   const stop = new AbortController();
   const events: string[] = [];
@@ -26,7 +27,8 @@ it("tells of the overdue ones, begins everyone who gets a place, and looks again
       endOverdue: (silent, start) =>
       {
         expect([silent, start]).toEqual([silentSeconds, startSeconds]);
-        return Promise.resolve(waits === 0 ? [request("old")] : []);
+        events.push("end overdue");
+        return Promise.resolve([]);
       },
       takePlace: (places) =>
       {
@@ -45,10 +47,17 @@ it("tells of the overdue ones, begins everyone who gets a place, and looks again
     },
     places: 4,
     begin: ({ id }) => events.push(`begin ${id}`),
-    overdue: ({ id }) => events.push(`overdue ${id}`),
     logError: () => events.push("error"),
   }, stop.signal);
-  expect(events).toEqual(["overdue old", "begin first", "begin second", "wait", "begin third", "wait"]);
+  expect(events).toEqual([
+    "end overdue",
+    "begin first",
+    "begin second",
+    "wait",
+    "end overdue",
+    "begin third",
+    "wait",
+  ]);
 });
 
 it("goes on after the database fails", async () =>
@@ -76,7 +85,6 @@ it("goes on after the database fails", async () =>
     },
     places: 1,
     begin: ({ id }) => begun.push(id),
-    overdue: () => undefined,
     logError: (_message, error) => failures.push(error),
   }, stop.signal);
   expect(failures).toHaveLength(1);

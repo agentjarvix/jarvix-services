@@ -1,7 +1,28 @@
 # Coding
 
-The line of the pieces of work that need a computer of their own, and the count of how long each computer ran. This is
-the first part of the service: it has no command to run yet.
+Runs pieces of work that need a computer of their own: it keeps their line, starts an isolated computer for each one,
+keeps the files, and gives the result back to the Runtime. `pnpm start serve` runs it, in any number of pods.
+
+## A piece of work
+
+1. The Runtime brings each file and then gives the work, on the port `CODING_PORT`:
+   `PUT /works/{workId}/files/{name}` and `POST /works/{workId}`.
+2. When it gets a place, the service asks the Runtime for a token that is good for that work alone, and starts a pod
+   with it. The database keeps only the hash of the token.
+3. The pod calls the service on the port `CODING_COMPUTER_PORT`, the only address that it reaches: for its task and its
+   files, to say that it is alive, to call the model and to give the result. The calls to the model go on to the Runtime,
+   which holds the credential and stops at the limit of money.
+4. When the work ends, the pod is taken away and the result goes to the Runtime, again until it answers. The Runtime
+   takes each file with `GET /works/{workId}/files/{name}`.
+
+`POST /erase-person` answers only when the person has no pod, no place in the line and no file. `GET /usage` gives the
+machine time of an application.
+
+## The files
+
+They are in the object storage, under the application, the tenant and the person. What a person's computer had stays for
+the next piece of work. The rule of the bucket deletes each object 30 days after it was last saved: this service has no
+job for it, so **the bucket needs that rule**.
 
 ## The line
 

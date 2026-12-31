@@ -1,0 +1,54 @@
+import type { WorkScope } from "../entities/line/work-request.ts";
+
+/** One name in a path: nothing that goes up or elsewhere, and nothing that is not seen. */
+function isName(name: string): boolean
+{
+  return name !== "" && name !== "." && name !== ".." && Buffer.byteLength(name) <= 255
+    && !/[/\\\p{Cc}\p{Cf}]/u.test(name);
+}
+
+/** A file's own name, with no folder. */
+export function isFileName(name: string): boolean
+{
+  return isName(name);
+}
+
+/** The path of a file inside the computer, from its folder of work. */
+export function isFilePath(path: string): boolean
+{
+  return Buffer.byteLength(path) <= 700 && path.split("/").every(isName);
+}
+
+/** Everything of one person. It ends with a slash, so that nobody's begins with another one's. */
+export function personPrefix({ applicationId, tenantId }: WorkScope, personId: string): string
+{
+  return `${[applicationId, tenantId, personId].map(encodeURIComponent).join("/")}/`;
+}
+
+/** Where the files of a person and of each piece of work are. */
+export interface WorkFilePlaces
+{
+  /** What was asked. */
+  readonly task: string;
+  readonly result: string;
+  readonly inputs: string;
+  readonly outputs: string;
+  /** What stays in the person's computer from one piece of work to the next. */
+  readonly saved: string;
+  /** The conversation of the specialist, to go on with in the next piece of work. */
+  readonly thread: string;
+}
+
+export function workFilePlaces(scope: WorkScope, personId: string, workId: string): WorkFilePlaces
+{
+  const person = personPrefix(scope, personId);
+  const work = `${person}works/${workId}/`;
+  return {
+    task: `${work}task.txt`,
+    result: `${work}result.json`,
+    inputs: `${work}inputs/`,
+    outputs: `${work}outputs/`,
+    saved: `${person}saved/`,
+    thread: `${person}thread/`,
+  };
+}
