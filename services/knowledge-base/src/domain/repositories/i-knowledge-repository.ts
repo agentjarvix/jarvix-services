@@ -75,6 +75,8 @@ export interface Original
 {
   readonly contentType: string;
   readonly content: Uint8Array;
+  /** The document's own file name, when the Knowledge Base kept one: who prepares a document from the file names it by this. */
+  readonly name?: string;
 }
 
 /** What was read behind a sign-in: it answers only after somebody of the customer confirms it. */

@@ -430,6 +430,73 @@ it("gives the file that a document was read from as it came, by the key of any p
   expect((await get(`d_${documentId}`)).status).toBe(404);
 });
 
+it("gives an original only to the agents its source answers for, names the file when it has a name, and keeps the call with no agent as it was", async () =>
+{
+  const scope = scopeOf(`tenant-${randomUUID()}`);
+  const bytes = Buffer.from("%PDF-1 ficha");
+  const save = async (
+    address: string,
+    title: string | null,
+    agentIds?: readonly string[],
+  ): Promise<string> =>
+  {
+    const sourceId = await store.addSource(scope, {
+      kind: "FILE",
+      address,
+      language: "portuguese",
+      ...(agentIds === undefined ? {} : { agentIds }),
+    });
+    const { documentId } = await store.saveVersion(scope, {
+      sourceId,
+      address,
+      title,
+      textHash: address,
+      scanned: false,
+      passages: municipalCode,
+      original: { contentType: "application/pdf", content: bytes },
+    });
+    return `d_${documentId}`;
+  };
+  const limited = await save("https://exemplo.test/Ficha%20de%20cadastro.pdf", null, ["agent-one"]);
+  const open = await save("https://exemplo.test/arquivo", null);
+  const titled = await save("https://exemplo.test/arquivo-dois", "Termo de uso");
+  // A name that decodes to a line break cannot travel in a header: the file still answers, named by its title.
+  const broken = await save("https://exemplo.test/a%0Ab.pdf", "Ficha quebrada");
+  const get = (key: string, agent?: string): Promise<Response> =>
+    fetch(new URL(`/originals/${encodeURIComponent(key)}`, url), {
+      headers: {
+        authorization: "Bearer access-of-app",
+        "x-jarvix-tenant": scope.tenantId,
+        ...(agent === undefined ? {} : { "x-jarvix-agent": agent }),
+      },
+    });
+
+  // The agent the source answers for gets the same bytes; another agent gets what a read of the document would: nothing.
+  const allowed = await get(limited, "agent-one");
+  expect(allowed.status).toBe(200);
+  expect(Buffer.from(await allowed.arrayBuffer()).equals(bytes)).toBe(true);
+  expect((await get(limited, "agent-two")).status).toBe(404);
+  // A call for the whole customer names no agent, and sees every source, as before.
+  expect((await get(limited)).status).toBe(200);
+  // A source with no list answers for every agent.
+  expect((await get(open, "agent-two")).status).toBe(200);
+
+  // The file's own name: from the address when it has an extension, in a form any name can travel in.
+  expect((await get(limited, "agent-one")).headers.get("content-disposition")).toBe(
+    "attachment; filename=\"Ficha de cadastro.pdf\"; filename*=UTF-8''Ficha%20de%20cadastro.pdf",
+  );
+  // With no extension in the address, the title is the name; with neither, there is no header.
+  expect((await get(titled)).headers.get("content-disposition")).toBe(
+    "attachment; filename=\"Termo de uso\"; filename*=UTF-8''Termo%20de%20uso",
+  );
+  expect((await get(open)).headers.get("content-disposition")).toBeNull();
+  const brokenAnswer = await get(broken);
+  expect(brokenAnswer.status).toBe(200);
+  expect(brokenAnswer.headers.get("content-disposition")).toBe(
+    "attachment; filename=\"Ficha quebrada\"; filename*=UTF-8''Ficha%20quebrada",
+  );
+});
+
 it("never hands over the original of a reading that waits to be confirmed, only the one that answers", async () =>
 {
   const scope = scopeOf(`tenant-${randomUUID()}`);

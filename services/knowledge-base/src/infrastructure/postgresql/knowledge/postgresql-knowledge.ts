@@ -1190,15 +1190,23 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     if (documentId === null) return Promise.resolve(null);
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<Original>`
-        SELECT o.content_type AS "contentType", o.content
+      // A source limited to other agents answers as one that is not there, as a read of its document does.
+      const { rows } = await sql<OriginalRow>`
+        SELECT o.content_type AS "contentType", o.content, d.address, d.title
         FROM document d
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
         JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
         JOIN document_original o ON o.version_id = v.id
         WHERE d.platform_id = ${scope.platformId} AND d.tenant_id = ${scope.tenantId}
-          AND d.id = ${documentId} AND d.removed_at IS NULL`.execute(transaction);
-      return rows[0] ?? null;
+          AND d.id = ${documentId} AND d.removed_at IS NULL AND ${answersFor(scope)}`.execute(transaction);
+      const [row] = rows;
+      if (row === undefined) return null;
+      const name = fileNameOf(row.address, row.title);
+      return {
+        contentType: row.contentType,
+        content: row.content,
+        ...(name === null ? {} : { name }),
+      };
     });
   }
 
@@ -1332,6 +1340,51 @@ function noteVersion(sourceId: string, address: string, text: string): VersionTo
 function leaseEnd(at: Date, leaseSeconds: number): Date
 {
   return new Date(at.getTime() + leaseSeconds * 1000);
+}
+
+interface OriginalRow extends Original
+{
+  readonly address: string;
+  readonly title: string | null;
+}
+
+/**
+ * The name of a file as the Knowledge Base kept it: the last part of the address when it has an extension, as an upload
+ * is named by its file, and otherwise the title when there is one. A note or a page with neither has no file name.
+ */
+function fileNameOf(address: string, title: string | null): string | null
+{
+  const last = address.split("/").pop() ?? "";
+  const fromAddress = address.startsWith("note:") ? "" : decodedPart(last.split(/[?#]/)[0] ?? "");
+  if (/^[^/\\]+\.[A-Za-z0-9]{1,8}$/.test(fromAddress) && !hasControlCharacter(fromAddress))
+  {
+    return fromAddress;
+  }
+  const named = title?.trim() ?? "";
+  return named === "" || /[/\\]/.test(named) || hasControlCharacter(named)
+    ? null
+    : named;
+}
+
+function hasControlCharacter(text: string): boolean
+{
+  for (let index = 0; index < text.length; index += 1)
+  {
+    if (text.charCodeAt(index) < 32) return true;
+  }
+  return false;
+}
+
+function decodedPart(part: string): string
+{
+  try
+  {
+    return decodeURIComponent(part);
+  }
+  catch
+  {
+    return "";
+  }
 }
 
 /**

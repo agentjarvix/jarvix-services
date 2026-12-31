@@ -161,6 +161,15 @@ async function answer(
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
+/** The file's own name, in the form a header can carry for any name: the encoded one, and a plain one for readers that need it. */
+function dispositionOf(name: string): string
+{
+  const plain = name.replace(/[^\x20-\x7e]|["\\;]/g, "_");
+  return `attachment; filename="${plain}"; filename*=UTF-8''${
+    encodeURIComponent(name).replace(/['()*]/g, (mark) => `%${mark.charCodeAt(0).toString(16).toUpperCase()}`)
+  }`;
+}
+
 /** Gives the bytes of a file as they came: whoever prepares a document from it needs the file, and not its text. */
 async function answerOriginal(
   request: IncomingMessage,
@@ -180,9 +189,10 @@ async function answerOriginal(
     response.writeHead(405, { allow: "GET" }).end();
     return;
   }
-  const { platformId, tenantId } = caller;
+  const { platformId, tenantId, agentId } = caller;
+  // A call that names its agent gets what that agent may read; one for the whole customer gets all of it.
   const original = await dependencies.knowledge.readOriginal(
-    { platformId, tenantId },
+    { platformId, tenantId, ...(agentId === undefined ? {} : { agentId }) },
     decoded(encodedKey),
   );
   if (original === null)
@@ -194,6 +204,7 @@ async function answerOriginal(
   response.writeHead(200, {
     "content-type": original.contentType,
     "content-length": original.content.byteLength,
+    ...(original.name === undefined ? {} : { "content-disposition": dispositionOf(original.name) }),
   }).end(original.content);
 }
 
