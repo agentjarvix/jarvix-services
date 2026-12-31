@@ -375,6 +375,53 @@ it("refuses a call with no access", async () =>
   expect(response.status).toBe(401);
 });
 
+it("gives the file that a document was read from as it came, by the key of any passage, and only the one in force", async () =>
+{
+  const scope = scopeOf(`tenant-${randomUUID()}`);
+  const address = "https://exemplo.test/ficha.pdf";
+  const sourceId = await store.addSource(scope, { kind: "FILE", address, language: "portuguese" });
+  const save = (textHash: string, content: Uint8Array): Promise<SavedVersion> =>
+    store.saveVersion(scope, {
+      sourceId,
+      address,
+      title: null,
+      textHash,
+      scanned: false,
+      passages: municipalCode,
+      original: { contentType: "application/pdf", content },
+    });
+  await save("first", Buffer.from("%PDF-1"));
+  const bytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x00, 0xff, 0x0a]);
+  const { documentId } = await save("second", bytes);
+  const get = (key: string, tenant = scope.tenantId, method = "GET"): Promise<Response> =>
+    fetch(new URL(`/originals/${encodeURIComponent(key)}`, url), {
+      method,
+      headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": tenant },
+    });
+  for (const key of [`d_${documentId}`, `d_${documentId}/cap-1/art-2`])
+  {
+    const response = await get(key);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/pdf");
+    expect(Buffer.from(await response.arrayBuffer()).equals(bytes)).toBe(true);
+  }
+  const page = await keep(scope, "portuguese", "https://exemplo.test/codigo", "page", municipalCode);
+  const refused = [
+    await get(`d_${documentId}`, `tenant-${randomUUID()}`),
+    await get(`d_${page.documentId}`),
+    await get(`d_${randomUUID()}`),
+    await get("ficha.pdf"),
+    await fetch(new URL("/originals/%ff", url), {
+      headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": scope.tenantId },
+    }),
+    await get(`d_${documentId}`, scope.tenantId, "DELETE"),
+    await fetch(new URL(`/originals/d_${documentId}`, url)),
+  ];
+  expect(refused.map(({ status }) => status)).toEqual([404, 404, 404, 404, 404, 405, 401]);
+  await store.removeSource(scope, sourceId);
+  expect((await get(`d_${documentId}`)).status).toBe(404);
+});
+
 /** A page of a made-up site: its own text, and the footer every page of the site repeats. */
 function sitePage(name: string, text: string, footer: string): string
 {

@@ -8,6 +8,7 @@ import {
   problemCodeOf,
   problemReasons,
   tooManyPagesReason,
+  tooManySheetsReason,
 } from "../src/domain/services/problem-reasons.ts";
 
 /** What stands for the part of a reason that is known only when it is written. */
@@ -59,6 +60,7 @@ function reasonsOf(expression: typescript.Expression, file: typescript.SourceFil
   {
     const called = expression.expression.getText(file);
     if (called === "tooManyPagesReason") return [tooManyPagesReason(200)];
+    if (called === "tooManySheetsReason") return [tooManySheetsReason(200)];
     if (called === "notConvertedReason") return [notConvertedReason(anything)];
     const declared = nodesOf(file).filter(typescript.isFunctionDeclaration)
       .find((declaration) => declaration.name?.text === called);

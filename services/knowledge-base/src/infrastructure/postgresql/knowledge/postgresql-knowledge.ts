@@ -20,6 +20,7 @@ import type {
   IKnowledgeRepository,
   KnowledgeScope,
   NoteToAdd,
+  Original,
   SavedVersion,
   SeenPassage,
   SourceProblemSummary,
@@ -1029,6 +1030,24 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         transaction,
       );
       return rows[0]?.hash ?? null;
+    });
+  }
+
+  public readOriginal(scope: KnowledgeScope, document: string): Promise<Original | null>
+  {
+    const documentId = parseDocumentKey(document);
+    if (documentId === null) return Promise.resolve(null);
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<Original>`
+        SELECT o.content_type AS "contentType", o.content
+        FROM document d
+        JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
+        JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
+        JOIN document_original o ON o.version_id = v.id
+        WHERE d.application_id = ${scope.applicationId} AND d.tenant_id = ${scope.tenantId}
+          AND d.id = ${documentId} AND d.removed_at IS NULL`.execute(transaction);
+      return rows[0] ?? null;
     });
   }
 

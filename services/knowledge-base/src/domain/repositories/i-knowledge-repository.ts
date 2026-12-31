@@ -62,7 +62,7 @@ export interface AddedUpload
 }
 
 /** The bytes a version was read from, kept so that the reading can be done again when it improves. */
-export interface OriginalToSave
+export interface Original
 {
   readonly contentType: string;
   readonly content: Uint8Array;
@@ -79,7 +79,7 @@ export interface VersionToSave
   readonly scanned: boolean;
   readonly passages: readonly PassageToSave[];
   /** Kept with a new version, for a file; nothing is written when the text is the same as the version in force. */
-  readonly original?: OriginalToSave;
+  readonly original?: Original;
 }
 
 export interface SavedVersion
@@ -205,6 +205,11 @@ export interface IKnowledgeRepository
    * source, and a cursor that is not valid for it.
    */
   readDocument(scope: KnowledgeScope, document: string, cursor: string | null): Promise<DocumentPage | null>;
+  /**
+   * The file that the version in force of a document was read from, by the document's key or a passage's. Null for what
+   * was not read from a file, a document of another tenant, a removed document and a removed source.
+   */
+  readOriginal(scope: KnowledgeScope, document: string): Promise<Original | null>;
   /**
    * The documents of a source that answer, ordered by address, a page at a time. Empty for a source of another tenant,
    * a removed source, a source that does not exist and a cursor that is not valid; removed documents are left out.

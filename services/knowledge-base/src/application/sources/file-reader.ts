@@ -5,11 +5,14 @@ import {
   notConvertedReason,
   problemReasons,
   tooManyPagesReason,
+  tooManySheetsReason,
 } from "../../domain/services/problem-reasons.ts";
 import {
   type PdfConversion,
   PdfConversionError,
 } from "../../infrastructure/docling/docling-pdf-conversion.ts";
+import { officeFileOf } from "../../infrastructure/office/office-file.ts";
+import { sheetPassages, type SheetText } from "../../infrastructure/office/sheet-passages.ts";
 import { pdfBlocksOf } from "../../infrastructure/pdf/pdf-markdown.ts";
 import { pdfPassages, pdfTitleOf } from "../../infrastructure/pdf/pdf-passages.ts";
 import { transcriptPassages } from "../../infrastructure/transcript/transcript-passages.ts";
@@ -19,7 +22,7 @@ import type { CrawlKnowledge } from "./site-crawler.ts";
 /** How far the reading of one file goes. */
 export interface FileLimits
 {
-  /** A file with more pages is not read: it is a problem that says why. */
+  /** A file with more pages, or a spreadsheet with more sheets, is not read: it is a problem that says why. */
   readonly maxPages: number;
 }
 
@@ -49,6 +52,7 @@ export interface FileDependencies
       signal: AbortSignal,
       lastPage: number,
       contentType: string,
+      firstPage?: number,
     ) => Promise<PdfConversion>)
     | null;
   readonly signal: AbortSignal;
@@ -82,8 +86,8 @@ function isTranscript(contentType: string | null): boolean
   return contentType?.split(";")[0]?.trim().toLowerCase() === transcriptType;
 }
 
-/** What a file is, by its first bytes: a PDF, or a photo of a page when the person sent it. Null when it is neither. */
-function contentTypeOf(body: Buffer, upload: boolean): string | null
+/** A PDF, or a photo of a page when the person sent it, by its first bytes. Null when it is neither. */
+function pagesTypeOf(body: Buffer, upload: boolean): string | null
 {
   if (body.subarray(0, signatureWindow).toString("latin1").includes(pdfSignature)) return "application/pdf";
   if (!upload) return null;
@@ -128,10 +132,10 @@ function hashOfPassages(passages: readonly PassageToSave[]): string
 }
 
 /**
- * Reads one file source: fetches the PDF as a site's page is fetched, keeps its bytes, has Docling turn it into text,
+ * Reads one file source: fetches the file as a site's page is fetched, keeps its bytes, has Docling turn it into text,
  * and saves the text as a new version only when it changed. A file whose bytes are the same as the one kept is not
  * converted again. What was said in an audio comes as text already, and is only divided. A file that cannot be
- * fetched, is not a PDF, is too long, cannot be converted or says nothing is a problem for the customer to see, and the
+ * fetched, is not of a kind that is read, is too long, cannot be converted or says nothing is a problem for the customer to see, and the
  * version in force keeps answering. It never throws for the file, only for the store.
  */
 export async function readFileSource(
@@ -181,11 +185,13 @@ export async function readFileSource(
   }
   if (fetched.status !== "OK") return { error: null, retrySoon: false, changed: 0, problems };
   const transcript = upload && isTranscript(fetched.contentType);
-  const contentType = transcript ? transcriptType : contentTypeOf(fetched.body, upload);
+  const office = transcript ? null : officeFileOf(fetched.body);
+  const contentType = transcript ? transcriptType : office?.contentType ?? pagesTypeOf(fetched.body, upload);
   if (contentType === null)
   {
-    return problem(upload ? problemReasons.fileNotAccepted : problemReasons.addressNotPdf);
+    return problem(upload ? problemReasons.fileNotAccepted : problemReasons.addressNotFile);
   }
+  if (office?.tooLarge === true) return problem(problemReasons.fileExpandsTooMuch);
   const bytes = new Uint8Array(fetched.body);
   const original = createHash("sha256").update(bytes).digest("hex");
   if (original === await knowledge.openOriginalHash(scope, source.id, source.address))
@@ -213,10 +219,25 @@ export async function readFileSource(
     const passages = transcriptPassages(fetched.body.toString("utf8"));
     return passages.length === 0 ? problem(problemReasons.fileSaysNothing) : save(null, passages);
   }
-  let converted: PdfConversion;
+  const sheets = office?.sheets ?? null;
+  if (sheets !== null && sheets.length > limits.maxPages)
+  {
+    return problem(tooManySheetsReason(limits.maxPages));
+  }
+  const sheetTexts: SheetText[] = [];
+  let converted: PdfConversion | null = null;
   try
   {
-    converted = await dependencies.convert(bytes, dependencies.signal, limits.maxPages + 1, contentType);
+    if (sheets === null)
+    {
+      converted = await dependencies.convert(bytes, dependencies.signal, limits.maxPages + 1, contentType);
+    }
+    // One sheet at a time: read together, nothing in the Markdown says where a sheet begins or what it is called.
+    for (const { name, place } of sheets ?? [])
+    {
+      const { markdown } = await dependencies.convert(bytes, dependencies.signal, place, contentType, place);
+      sheetTexts.push({ name, markdown });
+    }
   }
   catch (error)
   {
@@ -229,6 +250,11 @@ export async function readFileSource(
       retrySoon: error instanceof PdfConversionError && error.isAway,
     };
   }
+  if (converted === null)
+  {
+    const passages = sheetPassages(sheetTexts);
+    return passages.length === 0 ? problem(problemReasons.fileSaysNothing) : save(null, passages);
+  }
   const blocks = pdfBlocksOf(converted.markdown);
   const lastPage = Math.max(converted.pageCount, ...blocks.map((block) => block.page));
   if (lastPage > limits.maxPages)
@@ -236,9 +262,12 @@ export async function readFileSource(
     return problem(tooManyPagesReason(limits.maxPages));
   }
   // A photo is always read by OCR: its text is always for the team to confirm, as a scanned page's is.
-  const photo = contentType !== "application/pdf";
+  const photo = contentType.startsWith("image/");
   const read = pdfPassages(blocks, new Set(photo ? [1] : converted.scannedPages));
-  const passages = photo ? read.map(({ page: _none, ...passage }): PassageToSave => passage) : read;
+  // A Word file has no pages of its own: where one ends depends on who opens it.
+  const passages = photo || office !== null
+    ? read.map(({ page: _none, ...passage }): PassageToSave => passage)
+    : read;
   if (passages.length === 0)
   {
     return problem(

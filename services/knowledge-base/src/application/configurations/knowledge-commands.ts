@@ -118,7 +118,8 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
     fetchFile: (address) => fetchPublic(address, fileLimits, {}, systemDependencies),
     convert: docling === null
       ? null
-      : (file, signal, lastPage, contentType) => docling.pdfToMarkdown(file, signal, lastPage, contentType),
+      : (file, signal, lastPage, contentType, firstPage) =>
+        docling.pdfToMarkdown(file, signal, lastPage, contentType, firstPage),
     fetchUpload: (link) => fetchUpload(link, uploadHost, fileLimits),
     signal: shutdown,
     lock: new PostgreSqlConversionLock(pool),

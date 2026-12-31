@@ -5,6 +5,7 @@ import {
   DoclingRequestOptionsSchema,
   PdfConversionError,
 } from "../src/infrastructure/docling/docling-pdf-conversion.ts";
+import { spreadsheetContentType, wordContentType } from "../src/infrastructure/office/office-file.ts";
 import { pageBreakMarker } from "../src/infrastructure/pdf/pdf-markdown.ts";
 
 /** What the made-up Docling was asked, and what it answers next. */
@@ -119,6 +120,16 @@ describe("The conversion of a PDF by Docling", () =>
     expect(seen.body).toContain(
       "name=\"files\"; filename=\"document.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7 bytes",
     );
+  });
+
+  it("names a Word file and a spreadsheet by what they are, and asks for one sheet alone", async () =>
+  {
+    const { signal } = new AbortController();
+    await conversion().pdfToMarkdown(pdf, signal, 201, wordContentType);
+    expect(seen.body).toContain(`filename="document.docx"\r\nContent-Type: ${wordContentType}\r\n`);
+    await conversion().pdfToMarkdown(pdf, signal, 3, spreadsheetContentType, 3);
+    expect(seen.body).toContain(`filename="document.xlsx"\r\nContent-Type: ${spreadsheetContentType}\r\n`);
+    expect(seen.body.match(/name="page_range"\r\n\r\n3\r\n/gu)).toHaveLength(2);
   });
 
   it("reads a result that says nothing about the pages as a file of no pages read by OCR", async () =>

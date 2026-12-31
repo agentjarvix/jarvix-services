@@ -8,6 +8,7 @@ import {
   type UnansweredToRecord,
 } from "../../domain/repositories/i-knowledge-repository.ts";
 import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
+import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
 import { isFromUploadHost } from "../web/upload-fetch.ts";
 import { ReplacedPassageSchema } from "./knowledge-tools.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
@@ -25,8 +26,15 @@ const LanguageSchema = z.enum(sourceLanguages).describe(
   "The language the source is written in: the search by words depends on it. simple for any other.",
 );
 
-/** What a person may send: a PDF, a photo of a page, or an audio, which arrives as the text of what was said in it. */
-export const uploadContentTypes = ["application/pdf", "image/jpeg", "image/png", "text/plain"] as const;
+/** What a person may send: a PDF, a Word file, a spreadsheet, a photo of a page, or an audio, which arrives as the text of what was said in it. */
+export const uploadContentTypes = [
+  "application/pdf",
+  wordContentType,
+  spreadsheetContentType,
+  "image/jpeg",
+  "image/png",
+  "text/plain",
+] as const;
 
 /** A source is read from its address, so only an address of a site or file on the web is taken. */
 const WebAddressSchema = z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000);
@@ -220,7 +228,7 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("add_upload", {
     description:
-      "Keep a file the person sent, a PDF, a photo of a page or what was said in an audio, as a source. The application gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that. A name that is in use is not taken again: replacesSourceId puts the file in the place of the one there.",
+      "Keep a file the person sent, a PDF, a Word file, a spreadsheet, a photo of a page or what was said in an audio, as a source. The application gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that. A name that is in use is not taken again: replacesSourceId puts the file in the place of the one there.",
     inputSchema: AddUploadInputSchema,
     outputSchema: AddUploadOutputSchema,
   }, (input) =>

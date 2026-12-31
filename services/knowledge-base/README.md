@@ -20,7 +20,7 @@ answer a question and answers only from them. It has its own data, tests, versio
 | Command | What it does |
 |---|---|
 | `serve` | The MCP server at `/mcp`, behind the check of each call's access. |
-| `check` | Reads the sites and the PDF files that are due, one pass after another, until it is stopped. A pass takes a source only when no other has it. |
+| `check` | Reads the sites and the files that are due, one pass after another, until it is stopped. A pass takes a source only when no other has it. |
 
 A check reads a site from its start page, breadth first, only the pages inside the start page's directory and on its
 origin, one request at a time. It keeps a new version of a page only when its text changed. It stops answering with a
@@ -33,8 +33,9 @@ images. A law (many `Art. 1º` lines) is divided by article, paragraph, item and
 `art-5/par-2/inc-3` that are named by the numbers, so they do not change when an article is added; any other document
 is divided by its headings. A passage is marked as scanned when any page it spans was read by OCR, so an answer can say
 so. The bytes are kept with the version; a file whose bytes did not change is not converted again. A file over 200
-pages (`KNOWLEDGE_FILE_MAX_PAGES`), a link that gives something else than a PDF, and a file with no text become a
-problem the customer can read, with a code beside it for the application. The page where a passage starts is kept with
+pages (`KNOWLEDGE_FILE_MAX_PAGES`), an Office file that says it has more than 200 MB or 10,000 parts inside, a link that
+gives something else than these files, and a file with no text become a problem the customer can read, with a code beside
+it for the application. The page where a passage starts is kept with
 it; it comes from the page breaks Docling writes, which is approximate on some layouts.
 
 A file the person sent comes through `add_upload`: a PDF, a photo of a page, or what was said in an audio. The
@@ -50,6 +51,16 @@ The owner corrects what a passage says with a note that names the passage and th
 `add_note` and `correct_note`). The document stays as it is. The note comes right before the passage in a search, and
 holds only for what it says. Whether the passage still says what the owner read is worked out at each read: `SAME`,
 `CHANGED` or `GONE`.
+
+A Word file (`.docx`) and a spreadsheet (`.xlsx`) are read by the same Docling and known by what is inside them; the
+formats of before 2007 are not read. A Word file is divided as a PDF is, with no pages, because where one ends depends
+on who opens it. A spreadsheet is converted one sheet at a time, since Docling's Markdown says neither where a sheet
+begins nor what it is called: each sheet becomes a heading, a long table repeats its first row in every passage, and a
+sheet that whoever made the file hid is never read. One of more than 200 sheets is a problem the customer can read.
+
+`GET /originals/<key>` gives the application the file that a document was read from, byte by byte, for whoever prepares
+a document from it. The key is the document's or one of its passages', URL-encoded, and the call carries the same access
+and tenant as the others. It answers 404 for what was not read from a file and for what no longer answers.
 
 Tools, for the model, both read-only: `search`, with a question in words, gives passages with key, address, version and
 exact text; `read`, with a key, gives the passage with the headings above it and the passage before and after it.

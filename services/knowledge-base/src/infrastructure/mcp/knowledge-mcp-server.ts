@@ -41,6 +41,9 @@ const surfaces: Readonly<Record<string, KnowledgeSurface>> = {
   "/mcp/application": "APPLICATION",
 };
 
+/** Where the file that a document was read from is asked for, by the document's key or a passage's. */
+const originalPath = /^\/originals\/([^/]+)$/u;
+
 /** The tools offered to one call on one path, for the application and the tenant the caller names. */
 export function createKnowledgeMcpServer(
   caller: ServiceCaller,
@@ -95,6 +98,19 @@ async function callerOf(
   }
 }
 
+/** A part of an address as it was before it was encoded; empty, which is no key, when it was not encoded well. */
+function decoded(part: string): string
+{
+  try
+  {
+    return decodeURIComponent(part);
+  }
+  catch
+  {
+    return "";
+  }
+}
+
 async function answer(
   request: IncomingMessage,
   response: ServerResponse,
@@ -116,18 +132,59 @@ async function answer(
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
-/** The HTTP server the clients call: the model at /mcp, the application at /mcp/application. It is never a public server: a call with no access gets none. */
+/** Gives the bytes of a file as they came: whoever prepares a document from it needs the file, and not its text. */
+async function answerOriginal(
+  request: IncomingMessage,
+  response: ServerResponse,
+  dependencies: KnowledgeMcpDependencies,
+  encodedKey: string,
+): Promise<void>
+{
+  const caller = await callerOf(request, dependencies);
+  if (typeof caller === "number")
+  {
+    response.writeHead(caller).end();
+    return;
+  }
+  if (request.method !== "GET")
+  {
+    response.writeHead(405, { allow: "GET" }).end();
+    return;
+  }
+  const { applicationId, tenantId } = caller;
+  const original = await dependencies.knowledge.readOriginal(
+    { applicationId, tenantId },
+    decoded(encodedKey),
+  );
+  if (original === null)
+  {
+    response.writeHead(404).end();
+    return;
+  }
+  dependencies.log({ tool: "original", bytes: original.content.byteLength });
+  response.writeHead(200, {
+    "content-type": original.contentType,
+    "content-length": original.content.byteLength,
+  }).end(original.content);
+}
+
+/** The HTTP server the clients call: the model at /mcp, the application at /mcp/application and /originals. It is never a public server: a call with no access gets none. */
 export function knowledgeMcpHttpServer(dependencies: KnowledgeMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>
   {
-    const surface = surfaces[new URL(request.url ?? "/", "http://localhost").pathname];
-    if (surface === undefined)
+    const { pathname } = new URL(request.url ?? "/", "http://localhost");
+    const surface = surfaces[pathname];
+    const key = originalPath.exec(pathname)?.[1];
+    if (surface === undefined && key === undefined)
     {
       response.writeHead(404).end();
       return;
     }
-    answer(request, response, dependencies, surface).catch(() =>
+    const answering = surface === undefined
+      ? answerOriginal(request, response, dependencies, key ?? "")
+      : answer(request, response, dependencies, surface);
+    answering.catch(() =>
     {
       if (!response.headersSent) response.writeHead(500);
       response.end();

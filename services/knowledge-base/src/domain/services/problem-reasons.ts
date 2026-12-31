@@ -7,9 +7,11 @@ export const problemReasons = {
   linkExpired: "O arquivo expirou. Envie de novo.",
   fileNotFetched: "The file could not be fetched",
   fileGone: "The file is not there any more",
-  fileNotAccepted: "The file is not a PDF, a JPEG or a PNG",
-  addressNotPdf: "The address did not give a PDF file",
+  fileNotAccepted: "The file is not a PDF, a Word file (.docx), a spreadsheet (.xlsx), a JPEG or a PNG",
+  addressNotFile: "The address did not give a PDF, a Word file (.docx) or a spreadsheet (.xlsx)",
   addressNotPage: "The address did not give a page",
+  fileExpandsTooMuch:
+    "The file has more than 200 MB or 10,000 parts inside it, which is the most that is read",
   fileNotRead: "The file could not be read",
   fileSaysNothing: "The file says nothing a reader can use",
   scanWithoutText: "The file is a scan and no text could be read from it",
@@ -25,6 +27,12 @@ export function tooManyPagesReason(maximumPages: number): string
   return `The file has more than ${String(maximumPages)} pages, which is the most that is read`;
 }
 
+/** The reason for a spreadsheet of more sheets than are read. */
+export function tooManySheetsReason(maximumSheets: number): string
+{
+  return `The file has more than ${String(maximumSheets)} sheets, which is the most that is read`;
+}
+
 /** The reason for a file that the converter did not turn into text, with what the converter said. */
 export function notConvertedReason(said: string): string
 {
@@ -36,8 +44,9 @@ const fixed: ReadonlyMap<string, ProblemCode> = new Map([
   [problemReasons.fileNotFetched, "NOT_OPENED"],
   [problemReasons.fileGone, "NOT_OPENED"],
   [problemReasons.fileNotAccepted, "NOT_OPENED"],
-  [problemReasons.addressNotPdf, "NOT_OPENED"],
+  [problemReasons.addressNotFile, "NOT_OPENED"],
   [problemReasons.addressNotPage, "NOT_OPENED"],
+  [problemReasons.fileExpandsTooMuch, "TOO_LARGE"],
   [problemReasons.fileNotRead, "NOT_LEGIBLE"],
   [problemReasons.fileSaysNothing, "NOT_LEGIBLE"],
   [problemReasons.scanWithoutText, "NOT_LEGIBLE"],

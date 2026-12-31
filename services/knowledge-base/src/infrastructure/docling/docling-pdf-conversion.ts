@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
+import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
 import { pageBreakMarker } from "../pdf/pdf-markdown.ts";
 
 /** A conversion that failed, timed out or answered what could not be used; the reason is for the customer to read. */
@@ -83,19 +84,28 @@ export interface PdfConversion
 }
 
 /** The name Docling is told a file has, by what the file is: it decides how to read it. */
-const fileExtensions: Readonly<Record<string, string>> = { "image/jpeg": "jpg", "image/png": "png" };
+const fileExtensions: Readonly<Record<string, string>> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  [wordContentType]: "docx",
+  [spreadsheetContentType]: "xlsx",
+};
 
 export class DoclingPdfConversion
 {
   constructor(private readonly configuration: DoclingPdfConfiguration)
   {}
 
-  /** Turns a PDF, or a photo of a page (JPEG or PNG), into Markdown; a photo is one page, read by OCR. */
+  /**
+   * Turns a PDF, a Word file, a spreadsheet or a photo of a page (JPEG or PNG) into Markdown. A photo is one page, read
+   * by OCR; the pages of a spreadsheet are its sheets; a Word file has none, and is always read whole.
+   */
   async pdfToMarkdown(
     pdf: Uint8Array,
     signal: AbortSignal,
     lastPage: number,
     contentType: string = "application/pdf",
+    firstPage = 1,
   ): Promise<PdfConversion>
   {
     async function* chunks(): AsyncGenerator<Uint8Array>
@@ -109,7 +119,7 @@ export class DoclingPdfConversion
     const boundary = `jarvix-${randomUUID()}`;
     const options = {
       ...this.configuration.options,
-      page_range: [1, lastPage],
+      page_range: [firstPage, lastPage],
       md_page_break_placeholder: `\n\n${pageBreakMarker}\n\n`,
     };
     async function* multipart(): AsyncGenerator<Uint8Array>

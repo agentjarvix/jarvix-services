@@ -10,10 +10,12 @@ import {
 } from "../../../src/application/sources/file-reader.ts";
 import type { CrawlDependencies } from "../../../src/application/sources/site-crawler.ts";
 import type { KnowledgeScope } from "../../../src/domain/repositories/i-knowledge-repository.ts";
+import { problemReasons, tooManySheetsReason } from "../../../src/domain/services/problem-reasons.ts";
 import {
   type PdfConversion,
   PdfConversionError,
 } from "../../../src/infrastructure/docling/docling-pdf-conversion.ts";
+import { wordContentType } from "../../../src/infrastructure/office/office-file.ts";
 import { pageBreakMarker } from "../../../src/infrastructure/pdf/pdf-markdown.ts";
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
@@ -23,6 +25,7 @@ import {
 } from "../../../src/infrastructure/postgresql/postgresql-conversion-lock.ts";
 import { BrowserNotAvailableError } from "../../../src/infrastructure/web/browser-page-fetch.ts";
 import { FetchRefusedError, type PublicFetchResult } from "../../../src/infrastructure/web/public-fetcher.ts";
+import { spreadsheetOf, wordOf, zipOf } from "../../../test/support/zip.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
 /** The reading of sites on the real store, with a web that is made up: every page and every address here is invented. */
@@ -140,6 +143,8 @@ class FakeFiles
   public readonly lastPages: number[] = [];
   public readonly convertedTypes: string[] = [];
   public conversion: PdfConversion | Error = { markdown: "", pageCount: 0, scannedPages: [] };
+  /** What each sheet of a spreadsheet says, by its place. */
+  public readonly sheets = new Map<number, string>();
   public readonly stopper = new AbortController();
   public readonly fetched: string[] = [];
   public readonly uploads = new Map<string, Buffer | number | string>();
@@ -200,14 +205,15 @@ class FakeFiles
         });
       },
       convert: configured
-        ? async (pdf, _signal, lastPage, contentType) =>
+        ? async (pdf, _signal, lastPage, contentType, firstPage) =>
         {
           this.converted.push(pdf);
           this.convertedTypes.push(contentType);
           this.lastPages.push(lastPage);
           await this.onConvert();
           if (this.conversion instanceof Error) throw this.conversion;
-          return this.conversion;
+          const sheet = firstPage === undefined ? undefined : this.sheets.get(firstPage);
+          return sheet === undefined ? this.conversion : { markdown: sheet, pageCount: 0, scannedPages: [] };
         }
         : null,
       signal: this.stopper.signal,
@@ -1180,6 +1186,83 @@ it("reads a photo with OCR and marks it scanned, to be confirmed", async () =>
   expect(hits[0]).toMatchObject({ address: "cardapio.jpg", scanned: true, page: null });
 });
 
+it("reads a Word file from its address by its headings, with no page and nothing to confirm, and keeps the file", async () =>
+{
+  const scope = scopeOf();
+  const address = "https://exemplo.test/ficha.docx";
+  const sourceId = await fileSourceOf(scope, address, 3600);
+  const files = new FakeFiles();
+  const file = wordOf("ficha");
+  files.files.set(address, file);
+  files.conversion = {
+    markdown: "# Ficha de matrícula\n\n## Documentos\n\n- Comprovante de residência",
+    pageCount: 0,
+    scannedPages: [],
+  };
+  const result = await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  expect(result).toMatchObject({ files: 1, changed: 1, failed: 0 });
+  expect(files.convertedTypes).toEqual([wordContentType]);
+  const [hit] = await store.search(scope, "comprovante de residência", 5);
+  expect(hit).toMatchObject({ heading: "Documentos", page: null, scanned: false });
+  expect(await store.listSources(scope)).toMatchObject([{ id: sourceId, contentType: wordContentType }]);
+  const original = await store.readOriginal(scope, hit?.key ?? "");
+  expect(original?.contentType).toBe(wordContentType);
+  expect(file.equals(original?.content ?? new Uint8Array())).toBe(true);
+});
+
+it("reads a spreadsheet sheet by sheet, never a hidden one, and says the sheet of what it finds", async () =>
+{
+  const scope = scopeOf();
+  const address = "https://exemplo.test/precos.xlsx";
+  await fileSourceOf(scope, address, 3600);
+  const files = new FakeFiles();
+  files.files.set(
+    address,
+    spreadsheetOf(
+      "<sheet name=\"Centro\"/>",
+      "<sheet name=\"Custos\" state=\"hidden\"/>",
+      "<sheet name=\"Norte\"/>",
+    ),
+  );
+  files.sheets.set(1, "| Serviço | Preço |\n| - | - |\n| Corte | 50 |");
+  files.sheets.set(2, "| Serviço | Custo |\n| - | - |\n| Corte | 12 |");
+  files.sheets.set(3, "| Serviço | Preço |\n| - | - |\n| Corte | 60 |");
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  expect(files.lastPages).toEqual([1, 3]);
+  const hits = await store.search(scope, "corte", 5);
+  expect(hits.map(({ page, text }) => ({ page, text })).sort((a, b) => a.text.localeCompare(b.text))).toEqual(
+    [
+      { page: null, text: "Centro\nServiço | Preço\nCorte | 50" },
+      { page: null, text: "Norte\nServiço | Preço\nCorte | 60" },
+    ],
+  );
+});
+
+it("does not convert a spreadsheet of more sheets than are read, and says so", async () =>
+{
+  const address = "https://exemplo.test/muitas.xlsx";
+  const sourceId = await fileSourceOf(scopeOf(), address, 3600);
+  const files = new FakeFiles();
+  files.files.set(
+    address,
+    spreadsheetOf(...Array.from({ length: 201 }, (_, index) => `<sheet name="Folha ${String(index)}"/>`)),
+  );
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  expect(files.converted).toEqual([]);
+  expect((await sourceOf(sourceId)).lastError).toBe(tooManySheetsReason(200));
+});
+
+it("does not convert a small file that has too much in it, and says so", async () =>
+{
+  const address = "https://exemplo.test/bomba.docx";
+  const sourceId = await fileSourceOf(scopeOf(), address, 3600);
+  const files = new FakeFiles();
+  files.files.set(address, zipOf({ "word/document.xml": "" }, 0xffffffff));
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  expect(files.converted).toEqual([]);
+  expect((await sourceOf(sourceId)).lastError).toBe(problemReasons.fileExpandsTooMuch);
+});
+
 it("keeps what was said in an audio without Docling, marked to be confirmed, and says that it came from one", async () =>
 {
   const scope = scopeOf();
@@ -1252,7 +1335,7 @@ it("says that an audio with no words says nothing, and takes no other type for o
   });
   files.uploads.set(otherLink, Buffer.from("Não é um áudio."));
   await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
-  expect(await sourceOf(page)).toMatchObject({ lastError: "The file is not a PDF, a JPEG or a PNG" });
+  expect(await sourceOf(page)).toMatchObject({ lastError: problemReasons.fileNotAccepted });
 });
 
 it("ends an expired link with the error and no retry, and keeps a link that failed for a moment to try again", async () =>
@@ -1313,7 +1396,7 @@ it("refuses what the person sent that is not a PDF or a photo, and sends the nam
   files.uploads.set(uploadLink, Buffer.from("<html>not a file</html>"));
   await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
   expect(await sourceOf(sourceId)).toMatchObject({
-    lastError: "The file is not a PDF, a JPEG or a PNG",
+    lastError: problemReasons.fileNotAccepted,
     uploadLink: null,
     nextCheckAt: null,
   });
@@ -1383,7 +1466,7 @@ it("puts a file in the place of another, which answers until the new one is read
   files.uploads.set(otherLink, Buffer.from("<html>not a file</html>"));
   web.time += 60_000;
   await pass(web, [], checkSettings(), files.dependencies());
-  expect((await sourceOf(sourceId)).lastError).toBe("The file is not a PDF, a JPEG or a PNG");
+  expect((await sourceOf(sourceId)).lastError).toBe(problemReasons.fileNotAccepted);
   expect(await said()).toContain("vinte");
 
   expect(await store.addUpload(scope, replacement)).toEqual({ sourceId, added: true });
