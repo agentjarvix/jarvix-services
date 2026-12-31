@@ -829,7 +829,8 @@ it("does not convert a file again when its bytes are the same, and keeps a versi
 it("marks as scanned the passages that come from a page read by OCR, and the version", async () =>
 {
   const scope = scopeOf();
-  const sourceId = await fileSourceOf(scope);
+  // The second pass comes an hour later, so the source is due again then.
+  const sourceId = await fileSourceOf(scope, manual, 3600);
   const files = new FakeFiles();
   files.files.set(manual, pdfOf("scan"));
   files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [2] };
