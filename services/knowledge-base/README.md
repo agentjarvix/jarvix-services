@@ -16,7 +16,7 @@ answer a question and answers only from them. It has its own data, tests, versio
   when, or the digest of the guidance that allowed it. A person may also refuse it: it never answers, and the person is
   asked again only when the page changes.
 - A site that the platform reads itself is added with the platform's own id (`siteId` and `hasSignIn` on `add_source`)
-  and is never checked here. Its pages come by `keep_site_page`; `list_waiting_pages` shows the ones that wait, and
+  and is never checked here. Its pages come by `keep_site_page` and leave by `forget_site_page`; `list_waiting_pages` shows the ones that wait, and
   `decide_pages` says what a person decided about them.
 - The search is by words, in the language of each source, with accents ignored. The tools hide how it works, so it can
   change later.

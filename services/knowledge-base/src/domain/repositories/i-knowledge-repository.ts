@@ -308,7 +308,8 @@ export interface IKnowledgeRepository
   addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>;
   /**
    * Keeps a site that the platform reads, under the platform's id. Again for the same id, it changes the address, the
-   * language and whether there is a sign-in, and brings back a site that was removed with nothing of what it said.
+   * language and whether there is a sign-in, and brings back a site that was removed with nothing of what it said. With
+   * an address of another origin, the pages of the old one stop answering.
    * Throws SiteTakenError when another source in use has the address, or the id.
    */
   keepSite(scope: KnowledgeScope, site: SiteToKeep): Promise<void>;
@@ -323,6 +324,11 @@ export interface IKnowledgeRepository
     page: SitePageToSave,
     guidanceDigest: string | null,
   ): Promise<SavedSitePage>;
+  /**
+   * A page is not on the site any more: it stops answering, and nobody is asked about it. False when there was no such
+   * page. Throws SiteNotKeptError as `keepSitePage` does.
+   */
+  forgetSitePage(scope: KnowledgeScope, siteId: string, address: string): Promise<boolean>;
   /**
    * Keeps a file the person sent as a source named by its name, to be downloaded once from its link. The name of a
    * removed file may be used again, and nothing of the removed one answers.

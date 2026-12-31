@@ -252,8 +252,54 @@ it("changes the address, the language and the sign-in of a site, and keeps its p
     agentIds: ["agent-a"],
     nextCheckAt: null,
   }]);
-  expect(await answers(scope)).toEqual([eight]);
   expect((await keep(scope, site.siteId, nine)).state).toBe("ANSWERS");
+});
+
+it("stops answering with the pages of the old address when a site goes to another origin, and only then", async () =>
+{
+  const scope = newScope();
+  const site = siteWith();
+  await store.keepSite(scope, site);
+  const saved = await keep(scope, site.siteId, eight);
+  await decide(scope, saved.versionId, "CONFIRMED");
+  await keep(scope, site.siteId, nine);
+  // Another language and another path of the same origin leave the pages where they are, and the search finds them.
+  await store.keepSite(scope, { ...site, address: `${site.address}aluno`, language: "english" });
+  expect(await answers(scope)).toEqual([eight]);
+  expect(await waiting(scope, site.siteId)).toEqual([nine]);
+  await store.keepSite(scope, { ...site, address: "https://novo.exemplo.test/" });
+  expect(await answers(scope)).toEqual([]);
+  expect(await waiting(scope, site.siteId)).toEqual([]);
+});
+
+it("stops answering with a page that left the site, and asks nobody about it", async () =>
+{
+  const scope = newScope();
+  const site = siteWith();
+  await store.keepSite(scope, site);
+  const first = await keep(scope, site.siteId, eight);
+  await decide(scope, first.versionId, "CONFIRMED");
+  const refused = await keep(scope, site.siteId, "A secretaria abre às sete.");
+  await decide(scope, refused.versionId, "REFUSED");
+  const second = await keep(scope, site.siteId, nine);
+  expect(await store.forgetSitePage(scope, site.siteId, `${url}&outra`)).toBe(false);
+  expect(await answers(scope)).toEqual([eight]);
+  expect(await store.forgetSitePage(scope, site.siteId, url)).toBe(true);
+  expect(await answers(scope)).toEqual([]);
+  expect(await waiting(scope, site.siteId)).toEqual([]);
+  expect(await decide(scope, second.versionId, "CONFIRMED")).toBe(false);
+  expect(await store.forgetSitePage(scope, site.siteId, url)).toBe(false);
+
+  // It comes back: what the person said of each text still holds, and any other text waits.
+  expect((await keep(scope, site.siteId, "A secretaria abre às sete.")).state).toBe("REFUSED");
+  expect(await keep(scope, site.siteId, eight)).toMatchObject({
+    versionId: first.versionId,
+    state: "ANSWERS",
+  });
+  expect(await answers(scope)).toEqual([eight]);
+  expect((await keep(scope, site.siteId, nine)).state).toBe("WAITS");
+  await expect(store.forgetSitePage(newScope(), site.siteId, url)).rejects.toThrow(SiteNotKeptError);
+  expect(await answers(scope)).toEqual([eight]);
 });
 
 it("gives the address of a removed site to another one, and never the one of a site in use", async () =>

@@ -664,6 +664,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       const existing = await transaction.selectFrom("source").select([
+        "address",
         "language",
         "removedAt",
         "siteHasSignIn",
@@ -694,6 +695,11 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       }
       const comesBack = existing.removedAt !== null;
       if (comesBack) await forgetVersions(transaction, site.siteId);
+      // Another origin is another place: what was read at the old one is not said any more.
+      if (new URL(existing.address).origin !== new URL(site.address).origin)
+      {
+        await forgetPages(transaction, site.siteId);
+      }
       await transaction.updateTable("source").set({
         ...given,
         removedAt: null,
@@ -741,6 +747,19 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         state: version.refusedAt !== null ? "REFUSED" : version.confirmedAt === null ? "WAITS" : "ANSWERS",
         changed: saved.changed,
       };
+    });
+  }
+
+  public forgetSitePage(scope: KnowledgeScope, siteId: string, address: string): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const site = await transaction.selectFrom("source").select("id")
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+        .where("id", "=", siteId).where("removedAt", "is", null).where("siteHasSignIn", "is not", null)
+        .forUpdate().executeTakeFirst();
+      if (site === undefined) throw new SiteNotKeptError();
+      return await forgetPages(transaction, siteId, address) > 0;
     });
   }
 
@@ -1580,6 +1599,21 @@ async function forgetVersions(transaction: Kysely<DB>, sourceId: string): Promis
     .where("documentId", "in", documents).execute();
   await transaction.deleteFrom("documentVersion").where("confirmedAt", "is", null)
     .where("documentId", "in", documents).execute();
+}
+
+/**
+ * The pages of a site, or the one of this address, stop answering, and nobody is asked about them any more. What a
+ * person confirmed or refused is kept, so that a page that comes back with the same text needs no word again.
+ */
+async function forgetPages(transaction: Kysely<DB>, siteId: string, address?: string): Promise<number>
+{
+  const there = transaction.updateTable("document").set({ removedAt: sql`now()` })
+    .where("sourceId", "=", siteId).where("removedAt", "is", null).returning("id");
+  const gone = await (address === undefined ? there : there.where("address", "=", address)).execute();
+  if (gone.length === 0) return 0;
+  await transaction.deleteFrom("documentVersion").where("documentId", "in", gone.map(({ id }) => id))
+    .where("confirmedAt", "is", null).where("refusedAt", "is", null).execute();
+  return gone.length;
 }
 
 /** Takes the address from a source that was removed, for another one to have it: an address is of one source at a time. */

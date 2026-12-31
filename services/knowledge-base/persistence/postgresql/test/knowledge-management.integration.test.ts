@@ -1172,6 +1172,10 @@ it("keeps the pages of a site that the platform reads, and a person confirms or 
     manage(tenant, "keep_site_page", { ...page, siteId: randomUUID(), text: "Nada." }, KeptPageSchema),
   )
     .rejects.toThrow("There is no such site");
+  const gone = { siteId, url: page.url };
+  expect(await manage(tenant, "forget_site_page", gone, DoneSchema)).toEqual({ done: true });
+  expect(await manage(tenant, "forget_site_page", gone, DoneSchema)).toEqual({ done: false });
+  expect((await search(tenant, "prova")).passages).toEqual([]);
   // The site's id and its sign-in come together, for a site and with no interval.
   const { siteId: _, ...noId } = site;
   const { hasSignIn: __, ...noSignIn } = site;
