@@ -139,6 +139,12 @@ export function withoutSecrets(text: string, secrets: readonly string[]): string
   return result;
 }
 
+/** A text as HTML writes it. */
+function asMarkup(text: string): string
+{
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 /** A box that holds a secret of the sign-in comes with no value, so that the secret is neither shown nor sent changed. */
 function boxWithoutSecrets(box: FormBox, secrets: readonly string[]): FormBox
 {
@@ -380,6 +386,7 @@ export class BrowserSessions implements SessionHolder
         ...(content === undefined ? {} : {
           content: {
             address: withoutSecrets(content.address, entry.secrets),
+            html: withoutSecrets(content.html, [...entry.secrets, ...entry.secrets.map(asMarkup)]),
             text: withoutSecrets(content.text, entry.secrets),
           },
         }),

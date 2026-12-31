@@ -67,11 +67,13 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     newId: () => randomUUID(),
     failed,
   });
+  const maxBytes = positiveInteger("WEB_BROWSER_MAX_BYTES", 5 * 1024 * 1024);
   const sessionTotalSeconds = positiveInteger("WEB_BROWSER_SESSION_TOTAL_SECONDS", 1200);
   const sessions = podIp === undefined ? undefined : new BrowserSessions({
     engine: new ChromiumSessionEngine({
       sandbox,
       maxPageChars: positiveInteger("WEB_BROWSER_SESSION_PAGE_CHARS", 200_000),
+      maxMarkupBytes: maxBytes,
       navigationMs: positiveInteger("WEB_BROWSER_SESSION_NAVIGATION_SECONDS", 15) * 1000,
       allowRequest: rules.allowRequest,
     }),
@@ -102,7 +104,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       settings: {
         conversationMs: positiveInteger("WEB_BROWSER_CONVERSATION_SECONDS", 8) * 1000,
         siteMs: positiveInteger("WEB_BROWSER_SITE_SECONDS", 20) * 1000,
-        maxBytes: positiveInteger("WEB_BROWSER_MAX_BYTES", 5 * 1024 * 1024),
+        maxBytes,
       },
       log: (line) => logger.info(line, "page"),
       now: () => Date.now(),

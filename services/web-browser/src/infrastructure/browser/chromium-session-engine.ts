@@ -29,6 +29,7 @@ import { isSameForm } from "../../domain/services/form-descriptor.ts";
 import { isAllowedRequest, isOpenableAddress } from "../../domain/services/request-address.ts";
 import { siteOf } from "../../domain/services/site-domain.ts";
 import { readForm } from "./form-reader.ts";
+import { pageMarkup } from "./page-markup.ts";
 import { type PageSnapshot, snapshotPage } from "./page-snapshot.ts";
 import { guardRequests } from "./request-guard.ts";
 
@@ -39,6 +40,8 @@ export interface ChromiumSessionOptions
   readonly sandbox: boolean;
   /** The most characters a page may come as; a page past it is refused, never cut, so that a form is never half read. */
   readonly maxPageChars: number;
+  /** The most bytes the HTML of a page to keep may have, as JSON; a page past it is refused, never cut. */
+  readonly maxMarkupBytes: number;
   /** The longest a page may take to load. */
   readonly navigationMs: number;
   /** Where the profile folders go; the pod's temporary folder. */
@@ -502,7 +505,9 @@ class ChromiumBrowserSession implements IBrowserSession
       if (action.action === "read")
       {
         const { text, plain } = await this.after(page, true);
-        return { page: text, sent: false, content: { address: page.url(), text: plain } };
+        const html = await pageMarkup(page, this.options.maxMarkupBytes);
+        if (html === null) throw new SessionFailure("TOO_LARGE", "The page is too large to be read");
+        return { page: text, sent: false, content: { address: page.url(), html, text: plain } };
       }
       if (action.action === "form")
       {

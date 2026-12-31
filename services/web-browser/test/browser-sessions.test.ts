@@ -221,7 +221,11 @@ describe("The sessions of a pod", () =>
     expect(visit).toEqual({ status: "SIGNED_IN", page: "Welcome visitor, your password  is hidden" });
     engine.prepare = (session) =>
     {
-      const content = { address: "https://system.example.com/a?p=s3cret-pass", text: "It is s3cret-pass" };
+      const content = {
+        address: "https://system.example.com/a?p=s3cret-pass",
+        html: "<p>It is s3cret-pass</p>",
+        text: "It is s3cret-pass",
+      };
       session.act_ = (action) =>
         Promise.resolve({
           page: "page",
@@ -231,7 +235,11 @@ describe("The sessions of a pod", () =>
     };
     await open(sessions);
     expect(await sessions.act("runtime", "session-2", { action: "read" }, never)).toMatchObject({
-      content: { address: "https://system.example.com/a?p=[hidden]", text: "It is [hidden]" },
+      content: {
+        address: "https://system.example.com/a?p=[hidden]",
+        html: "<p>It is [hidden]</p>",
+        text: "It is [hidden]",
+      },
     });
     expect(await sessions.act("runtime", "session-2", { action: "form", button: { ref: 1 } }, never))
       .toMatchObject({

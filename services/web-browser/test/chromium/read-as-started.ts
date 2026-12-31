@@ -5,6 +5,7 @@ const [siteUrl = "", folder = "", sandbox = "on"] = process.argv.slice(2);
 const engine = new ChromiumSessionEngine({
   sandbox: sandbox !== "off",
   maxPageChars: 200_000,
+  maxMarkupBytes: 5 * 1024 * 1024,
   navigationMs: 10_000,
   folder,
   allowRequest: () => true,

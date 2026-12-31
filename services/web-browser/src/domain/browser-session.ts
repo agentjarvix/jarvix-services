@@ -152,6 +152,8 @@ export type SessionAction =
 export interface PageText
 {
   readonly address: string;
+  /** The page as it was drawn, with nothing that a reader does not see: no script, box, token or attribute. */
+  readonly html: string;
   readonly text: string;
 }
 

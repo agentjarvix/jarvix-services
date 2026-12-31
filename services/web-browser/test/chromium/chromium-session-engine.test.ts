@@ -56,6 +56,12 @@ const loginForm = (message = ""): string =>
   `<h1>Sign in</h1><p>${message}</p><form method="post" action="/login"><label>User<input name="user" type="text"></label><label>Password<input name="pass" type="password"></label><button type="submit">Enter</button></form>`;
 
 /** A public page as many are: a sign-in box on top, a search, links of every kind, and boxes that send by themselves. */
+const kept =
+  `<title>Kept</title><meta name="csrf" content="s3cret"><script type="application/ld+json">{"@type":"School"}</script>
+<style>.s3cret{}</style><body data-token="s3cret"><!-- s3cret --><form action="/x?token=s3cret">
+<input type="hidden" name="state" value="s3cret"><h1 class="s3cret">Deadlines</h1><p onclick="s3cret()">Until <a href="/f?t=s3cret">Friday</a>.</p>
+<p style="display: none">Folded</p><input value="typed"><textarea>draft</textarea><input type="checkbox" value="ticked" checked>
+<select><option selected>chosen</option></select></form><script>var token = "s3cret";</script></body>`;
 const portal = `<h1>City hall</h1>
 <form method="post" action="/login"><input name="user" type="text"><input name="pass" type="password"></form>
 <form method="get" action="/results"><label>Search<input name="q" type="text"></label><button type="submit">Find</button></form>
@@ -167,6 +173,7 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
   }
   else if (path === "/resso") redirect(response, idp("/idp-login"));
   else if (path === "/portal") html(response, portal);
+  else if (path === "/kept") html(response, kept);
   else if (path === "/inside") redirect(response, `http://127.0.0.1:${String(insidePort)}/`);
   else if (path === "/asks-inside")
   {
@@ -287,6 +294,7 @@ beforeAll(async () =>
   engine = new ChromiumSessionEngine({
     sandbox,
     maxPageChars: 200_000,
+    maxMarkupBytes: 5 * 1024 * 1024,
     navigationMs: 10_000,
     folder,
     allowRequest: (address) =>
@@ -657,6 +665,24 @@ describe("A site with no sign-in", () =>
       sandbox ? "on" : "off",
     ]);
     expect(stdout).toContain("City hall");
+  });
+
+  it("gives a page to keep with its text and what is hidden, and with no script, box, comment or token", async () =>
+  {
+    const { session } = await visited("/kept");
+    try
+    {
+      const { content } = await session.act({ action: "read" }, never);
+      const markup = content?.html.replace(/\s+/gu, " ") ?? "";
+      expect(markup).toContain("<h1>Deadlines</h1><p>Until <a>Friday</a>.</p>");
+      expect(markup).toContain("<p hidden=\"\">Folded</p>");
+      expect(markup).toContain("<script type=\"application/ld+json\">{\"@type\":\"School\"}</script>");
+      expect(markup).not.toMatch(/s3cret|typed|draft|chosen|ticked|onclick|href|style/iu);
+    }
+    finally
+    {
+      await session.close();
+    }
   });
 
   it("is read as it is, also with a sign-in box on the page, and its text to keep has no numbers and no values", async () =>
