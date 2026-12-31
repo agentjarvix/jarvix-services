@@ -34,6 +34,18 @@ The rules that all the services share, such as access and tenants, are in
   - When people agree on tasks without talking to Jarvix, it waits for the conversation to settle.
     Then it sends one message in the Group with who does what, and asks whether to note them.
   - It saves them only with a yes, and tells nobody in private.
+  - Small items, such as "acabou o café", and "já agendei a call" stay automatic, with no question.
+- **Routines.** Decided on 2026-12-31, and not built yet. At a set time, Jarvix does a piece of work
+  by itself and sends the result.
+  - A routine is its own record here, on the same schedule as the Reminders. It keeps what to do and
+    the last result, which is erased with the Person or the Group.
+  - The result goes where the routine was asked for, in the Group or in private, and can be moved.
+    It tells only what changed. With nothing new, one line says so.
+  - By conversation, people see, pause, resume, run now and delete a routine. A Person's routine is
+    only theirs. Any member controls a Group's.
+  - How many can be active is a setting, 10 for each Person and 10 for each Group by default.
+  - A failure is told once, and the next run follows. Three in a row pause the routine.
+  - Two runs of the same routine never happen at once.
 - **One alert, one message.** Decided on 2026-12-31, and not built yet.
   - The alert is a fixed line with the title and the notes, for a Person too. No model writes it, and
     the conversation goes on as usual when the Person answers.
