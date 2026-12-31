@@ -79,4 +79,10 @@ export interface IProviderHistoryRepository
   eraseGroup(scope: ProviderHistoryScope, groupId: string): Promise<void>;
   /** Erases an agent: every history row, preference and neighbors offer it holds. Asking again changes nothing. */
   eraseAgent(scope: ProviderHistoryScope): Promise<void>;
+  /**
+   * Erases a customer: the history, the preferences and the neighbors offers of every agent of the platform and the
+   * customer of the scope. It reaches the agents that the scope does not name, which is what the last agent's step needs.
+   * Asking again changes nothing.
+   */
+  eraseTenant(scope: ProviderHistoryScope): Promise<void>;
 }

@@ -76,7 +76,7 @@ interface HistoryRead
 const historyReads: HistoryRead[] = [];
 interface ErasedRecord
 {
-  readonly kind: "PERSON" | "GROUP" | "TENANT";
+  readonly kind: "PERSON" | "GROUP" | "AGENT" | "CUSTOMER";
   readonly scope: ProviderHistoryScope;
   readonly id: string | null;
 }
@@ -107,7 +107,12 @@ beforeAll(async () =>
     },
     eraseAgent: (scope) =>
     {
-      erased.push({ kind: "TENANT", scope, id: null });
+      erased.push({ kind: "AGENT", scope, id: null });
+      return Promise.resolve();
+    },
+    eraseTenant: (scope) =>
+    {
+      erased.push({ kind: "CUSTOMER", scope, id: null });
       return Promise.resolve();
     },
     setPreference: (scope, owner, providerId, preference) =>
@@ -608,6 +613,40 @@ it("erases a person's and a group's history for the agent the platform call name
   }
 });
 
+it("erases a customer for the platform and customer the platform call names, repeats with no change, takes no input, and offers no model the tool", async () =>
+{
+  erased.length = 0;
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(platformUrl, { requestInit: { headers: direct } }),
+  );
+  try
+  {
+    expect((await client.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
+    expect((await client.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
+    expect((await client.callTool({ name: "erase_tenant", arguments: { tenantId: "customer-b" } })).isError)
+      .toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  const scope = { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" };
+  expect(erased).toEqual([{ kind: "CUSTOMER", scope, id: null }, { kind: "CUSTOMER", scope, id: null }]);
+  const model = new Client({ name: "test", version: "0.0.0" });
+  await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
+  try
+  {
+    await expect(model.callTool({ name: "erase_tenant", arguments: {} })).rejects.toMatchObject({
+      code: -32602,
+    });
+  }
+  finally
+  {
+    await model.close();
+  }
+});
+
 it("erases an agent for the platform and agent the platform call names, repeats with no change, takes no input, and offers no model the tool", async () =>
 {
   erased.length = 0;
@@ -627,7 +666,7 @@ it("erases an agent for the platform and agent the platform call names, repeats 
     await client.close();
   }
   const scope = { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" };
-  expect(erased).toEqual([{ kind: "TENANT", scope, id: null }, { kind: "TENANT", scope, id: null }]);
+  expect(erased).toEqual([{ kind: "AGENT", scope, id: null }, { kind: "AGENT", scope, id: null }]);
   const model = new Client({ name: "test", version: "0.0.0" });
   await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
   try
@@ -666,6 +705,7 @@ it("offers the model only the model-facing tools at /mcp and the platform only i
     "erase_agent",
     "erase_group",
     "erase_person",
+    "erase_tenant",
     "record_channel_verification",
     "record_work_contacts",
     "resolve_contact_reference",
@@ -753,6 +793,7 @@ describe.each(["modern", "legacy"] as const)(
             "erase_agent",
             "erase_group",
             "erase_person",
+            "erase_tenant",
             "record_channel_verification",
             "record_work_contacts",
             "resolve_contact_reference",

@@ -67,6 +67,7 @@ function tools(read: IProviderRepository["read"])
       erasePerson: vi.fn(),
       eraseGroup: vi.fn(),
       eraseAgent: vi.fn(),
+      eraseTenant: vi.fn(),
     },
     { record: vi.fn() },
     { read: vi.fn(), offer: vi.fn(), clear: vi.fn() },

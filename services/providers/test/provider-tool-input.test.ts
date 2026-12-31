@@ -76,7 +76,14 @@ it("writes a preference to the person's or the Group's history only, never to th
   const promote = vi.fn();
   const tools = new ProviderTools(
     { search },
-    { setPreference, record: vi.fn(), erasePerson: vi.fn(), eraseGroup: vi.fn(), eraseAgent: vi.fn() },
+    {
+      setPreference,
+      record: vi.fn(),
+      erasePerson: vi.fn(),
+      eraseGroup: vi.fn(),
+      eraseAgent: vi.fn(),
+      eraseTenant: vi.fn(),
+    },
     { record: vi.fn() },
     { read: vi.fn(), offer: vi.fn(), clear: vi.fn() },
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },

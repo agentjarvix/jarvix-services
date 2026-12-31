@@ -35,6 +35,52 @@ interface OfferCountRow
   readonly rows: number;
 }
 
+async function insideScope<T>(
+  scope: ProviderHistoryScope,
+  work: (client: pg.PoolClient) => Promise<T>,
+): Promise<T>
+{
+  const client = await pool.connect();
+  try
+  {
+    await client.query("BEGIN");
+    await client.query(
+      "SELECT set_config('app.platform_id', $1, true), set_config('app.tenant_id', $2, true), set_config('app.agent_id', $3, true)",
+      [
+        scope.platformId,
+        scope.tenantId,
+        scope.agentId,
+      ],
+    );
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  }
+  finally
+  {
+    client.release();
+  }
+}
+
+async function addNeighborsOffer(scope: ProviderHistoryScope, work: string): Promise<void>
+{
+  await insideScope(scope, async (client) =>
+  {
+    await client.query("INSERT INTO neighbors_offer (work_reference, message_id) VALUES ($1, 'message-1')", [
+      work,
+    ]);
+  });
+}
+
+async function neighborsOffersOf(scope: ProviderHistoryScope): Promise<number>
+{
+  return await insideScope(scope, async (client) =>
+  {
+    const counted = await client.query<OfferCountRow>("SELECT count(*)::int AS rows FROM neighbors_offer");
+    return counted.rows[0]?.rows ?? 0;
+  });
+}
+
 let database: DatabaseEnvironment;
 let pool: pg.Pool;
 let history: PostgreSqlProviderHistory;
@@ -433,6 +479,59 @@ describe("Provider history", () =>
     await history.eraseAgent(gone);
     expect(await offersOf(kept)).toBe(1);
     expect((await history.preferences(kept, [ana, team])).preferredProviderIds).toEqual([provider]);
+  });
+
+  it("erases a customer: every agent's history, preferences and offers go, another customer with the same agent id keeps its own, and a second run changes nothing", async () =>
+  {
+    const team: ProviderCaseOwner = { kind: "GROUP", id: "group-customer" };
+    const first: ProviderHistoryScope = {
+      platformId: "app-customer",
+      tenantId: "customer-gone",
+      agentId: "agent-1",
+    };
+    const second: ProviderHistoryScope = { ...first, agentId: "agent-2" };
+    const neighbour: ProviderHistoryScope = { ...first, tenantId: "customer-kept" };
+    for (const scope of [first, second, neighbour])
+    {
+      await history.record(scope, {
+        caseReference: "case-c",
+        providerId: provider,
+        owner: ana,
+        result: "RESOLVED",
+      });
+      await history.record(scope, {
+        caseReference: "case-g",
+        providerId: other,
+        owner: team,
+        result: "FAILED",
+      });
+      await history.setPreference(scope, ana, provider, "PREFER");
+      await history.setPreference(scope, team, other, "AVOID");
+      await addNeighborsOffer(scope, "work-1");
+    }
+    // Asked as one agent, it still reaches the other agent's rows: that is what the last agent's step needs.
+    await history.eraseTenant(second);
+    for (const gone of [first, second])
+    {
+      expect((await history.read(gone, ana, null, "case-c")).contributions.size).toBe(0);
+      expect(await history.preferences(gone, [ana, team])).toEqual({
+        preferredProviderIds: [],
+        avoidedProviderIds: [],
+      });
+      expect(await neighborsOffersOf(gone)).toBe(0);
+    }
+    expect((await history.read(neighbour, ana, null, "case-x")).contributions.get(provider)).toHaveLength(1);
+    expect(await history.preferences(neighbour, [ana, team])).toEqual({
+      preferredProviderIds: [provider],
+      avoidedProviderIds: [other],
+    });
+    expect(await neighborsOffersOf(neighbour)).toBe(1);
+    await history.eraseTenant(first);
+    expect(await neighborsOffersOf(neighbour)).toBe(1);
+    // A call that names no customer reaches nothing.
+    await history.eraseTenant({ ...neighbour, tenantId: "" });
+    expect(await neighborsOffersOf(neighbour)).toBe(1);
+    expect((await history.preferences(neighbour, [ana, team])).preferredProviderIds).toEqual([provider]);
   });
 
   it("merges a work's contacts as they come: answered, then chosen, then answered again is one row with both set", async () =>

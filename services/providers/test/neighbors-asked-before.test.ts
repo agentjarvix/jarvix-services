@@ -46,6 +46,7 @@ function setup(questionApplies: boolean)
       erasePerson: vi.fn(),
       eraseGroup: vi.fn(),
       eraseAgent: vi.fn(),
+      eraseTenant: vi.fn(),
     },
     { record: vi.fn() },
     new InMemoryNeighborsOffers(),

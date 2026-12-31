@@ -75,6 +75,7 @@ function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbo
     erasePerson: vi.fn(),
     eraseGroup: vi.fn(),
     eraseAgent: vi.fn(),
+    eraseTenant: vi.fn(),
     setPreference: vi.fn(),
     preferences: vi.fn().mockResolvedValue({ preferredProviderIds: [], avoidedProviderIds: [] }),
     read: historyRead,

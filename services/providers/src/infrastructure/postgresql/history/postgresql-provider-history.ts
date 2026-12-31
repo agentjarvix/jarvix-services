@@ -270,6 +270,16 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     });
   }
 
+  async eraseTenant(scope: ProviderHistoryScope): Promise<void>
+  {
+    // The function runs with the rights of the table owner, so it reaches every agent of the customer that the call's own
+    // settings name, and nothing when either the platform or the customer is missing.
+    await this.inScope(scope, async (client) =>
+    {
+      await client.query("SELECT provider_erase_tenant()");
+    });
+  }
+
   async eraseGroup(scope: ProviderHistoryScope, groupId: string): Promise<void>
   {
     await this.inScope(scope, async (client) =>
