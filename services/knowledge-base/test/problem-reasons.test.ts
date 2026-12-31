@@ -99,6 +99,21 @@ describe("The code of a reason", () =>
     },
   );
 
+  it("starts with a phrase that no other start of the list begins with, so that an older list reads each as OTHER", () =>
+  {
+    const text = readFileSync(
+      fileURLToPath(new URL("../src/domain/services/problem-reasons.ts", import.meta.url)),
+      "utf8",
+    );
+    const others = [...text.matchAll(/\{ start: "([^"]+)", code: "(?!GROUP_LEFT|ROUND_FULL)[A-Z_]+" \}/g)]
+      .map((match) => match[1] ?? "");
+    expect(others.length).toBeGreaterThan(10);
+    for (const reason of [groupStoppedReason("https://exemplo.test/agenda?mes", 50), roundFullReason(5000)])
+    {
+      expect(others.filter((start) => reason.startsWith(start))).toEqual([]);
+    }
+  });
+
   it("is known for everything that a refused fetch says", () =>
   {
     const folder = fileURLToPath(new URL("../src/infrastructure/web", import.meta.url));
@@ -132,6 +147,8 @@ describe("The code of a reason", () =>
     ["The file has more than 200 pages, which is the most that is read", "TOO_LARGE"],
     ["The body is larger than 5242880 bytes", "TOO_LARGE"],
     ["PDF reading is not set up in this service", "OTHER"],
+    [groupStoppedReason("https://exemplo.test/agenda?mes", 50), "GROUP_LEFT"],
+    [roundFullReason(5000), "ROUND_FULL"],
     ["Something an older version wrote", "OTHER"],
   ])("of %j is %s", (reason, code) =>
   {

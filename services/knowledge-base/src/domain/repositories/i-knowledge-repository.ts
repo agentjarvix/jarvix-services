@@ -191,10 +191,20 @@ export interface RoundProgress
   readonly found: number;
 }
 
+/** A part of a site that was read but left out: a kind of page no longer followed, or the addresses past what one round holds. */
+export interface LeftOut
+{
+  readonly code: "GROUP_LEFT" | "ROUND_FULL";
+  /** The kind of page (its group key) for `GROUP_LEFT`; null for `ROUND_FULL`. */
+  readonly address: string | null;
+}
+
 export interface SourceSummary
 {
   /** For a site in the middle of reading: how far it has come, for the customer to see. Null when no round is going. */
   readonly round: RoundProgress | null;
+  /** What the site's reading left out, from its open problems. Empty for anything that is not a site. */
+  readonly leftOut: readonly LeftOut[];
   readonly id: string;
   readonly kind: "SITE" | "FILE" | "NOTE";
   readonly address: string;

@@ -1838,7 +1838,10 @@ it("leaves an endless kind of page after a run with nothing new, and reads every
   expect(web.fetched).toContain(`${home}contato`);
   const problems = await store.listProblems(scope);
   expect(problems.map((problem) => problem.address)).toEqual([`${home}agenda?mes`]);
-  expect(problems[0]?.reason).toContain("Parou de seguir");
+  expect(problems[0]?.reason).toContain("Stopped following");
+  expect((await store.listSources(scope)).find((source) => source.id === sourceId)?.leftOut).toEqual([
+    { code: "GROUP_LEFT", address: `${home}agenda?mes` },
+  ]);
   expect((await documentsOf(sourceId)).map((row) => row.address)).toContain(`${home}contato`);
   // The months fill up: the next round follows them, and what was said of the kind is over.
   for (const month of months)
@@ -1851,6 +1854,7 @@ it("leaves an endless kind of page after a run with nothing new, and reads every
   web.time += 3600 * 1000 + 1;
   await pass(web, [], checkSettings({ groupIdlePages: 2, newTextCharacters: 20 }));
   expect(await store.listProblems(scope)).toEqual([]);
+  expect((await store.listSources(scope)).find((source) => source.id === sourceId)?.leftOut).toEqual([]);
 });
 
 it("reads a whole site of one kind of page, bigger than the number that ends a run, and again in the next round", async () =>

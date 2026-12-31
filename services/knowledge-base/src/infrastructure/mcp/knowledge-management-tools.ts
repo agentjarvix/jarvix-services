@@ -270,6 +270,15 @@ const RoundProgressSchema = z.strictObject({
   found: z.int().describe("The addresses found so far in this round: it grows while the site is read."),
 });
 
+const LeftOutSchema = z.strictObject({
+  code: z.enum(["GROUP_LEFT", "ROUND_FULL"]).describe(
+    "GROUP_LEFT: a kind of page the site was read without any more. ROUND_FULL: the site has more addresses than one round holds.",
+  ),
+  address: z.string().nullable().describe(
+    "For GROUP_LEFT, the kind of page (its origin and path, an all-digit part as *, and the names of its query); null for ROUND_FULL.",
+  ),
+});
+
 const SourceSummarySchema = z.strictObject({
   id: z.string(),
   kind: z.enum(["SITE", "FILE", "NOTE"]),
@@ -302,6 +311,9 @@ const SourceSummarySchema = z.strictObject({
   teamOnly: z.boolean().describe("Only the team finds the source: a customer does not."),
   round: RoundProgressSchema.nullable().describe(
     "A site that is being read over several checks: how far it has come. Null when no reading of it is half done.",
+  ),
+  leftOut: z.array(LeftOutSchema).describe(
+    "What the reading of a site left out, though the site was read: empty for anything that is not a site, and for a site read whole.",
   ),
 });
 const ListSourcesOutputSchema = z.strictObject({ sources: z.array(SourceSummarySchema) });

@@ -25,6 +25,7 @@ import type {
   DecidedVersion,
   IKnowledgeRepository,
   KnowledgeScope,
+  LeftOut,
   NoteToAdd,
   Original,
   PageDecision,
@@ -54,6 +55,7 @@ import type {
   RoundAddress,
 } from "../../../domain/repositories/i-knowledge-schedule.ts";
 import { parseDocumentKey, parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
+import { knownProblemCode } from "../../../domain/services/problem-reasons.ts";
 import type { DB } from "../generated/database.ts";
 import { inScope } from "../tenant-transaction.ts";
 
@@ -1000,6 +1002,10 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         SELECT source_id, count(read_at) AS read, count(*) AS found FROM site_address GROUP BY source_id`
         .execute(transaction);
       const roundOf = new Map(rounds.rows.map((round) => [round.sourceId, round]));
+      const left = await sql<LeftOutRow>`
+        SELECT source_id, address, reason FROM source_problem
+        WHERE resolved_at IS NULL AND (reason LIKE 'Stopped following %' OR reason LIKE 'Addresses past %')
+        ORDER BY created_at, address`.execute(transaction);
       const notes = await sql<NoteRow>`
         SELECT s.id AS source_id, p.text, s.replaces_key, s.replaces_version, ${replacedState} AS replaced_state
         FROM source s
@@ -1029,6 +1035,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         exceptAgentIds: row.exceptAgentIds,
         teamOnly: row.teamOnly,
         round: roundFieldOf(roundOf.get(row.id), row.removedAt !== null),
+        leftOut: row.removedAt === null ? leftOutOf(left.rows, row.id) : [],
       }));
     });
   }
@@ -1917,6 +1924,16 @@ async function addOrRestore(
   return { sourceId: existing.id, added: true };
 }
 
+function leftOutOf(rows: readonly LeftOutRow[], sourceId: string): readonly LeftOut[]
+{
+  return rows.filter((row) => row.sourceId === sourceId).flatMap((row): readonly LeftOut[] =>
+  {
+    const code = knownProblemCode(row.reason);
+    if (code === "GROUP_LEFT") return [{ code, address: row.address }];
+    return code === "ROUND_FULL" ? [{ code, address: null }] : [];
+  });
+}
+
 function roundFieldOf(round: RoundCountRow | undefined, removed: boolean): RoundProgress | null
 {
   return round === undefined || removed ? null : { read: Number(round.read), found: Number(round.found) };
@@ -1933,6 +1950,13 @@ interface RoundCountRow
   readonly sourceId: string;
   readonly read: string;
   readonly found: string;
+}
+
+interface LeftOutRow
+{
+  readonly sourceId: string;
+  readonly address: string;
+  readonly reason: string;
 }
 
 interface IdleRow

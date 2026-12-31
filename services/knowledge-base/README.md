@@ -49,7 +49,7 @@ The pages take turns by kind: a kind is the origin, the path with each all-digit
 (`/noticia.php?id=12` and `?id=13` are one kind). An endless kind, like the months of a calendar, is left after
 `KNOWLEDGE_SITE_GROUP_IDLE_PAGES` pages in a row (50) that brought no new text, that is, fewer than
 `KNOWLEDGE_SITE_NEW_TEXT_CHARACTERS` characters (200) that no other page of the site says, a passage's own heading not
-counted; a problem names the kind and why it stopped. It keeps a new version of a page only when its text changed, and a
+counted; a problem (code `GROUP_LEFT`, the kind as its address) says it stopped, and one with code `ROUND_FULL` says the round was full; `list_sources` gives both as `leftOut` of the site. It keeps a new version of a page only when its text changed, and a
 page whose text another page of the round already has is not kept again. Only HTML pages are read for now.
 
 A PDF file is fetched from its address (at most 25 MB), checked by its `%PDF-` first bytes, and converted to Markdown by

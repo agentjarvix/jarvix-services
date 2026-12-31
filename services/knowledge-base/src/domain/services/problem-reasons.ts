@@ -1,5 +1,12 @@
 /** Why a source was not read, in a word, for a reader that shows its own text and not the reason. */
-export const problemCodes = ["NOT_OPENED", "NOT_LEGIBLE", "TOO_LARGE", "OTHER"] as const;
+export const problemCodes = [
+  "NOT_OPENED",
+  "NOT_LEGIBLE",
+  "TOO_LARGE",
+  "GROUP_LEFT",
+  "ROUND_FULL",
+  "OTHER",
+] as const;
 export type ProblemCode = typeof problemCodes[number];
 
 /** The reasons that a reading writes. One that is not here gets its code by its start, in `starts`. */
@@ -24,13 +31,13 @@ export const problemReasons = {
 /** The reason for a kind of page that is not followed any more: this many pages in a row said nothing that the site did not say already. */
 export function groupStoppedReason(group: string, idlePages: number): string
 {
-  return `Parou de seguir ${group}: ${String(idlePages)} páginas seguidas sem texto novo`;
+  return `Stopped following ${group}: ${String(idlePages)} pages in a row with no new text`;
 }
 
 /** The reason for a site that has more addresses than one round holds: the rest is not read. */
 export function roundFullReason(roundMax: number): string
 {
-  return `O site tem mais de ${String(roundMax)} endereços: o resto não foi lido`;
+  return `Addresses past ${String(roundMax)} in one round were not read`;
 }
 
 /** The reason for a file of more pages than are read. */
@@ -96,8 +103,8 @@ const starts: readonly CodeOfStart[] = [
   { start: "The link is not ", code: "NOT_OPENED" },
   // Our browser was away or full, which says nothing of the page.
   { start: "The Web Browser ", code: "OTHER" },
-  { start: "Parou de seguir ", code: "OTHER" },
-  { start: "O site tem mais de ", code: "OTHER" },
+  { start: "Stopped following ", code: "GROUP_LEFT" },
+  { start: "Addresses past ", code: "ROUND_FULL" },
 ];
 
 /** The code of a reason, or null for one that was given none. */
