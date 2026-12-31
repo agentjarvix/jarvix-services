@@ -103,6 +103,7 @@ export interface SourceSummary
    * or a note.
    */
   readonly contentType: string | null;
+  readonly createdAt: string;
   readonly checkIntervalSeconds: number;
   /** Null for a file sent by the person once it has been read: it is never checked again. */
   readonly nextCheckAt: string | null;

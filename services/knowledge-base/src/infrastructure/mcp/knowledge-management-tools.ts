@@ -99,6 +99,7 @@ const SourceSummarySchema = z.strictObject({
   contentType: z.string().nullable().describe(
     "What the file that answers now is; text/plain is what was said in an audio. Null until it is read, and for a site or a note.",
   ),
+  createdAt: z.string().describe("When it was added, in UTC."),
   checkIntervalSeconds: z.int(),
   nextCheckAt: z.string().nullable(),
   lastCheckedAt: z.string().nullable(),

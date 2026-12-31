@@ -720,6 +720,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         address: row.address,
         language: sourceLanguageOf(row.language),
         contentType: row.contentType,
+        createdAt: new Date(row.createdAt).toISOString(),
         checkIntervalSeconds: row.checkIntervalSeconds,
         nextCheckAt: row.nextCheckAt === null ? null : new Date(row.nextCheckAt).toISOString(),
         lastCheckedAt: row.lastCheckedAt === null ? null : new Date(row.lastCheckedAt).toISOString(),

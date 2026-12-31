@@ -35,6 +35,7 @@ const SourcesSchema = z.looseObject({
   sources: z.array(z.looseObject({
     id: z.string(),
     kind: z.string(),
+    createdAt: z.iso.datetime(),
     checkIntervalSeconds: z.int(),
     removed: z.boolean(),
   })),
@@ -252,6 +253,8 @@ it("lists the sources, changes how often one is checked, asks for a check, and t
     checkIntervalSeconds: 3600,
     removed: false,
   }]);
+  const age = Date.now() - Date.parse(listed.sources[0]?.createdAt ?? "");
+  expect(Math.abs(age)).toBeLessThan(5 * 60_000);
   const client = await connect(tenant, "/mcp/application");
   try
   {
