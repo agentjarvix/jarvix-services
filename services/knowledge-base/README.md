@@ -9,6 +9,8 @@ answer a question and answers only from them. It has its own data, tests, versio
   document closes the old one and never erases it; only the version in force answers.
 - A document is divided by its own structure, and each passage has a key that does not change when the document does:
   the document and the structural path, such as `art-5/par-2`.
+- A source that was removed can be added again, and answers only once it is read again. A file that was sent can be
+  replaced: the old one answers until the new one is read, and goes on answering when the new one cannot be.
 - The search is by words, in the language of each source, with accents ignored. The tools hide how it works, so it can
   change later.
 - The data of each tenant is kept apart by the database. Which tenant it is comes from the access, never from the model.

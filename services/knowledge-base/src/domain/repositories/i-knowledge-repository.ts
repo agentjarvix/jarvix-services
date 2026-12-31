@@ -39,6 +39,22 @@ export interface UploadToAdd
   readonly name: string;
   readonly link: string;
   readonly language: SourceLanguage;
+  /**
+   * The file sent before whose place it takes, keeping that one's name. The old one answers until the new one is read,
+   * and goes on answering when the new one cannot be.
+   */
+  readonly replacesSourceId?: string;
+}
+
+/** Where a file that was sent ended. */
+export interface AddedUpload
+{
+  readonly sourceId: string;
+  /**
+   * False when it was not taken: a file of that name is there already, and `sourceId` is that one; or there is no file
+   * to replace.
+   */
+  readonly added: boolean;
 }
 
 /** The bytes a version was read from, kept so that the reading can be done again when it improves. */
@@ -171,9 +187,16 @@ export interface IKnowledgeRepository
    * a removed source, a source that does not exist and a cursor that is not valid; removed documents are left out.
    */
   listDocuments(scope: KnowledgeScope, sourceId: string, cursor: string | null): Promise<DocumentList>;
+  /**
+   * Returns the id of the source. One that is there already stays as it is. One that was removed comes back, and answers
+   * only with what is read from now on.
+   */
   addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>;
-  /** Keeps a file the person sent as a source named by its name, to be downloaded once from its link; returns its id. */
-  addUpload(scope: KnowledgeScope, upload: UploadToAdd): Promise<string>;
+  /**
+   * Keeps a file the person sent as a source named by its name, to be downloaded once from its link. The name of a
+   * removed file may be used again, and nothing of the removed one answers.
+   */
+  addUpload(scope: KnowledgeScope, upload: UploadToAdd): Promise<AddedUpload>;
   /** Keeps a note as a source of its own, answering at once; returns the id of the source. */
   addNote(scope: KnowledgeScope, note: NoteToAdd): Promise<string>;
   /** Replaces the text of a note with a new version; false when there is no such note in force. */

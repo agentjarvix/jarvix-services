@@ -38,6 +38,9 @@ const AddUploadInputSchema = z.strictObject({
   ),
   contentType: z.enum(uploadContentTypes),
   language: LanguageSchema,
+  replacesSourceId: z.uuid().optional().describe(
+    "The file sent before whose place this one takes. It keeps its name, answers until the new one is read, and goes on answering when the new one cannot be read.",
+  ),
 });
 const NoteTextSchema = z.string().trim().min(1).max(8000);
 const IntervalSecondsSchema = z.int().min(60).max(31_536_000);
@@ -46,6 +49,12 @@ const NoInputSchema = z.strictObject({});
 const SourceIdInputSchema = z.strictObject({ sourceId: z.uuid() });
 const DoneOutputSchema = z.strictObject({ done: z.boolean() });
 const SourceIdOutputSchema = z.strictObject({ sourceId: z.string() });
+const AddUploadOutputSchema = z.strictObject({
+  sourceId: z.string(),
+  added: z.boolean().describe(
+    "False when the file was not taken: sourceId is a file of that name that is there already, or, with replacesSourceId, there is no such file.",
+  ),
+});
 const ErasedOutputSchema = z.strictObject({ erased: z.int() });
 
 const AddNoteInputSchema = z.strictObject({
@@ -160,7 +169,7 @@ export function registerKnowledgeManagementTools(
 {
   server.registerTool("add_source", {
     description:
-      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now.",
+      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, and one that was removed comes back and answers once it is read again.",
     inputSchema: AddSourceInputSchema,
     outputSchema: SourceIdOutputSchema,
   }, (input) =>
@@ -177,9 +186,9 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("add_upload", {
     description:
-      "Keep a file the person sent, a PDF or a photo of a page, as a source. The application gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that.",
+      "Keep a file the person sent, a PDF or a photo of a page, as a source. The application gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that. A name that is in use is not taken again: replacesSourceId puts the file in the place of the one there.",
     inputSchema: AddUploadInputSchema,
-    outputSchema: SourceIdOutputSchema,
+    outputSchema: AddUploadOutputSchema,
   }, (input) =>
     sized(log, "add_upload", async () =>
     {
@@ -188,13 +197,13 @@ export function registerKnowledgeManagementTools(
       {
         throw new Error("The link is not from the place files are sent to");
       }
-      return {
-        sourceId: await knowledge.addUpload(scope, {
-          name: input.name,
-          link: input.url,
-          language: input.language,
-        }),
-      };
+      const { added, sourceId } = await knowledge.addUpload(scope, {
+        name: input.name,
+        link: input.url,
+        language: input.language,
+        ...(input.replacesSourceId === undefined ? {} : { replacesSourceId: input.replacesSourceId }),
+      });
+      return { sourceId, added };
     }));
 
   server.registerTool("add_note", {

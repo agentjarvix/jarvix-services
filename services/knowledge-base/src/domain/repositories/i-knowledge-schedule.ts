@@ -1,5 +1,5 @@
 import type { SourceLanguage } from "../entities/passage.ts";
-import type { KnowledgeScope } from "./i-knowledge-repository.ts";
+import type { KnowledgeScope, VersionToSave } from "./i-knowledge-repository.ts";
 
 /** A source that a pass took to read: it is not offered to another pass until its lease ends. */
 export interface ClaimedSource
@@ -13,6 +13,8 @@ export interface ClaimedSource
   readonly needsBrowser: boolean;
   /** The link a file the person sent is downloaded from, until it has been read; null for any other source. */
   readonly uploadLink: string | null;
+  /** When its lease ends, which also tells this taking from any other. */
+  readonly heldUntil: Date;
 }
 
 /** A source that was never read, as the first-load lane finds it: whose it is, and which kind. */
@@ -26,6 +28,8 @@ export interface FirstLoadSource
 /** How a check of a source ended. */
 export interface CheckEnd
 {
+  /** The lease of the check. When the source was asked for again meanwhile, the end is not kept and it is read again. */
+  readonly heldUntil: Date;
   readonly at: Date;
   /** Why the check did not read everything, or null when it did. */
   readonly error: string | null;
@@ -66,6 +70,11 @@ export interface IKnowledgeSchedule
     at: Date,
     leaseSeconds: number,
   ): Promise<ClaimedSource | null>;
+  /**
+   * Keeps what a file said, unless it was replaced or removed since it was taken; says whether anything was written. A
+   * file that took the place of another is never answered with the words of the first.
+   */
+  saveFile(scope: KnowledgeScope, heldUntil: Date, version: VersionToSave): Promise<boolean>;
   /** A page that could not be read, for the customer to see; the version in force keeps answering. Told again, it says it once. */
   recordProblem(scope: KnowledgeScope, sourceId: string, address: string, reason: string): Promise<void>;
   /** The page was read: what was said of it as a problem is over. */

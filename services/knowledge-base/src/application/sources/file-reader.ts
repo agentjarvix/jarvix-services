@@ -153,7 +153,7 @@ export async function readFileSource(
   {
     if (upload)
     {
-      // Nothing to remove: it never answered. An expired link says so and is not tried again.
+      // Nothing to remove: a file that it replaces goes on answering. An expired link says so and is not tried again.
       const expired = error instanceof FetchRefusedError && error.httpStatus === 403;
       const reason = expired ? expiredLinkReason : fetchReason(error);
       return { ...(await problem(reason)), retrySoon: !expired && isTransient(error) };
@@ -213,7 +213,7 @@ export async function readFileSource(
         : "The file says nothing a reader can use",
     );
   }
-  const saved = await knowledge.saveVersion(scope, {
+  const changed = await knowledge.saveFile(scope, source.heldUntil, {
     sourceId: source.id,
     address: source.address,
     title: pdfTitleOf(blocks),
@@ -223,5 +223,5 @@ export async function readFileSource(
     original: { contentType, content: bytes },
   });
   await knowledge.resolveProblem(scope, source.id, source.address);
-  return { error: null, retrySoon: false, changed: saved.changed ? 1 : 0, problems };
+  return { error: null, retrySoon: false, changed: changed ? 1 : 0, problems };
 }

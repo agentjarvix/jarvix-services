@@ -122,6 +122,7 @@ export async function checkDueSources(
         );
       }
       await knowledge.finishCheck(scope, source.id, {
+        heldUntil: source.heldUntil,
         at: new Date(dependencies.now()),
         error: outcome.error,
         dueInSeconds: outcome.startFailed ? retry : source.checkIntervalSeconds,
@@ -132,6 +133,7 @@ export async function checkDueSources(
       counters.failed += 1;
       failed(scope, source.id, error);
       await knowledge.finishCheck(scope, source.id, {
+        heldUntil: source.heldUntil,
         at: new Date(dependencies.now()),
         error: "The check failed",
         dueInSeconds: retry,
@@ -149,6 +151,7 @@ export async function checkDueSources(
       const outcome = await readFileSource(knowledge, scope, source, settings.fileLimits, files);
       counters.changed += outcome.changed;
       await knowledge.finishCheck(scope, source.id, {
+        heldUntil: source.heldUntil,
         at: new Date(dependencies.now()),
         error: outcome.error,
         // A file the person sent is read once: kept or in error, it is never checked again, unless it may yet be read.
@@ -162,6 +165,7 @@ export async function checkDueSources(
       counters.failed += 1;
       failed(scope, source.id, error);
       await knowledge.finishCheck(scope, source.id, {
+        heldUntil: source.heldUntil,
         at: new Date(dependencies.now()),
         error: "The check failed",
         dueInSeconds: retry,

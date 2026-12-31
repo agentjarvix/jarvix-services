@@ -13,6 +13,7 @@ import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/d
 /** What the application's path changes and erases, on the real store. Every text is made up. */
 const applicationId = `app-${randomUUID()}`;
 const SourceIdSchema = z.looseObject({ sourceId: z.uuid() });
+const UploadSchema = z.looseObject({ sourceId: z.uuid(), added: z.boolean() });
 const DoneSchema = z.looseObject({ done: z.boolean() });
 const ErasedSchema = z.looseObject({ erased: z.int() });
 const RecordedSchema = z.looseObject({ recorded: z.int() });
@@ -286,6 +287,20 @@ it("adds a file the person sent only from the one host, for the tenant the call 
     address: "tabela de precos.pdf",
   }]);
   expect(JSON.stringify(listed)).not.toContain("signature");
+  const again = {
+    url: link,
+    name: "tabela de precos.pdf",
+    contentType: "application/pdf",
+    language: "portuguese",
+  };
+  const { sourceId } = added;
+  expect(await manage(tenant, "add_upload", again, UploadSchema)).toEqual({ sourceId, added: false });
+  const replacing = { ...again, replacesSourceId: sourceId };
+  expect(await manage(tenant, "add_upload", replacing, UploadSchema)).toEqual({ sourceId, added: true });
+  expect(await manage(`tenant-${randomUUID()}`, "add_upload", replacing, UploadSchema)).toEqual({
+    sourceId,
+    added: false,
+  });
   expect((await manage(`tenant-${randomUUID()}`, "list_sources", {}, SourcesSchema)).sources).toEqual([]);
   const client = await connect(tenant, "/mcp/application");
   try
@@ -732,7 +747,17 @@ it("keeps two tenants apart in the statements of the answer and of the check, as
       .toThrow(/source_problem_source_fkey/u);
     await asOwner.resolveProblem(first, secondSite, "https://exemplo.test/horarios");
     expect(await asOwner.removeUnseen(first, secondSite, [], "https://exemplo.test#footer")).toBe(0);
-    await asOwner.finishCheck(first, secondSite, { at: new Date(), error: "falhou", dueInSeconds: 60 });
+    const lease = await owner.query<DueRow>(
+      `SELECT next_check_at AS next FROM source WHERE id = $1`,
+      [secondSite],
+    );
+    const heldUntil = lease.rows[0]?.next ?? new Date(0);
+    await asOwner.finishCheck(first, secondSite, {
+      heldUntil,
+      at: new Date(),
+      error: "falhou",
+      dueInSeconds: 60,
+    });
     const untouched = await owner.query<UntouchedRow>(
       `SELECT s.last_error AS "lastError",
               (SELECT count(*)::int FROM document d WHERE d.source_id = s.id AND d.removed_at IS NOT NULL) AS removed,

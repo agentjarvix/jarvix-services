@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { checkDueSources, checkSettings } from "../../../src/application/sources/check-pass.ts";
-import type { ConversionLock, FileDependencies } from "../../../src/application/sources/file-reader.ts";
+import {
+  type ConversionLock,
+  type FileDependencies,
+  readFileSource,
+} from "../../../src/application/sources/file-reader.ts";
 import type { CrawlDependencies } from "../../../src/application/sources/site-crawler.ts";
 import type { KnowledgeScope } from "../../../src/domain/repositories/i-knowledge-repository.ts";
 import {
@@ -1103,7 +1107,7 @@ const uploadLink = "https://files.example.test/knowledge-uploads/abc?signature=s
 it("reads a file the person sent once from its link, clears the link, and never checks it again", async () =>
 {
   const scope = scopeOf();
-  const sourceId = await store.addUpload(scope, {
+  const { sourceId } = await store.addUpload(scope, {
     name: "tabela.pdf",
     link: uploadLink,
     language: "portuguese",
@@ -1161,7 +1165,7 @@ it("reads a photo with OCR and marks it scanned, to be confirmed", async () =>
 it("ends an expired link with the error and no retry, and keeps a link that failed for a moment to try again", async () =>
 {
   const scope = scopeOf();
-  const expired = await store.addUpload(scope, {
+  const { sourceId: expired } = await store.addUpload(scope, {
     name: "velho.pdf",
     link: uploadLink,
     language: "portuguese",
@@ -1182,7 +1186,11 @@ it("ends an expired link with the error and no retry, and keeps a link that fail
   expect(await store.listProblems(scope)).toMatchObject([{ address: "velho.pdf" }]);
   // A link the storage could not be reached by is kept, and tried again.
   const other = "https://files.example.test/knowledge-uploads/def?signature=synthetic";
-  const moment = await store.addUpload(scope, { name: "novo.pdf", link: other, language: "portuguese" });
+  const { sourceId: moment } = await store.addUpload(scope, {
+    name: "novo.pdf",
+    link: other,
+    language: "portuguese",
+  });
   files.uploads.set(other, "connection reset");
   const retry = new FakeWeb();
   retry.time = later.time;
@@ -1203,7 +1211,11 @@ it("ends an expired link with the error and no retry, and keeps a link that fail
 it("refuses what the person sent that is not a PDF or a photo, and sends the name, not the link, as the address", async () =>
 {
   const scope = scopeOf();
-  const sourceId = await store.addUpload(scope, { name: "x.pdf", link: uploadLink, language: "portuguese" });
+  const { sourceId } = await store.addUpload(scope, {
+    name: "x.pdf",
+    link: uploadLink,
+    language: "portuguese",
+  });
   const files = new FakeFiles();
   files.uploads.set(uploadLink, Buffer.from("<html>not a file</html>"));
   await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
@@ -1213,6 +1225,145 @@ it("refuses what the person sent that is not a PDF or a photo, and sends the nam
     nextCheckAt: null,
   });
   expect(files.converted).toHaveLength(0);
+});
+
+it("gives back a site that is there already, and one that was removed answers again only once it is read again", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  web.pages.set(home, page("Início", "Bem-vindo ao museu dos trens.", []));
+  await pass(web);
+  expect(await siteOf(scope)).toBe(sourceId);
+  expect((await store.search(scope, "museu dos trens", 5))[0]).toMatchObject({ version: 1 });
+  expect(await store.removeSource(scope, sourceId)).toBe(true);
+
+  expect(await siteOf(scope)).toBe(sourceId);
+  expect(await store.listSources(scope)).toMatchObject([{
+    removed: false,
+    lastCheckedAt: null,
+    lastError: null,
+  }]);
+  expect(await store.search(scope, "museu dos trens", 5)).toEqual([]);
+  expect((await store.listDocuments(scope, sourceId, null)).documents).toEqual([]);
+  // It cannot be read: what it said before it was removed stays unsaid.
+  web.time += 1000;
+  web.pages.set(home, { fails: "getaddrinfo ENOTFOUND" });
+  await pass(web);
+  expect(await store.search(scope, "museu dos trens", 5)).toEqual([]);
+  // The same words as before are a reading of their own.
+  web.pages.set(home, page("Início", "Bem-vindo ao museu dos trens.", []));
+  web.time += 86_400_000;
+  await pass(web);
+  expect((await store.search(scope, "museu dos trens", 5))[0]).toMatchObject({ version: 2 });
+});
+
+const priceList = (price: string): PdfConversion => ({
+  markdown: `## TABELA\n\nO ingresso do museu custa ${price} reais`,
+  pageCount: 1,
+  scannedPages: [],
+});
+const otherLink = "https://files.example.test/knowledge-uploads/def?signature=synthetic";
+
+it("puts a file in the place of another, which answers until the new one is read and goes on when it cannot be", async () =>
+{
+  const scope = scopeOf();
+  const upload = { name: "tabela.pdf", link: uploadLink, language: "portuguese" } as const;
+  const { sourceId } = await store.addUpload(scope, upload);
+  const files = new FakeFiles();
+  const web = new FakeWeb();
+  files.uploads.set(uploadLink, pdfOf("vinte"));
+  files.conversion = priceList("vinte");
+  await pass(web, [], checkSettings(), files.dependencies());
+  const said = async (): Promise<string | undefined> =>
+    (await store.search(scope, "quanto custa o ingresso", 5))[0]?.text;
+
+  // The name alone replaces nothing.
+  expect(await store.addUpload(scope, { ...upload, link: otherLink })).toEqual({ sourceId, added: false });
+  expect((await sourceOf(sourceId)).uploadLink).toBeNull();
+
+  const replacement = { ...upload, link: otherLink, replacesSourceId: sourceId };
+  expect(await store.addUpload(scope, replacement)).toEqual({ sourceId, added: true });
+  expect(await said()).toContain("vinte");
+  files.uploads.set(otherLink, Buffer.from("<html>not a file</html>"));
+  web.time += 60_000;
+  await pass(web, [], checkSettings(), files.dependencies());
+  expect((await sourceOf(sourceId)).lastError).toBe("The file is not a PDF, a JPEG or a PNG");
+  expect(await said()).toContain("vinte");
+
+  expect(await store.addUpload(scope, replacement)).toEqual({ sourceId, added: true });
+  files.uploads.set(otherLink, pdfOf("trinta"));
+  files.conversion = priceList("trinta");
+  web.time += 60_000;
+  await pass(web, [], checkSettings(), files.dependencies());
+  expect(await said()).toContain("trinta");
+  expect(await sourceOf(sourceId)).toMatchObject({ lastError: null, uploadLink: null, nextCheckAt: null });
+  expect(await store.listProblems(scope)).toEqual([]);
+  expect(await store.listSources(scope)).toHaveLength(1);
+});
+
+it("replaces only a file that was sent and is there", async () =>
+{
+  const scope = scopeOf();
+  const upload = { name: "tabela.pdf", link: uploadLink, language: "portuguese" } as const;
+  const { sourceId: removed } = await store.addUpload(scope, upload);
+  await store.removeSource(scope, removed);
+  const ofTheWeb = await store.addSource(scope, {
+    kind: "FILE",
+    address: "https://exemplo.test/regulamento.pdf",
+    language: "portuguese",
+  });
+  for (const replacesSourceId of [removed, ofTheWeb, await siteOf(scope), randomUUID()])
+  {
+    expect(await store.addUpload(scope, { ...upload, replacesSourceId })).toMatchObject({ added: false });
+  }
+});
+
+it("keeps nothing of a file that was replaced, or removed and sent again, while it was being read", async () =>
+{
+  const scope = scopeOf();
+  const upload = { name: "tabela.pdf", link: uploadLink, language: "portuguese" } as const;
+  const { sourceId } = await store.addUpload(scope, upload);
+  const files = new FakeFiles();
+  files.uploads.set(uploadLink, pdfOf("vinte"));
+  files.uploads.set(otherLink, pdfOf("trinta"));
+  files.conversion = priceList("vinte");
+  const swaps = [
+    () => store.addUpload(scope, { ...upload, link: otherLink, replacesSourceId: sourceId }),
+    async () =>
+    {
+      await store.removeSource(scope, sourceId);
+      return store.addUpload(scope, { ...upload, link: otherLink });
+    },
+  ];
+  for (const swap of swaps)
+  {
+    const settings = checkSettings();
+    const [claimed] = await store.claimDue(
+      scope,
+      new Date(Date.now() + 60_000),
+      1,
+      settings.leaseSeconds,
+      "FILE",
+    );
+    if (claimed === undefined) throw new Error("Nothing was taken");
+    files.onConvert = async () => expect(await swap()).toEqual({ sourceId, added: true });
+    expect(await readFileSource(store, scope, claimed, settings.fileLimits, files.dependencies()))
+      .toMatchObject({
+        changed: 0,
+      });
+    await store.finishCheck(scope, sourceId, {
+      heldUntil: claimed.heldUntil,
+      at: new Date(),
+      error: null,
+      dueInSeconds: null,
+      clearUploadLink: true,
+    });
+    expect(await store.search(scope, "quanto custa o ingresso", 5)).toEqual([]);
+    const waiting = await sourceOf(sourceId);
+    expect(waiting.uploadLink).toBe(otherLink);
+    expect(waiting.nextCheckAt).not.toBeNull();
+  }
 });
 
 /** What a page draws by script: a heading and enough text that it is not almost empty. */

@@ -11,6 +11,7 @@ import type {
 } from "../../../domain/entities/passage.ts";
 import { type SourceLanguage, sourceLanguages } from "../../../domain/entities/passage.ts";
 import type {
+  AddedUpload,
   IKnowledgeRepository,
   KnowledgeScope,
   NoteToAdd,
@@ -432,28 +433,61 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
-  public addUpload(scope: KnowledgeScope, upload: UploadToAdd): Promise<string>
+  public addUpload(scope: KnowledgeScope, upload: UploadToAdd): Promise<AddedUpload>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const inserted = await transaction.insertInto("source").values({
+      if (upload.replacesSourceId !== undefined)
+      {
+        // Only a file that was sent has a link, or no next check once it is read; one of the web is read from its address.
+        const replaced = await transaction.updateTable("source").set({
+          uploadLink: upload.link,
+          language: upload.language,
+          lastError: null,
+          nextCheckAt: sql`now()`,
+        }).where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+          .where("id", "=", upload.replacesSourceId).where("kind", "=", "FILE").where("removedAt", "is", null)
+          .where((where) => where.or([where("uploadLink", "is not", null), where("nextCheckAt", "is", null)]))
+          .executeTakeFirst();
+        return { sourceId: upload.replacesSourceId, added: replaced.numUpdatedRows > 0n };
+      }
+      return addOrRestore(transaction, scope, {
         kind: "FILE",
         address: upload.name,
         language: upload.language,
         uploadLink: upload.link,
-      }).returning("id").executeTakeFirstOrThrow();
-      return inserted.id;
+      });
     });
   }
 
   public addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>
   {
-    return inScope(this.database, scope, (transaction) => insertSource(transaction, source));
+    return inScope(
+      this.database,
+      scope,
+      async (transaction) => (await addOrRestore(transaction, scope, source)).sourceId,
+    );
   }
 
   public saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>
   {
     return inScope(this.database, scope, (transaction) => insertVersion(transaction, version));
+  }
+
+  public saveFile(scope: KnowledgeScope, heldUntil: Date, version: VersionToSave): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const held = await transaction.selectFrom("source").select("id")
+        .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+        .where("id", "=", version.sourceId).where("removedAt", "is", null).where(
+          "nextCheckAt",
+          "=",
+          heldUntil,
+        )
+        .forUpdate().executeTakeFirst();
+      return held !== undefined && (await insertVersion(transaction, version)).changed;
+    });
   }
 
   public addNote(scope: KnowledgeScope, note: NoteToAdd): Promise<string>
@@ -674,6 +708,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     leaseSeconds: number,
   ): Promise<ClaimedSource | null>
   {
+    const heldUntil = leaseEnd(at, leaseSeconds);
     return inScope(this.database, scope, async (transaction) =>
     {
       const { rows } = await sql<ClaimedRow>`
@@ -684,7 +719,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
             AND next_check_at <= ${at.toISOString()}::timestamptz
           FOR UPDATE SKIP LOCKED
         )
-        UPDATE source SET next_check_at = ${at.toISOString()}::timestamptz + make_interval(secs => ${leaseSeconds})
+        UPDATE source SET next_check_at = ${heldUntil.toISOString()}::timestamptz
         FROM due WHERE source.id = due.id
         RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds,
           source.needs_browser, source.upload_link`.execute(transaction);
@@ -698,6 +733,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         checkIntervalSeconds: row.checkIntervalSeconds,
         needsBrowser: row.needsBrowser,
         uploadLink: row.uploadLink,
+        heldUntil,
       };
     });
   }
@@ -710,6 +746,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     kind: "SITE" | "FILE" = "SITE",
   ): Promise<readonly ClaimedSource[]>
   {
+    const heldUntil = leaseEnd(at, leaseSeconds);
     return inScope(this.database, scope, async (transaction) =>
     {
       const { rows } = await sql<ClaimedRow>`
@@ -721,7 +758,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           LIMIT ${limit}
           FOR UPDATE SKIP LOCKED
         )
-        UPDATE source SET next_check_at = ${at.toISOString()}::timestamptz + make_interval(secs => ${leaseSeconds})
+        UPDATE source SET next_check_at = ${heldUntil.toISOString()}::timestamptz
         FROM due WHERE source.id = due.id
         RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds,
           source.needs_browser, source.upload_link`
@@ -736,6 +773,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         checkIntervalSeconds: row.checkIntervalSeconds,
         needsBrowser: row.needsBrowser,
         uploadLink: row.uploadLink,
+        heldUntil,
       }));
     });
   }
@@ -827,7 +865,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           : new Date(end.at.getTime() + end.dueInSeconds * 1000).toISOString(),
         ...(end.clearUploadLink === true ? { uploadLink: null } : {}),
       }).where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
-        .where("id", "=", sourceId).execute();
+        .where("id", "=", sourceId).where("nextCheckAt", "=", end.heldUntil).execute();
     });
   }
 
@@ -904,6 +942,60 @@ function noteVersion(sourceId: string, address: string, text: string): VersionTo
   };
 }
 
+function leaseEnd(at: Date, leaseSeconds: number): Date
+{
+  return new Date(at.getTime() + leaseSeconds * 1000);
+}
+
+interface SourceToKeep extends SourceToAdd
+{
+  readonly uploadLink?: string;
+}
+
+/**
+ * Adds a site or a file. The address is the source's within its tenant, so one that is there already is given back as it
+ * is, and one that was removed starts again: its versions are closed, so that nothing it said before answers.
+ */
+async function addOrRestore(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  source: SourceToKeep,
+): Promise<AddedUpload>
+{
+  const given = {
+    language: source.language,
+    uploadLink: source.uploadLink ?? null,
+    ...(source.checkIntervalSeconds === undefined
+      ? {}
+      : { checkIntervalSeconds: source.checkIntervalSeconds }),
+  };
+  const inserted = await transaction.insertInto("source")
+    .values({ kind: source.kind, address: source.address, ...given })
+    .onConflict((conflict) => conflict.columns(["applicationId", "tenantId", "kind", "address"]).doNothing())
+    .returning("id").executeTakeFirst();
+  if (inserted !== undefined) return { sourceId: inserted.id, added: true };
+  const existing = await transaction.selectFrom("source").select(["id", "removedAt"])
+    .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+    .where("kind", "=", source.kind).where("address", "=", source.address)
+    .forUpdate().executeTakeFirstOrThrow();
+  if (existing.removedAt === null) return { sourceId: existing.id, added: false };
+  await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where("closedAt", "is", null)
+    .where(
+      "documentId",
+      "in",
+      transaction.selectFrom("document").select("id").where("sourceId", "=", existing.id),
+    )
+    .execute();
+  await transaction.updateTable("source").set({
+    ...given,
+    removedAt: null,
+    lastCheckedAt: null,
+    lastError: null,
+    nextCheckAt: sql`now()`,
+  }).where("id", "=", existing.id).execute();
+  return { sourceId: existing.id, added: true };
+}
+
 async function insertSource(transaction: Kysely<DB>, source: SourceToAdd): Promise<string>
 {
   const inserted = await transaction.insertInto("source").values({
@@ -942,7 +1034,12 @@ async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): P
     await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where("id", "=", open.id)
       .execute();
   }
-  const number = (open?.number ?? 0) + 1;
+  // A source that came back has only closed versions, and their numbers are taken.
+  const last = await transaction.selectFrom("documentVersion").select((select) =>
+    select.fn.max("number").as("number")
+  )
+    .where("documentId", "=", documentId).executeTakeFirst();
+  const number = (last?.number ?? 0) + 1;
   const saved = await transaction.insertInto("documentVersion").values({
     documentId,
     number,
