@@ -406,6 +406,26 @@ it("pauses a Group's routine when who created it leaves, and runs for whoever re
   expect(resumed.routine).toMatchObject({ createdById: bia, state: "ACTIVE" });
 });
 
+it.each([
+  { place: "in private", resultsInPrivate: true, kept: null },
+  { place: "to the Group", resultsInPrivate: false, kept: "Edital 12" },
+])(
+  "keeps for a new creator only what the Group saw: results sent $place",
+  async ({ resultsInPrivate, kept }) =>
+  {
+    const id = await created(inTeam(ana), { resultsInPrivate });
+    const [first] = dueIn(await sweptAt("2027-01-04T17:00:00Z"));
+    await record(first, "CHANGED", "Edital 12");
+    const afterAna = inTeam(bia, [bia]);
+    expect(await only(afterAna)).toMatchObject({ pausedBecause: "CREATOR_LEFT", resultsInPrivate });
+    const resumed = await tool(afterAna, "resume_routine", { routineId: id }, SavedSchema);
+    expect(resumed.routine).toMatchObject({ createdById: bia, resultsInPrivate: false });
+    expect(dueIn(await sweptAt("2027-01-11T17:00:00Z"))).toMatchObject([
+      { createdById: bia, recipientId: null, groupId: team, lastResult: kept },
+    ]);
+  },
+);
+
 it("follows the zone of who created it, and comes back to the 31st after a shorter month", async () =>
 {
   await created(alone(ana), { startsOn: "2027-01-31", recurrence: { frequency: "MONTHLY", interval: 1 } });
