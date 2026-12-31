@@ -827,16 +827,24 @@ it("marks as scanned the passages that come from a page read by OCR, and the ver
   const files = new FakeFiles();
   files.files.set(manual, pdfOf("scan"));
   files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [2] };
-  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  const web = new FakeWeb();
+  await pass(web, [], checkSettings(), files.dependencies());
   const first = await store.search(scope, "ingresso custa vinte reais", 5);
   expect(first[0]?.scanned).toBe(false);
   const third = await store.search(scope, "visita guiada dura uma hora", 5);
   expect(third[0]?.scanned).toBe(true);
+  // One page is enough, and only of what the source says now.
+  expect(await store.listSources(scope)).toMatchObject([{ id: sourceId, scanned: true }]);
+  files.files.set(manual, pdfOf("text"));
+  files.conversion = { markdown: `${manualMarkdown}\n\nAberto aos domingos`, pageCount: 2, scannedPages: [] };
+  web.time += 3600 * 1000 + 1;
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ changed: 1 });
+  expect(await store.listSources(scope)).toMatchObject([{ id: sourceId, hasText: true, scanned: false }]);
   const rows = await owner.query<ScannedRow>(
     `SELECT v.scanned FROM document_version v JOIN document d ON d.id = v.document_id WHERE d.source_id = $1`,
     [sourceId],
   );
-  expect(rows.rows).toEqual([{ scanned: true }]);
+  expect(rows.rows.map(({ scanned }) => scanned).toSorted()).toEqual([false, true]);
 });
 
 it("says why a file was not read, and never makes a passage of it", async () =>
@@ -1195,7 +1203,11 @@ it("keeps what was said in an audio without Docling, marked to be confirmed, and
     scanned: true,
   }]);
   expect(await sourceOf(sourceId)).toMatchObject({ uploadLink: null, nextCheckAt: null, lastError: null });
-  expect(await store.listSources(scope)).toMatchObject([{ id: sourceId, contentType: "text/plain" }]);
+  expect(await store.listSources(scope)).toMatchObject([{
+    id: sourceId,
+    contentType: "text/plain",
+    scanned: true,
+  }]);
   // A photo takes its place: the audio goes on answering until the photo is read.
   files.uploadType = "application/octet-stream";
   files.uploads.set(otherLink, jpegOf("photo"));

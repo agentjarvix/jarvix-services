@@ -704,6 +704,18 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
             .select("document.id").whereRef("document.sourceId", "=", "source.id")
             .where("document.removedAt", "is", null).where("documentVersion.closedAt", "is", null),
         ).as("hasText")
+      ).select((select) =>
+        select.exists(
+          select.selectFrom("document").innerJoin(
+            "documentVersion",
+            "documentVersion.documentId",
+            "document.id",
+          )
+            .innerJoin("passage", "passage.versionId", "documentVersion.id")
+            .select("passage.id").whereRef("document.sourceId", "=", "source.id")
+            .where("document.removedAt", "is", null).where("documentVersion.closedAt", "is", null)
+            .where("passage.scanned", "=", true),
+        ).as("scanned")
       ).orderBy("createdAt").orderBy("id").execute();
       const notes = await sql<NoteRow>`
         SELECT s.id AS source_id, p.text, s.replaces_key, s.replaces_version, ${replacedState} AS replaced_state
@@ -728,6 +740,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         removed: row.removedAt !== null,
         waits: row.uploadLink !== null && row.removedAt === null,
         hasText: Boolean(row.hasText) && row.removedAt === null,
+        scanned: Boolean(row.scanned) && row.removedAt === null,
         ...noteFieldsOf(noteOf.get(row.id)),
       }));
     });

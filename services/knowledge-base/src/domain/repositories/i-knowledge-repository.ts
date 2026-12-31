@@ -114,6 +114,8 @@ export interface SourceSummary
   readonly waits: boolean;
   /** Something of it answers now. */
   readonly hasText: boolean;
+  /** Some of what it says now was read from a photo, a scanned page or an audio, and may have mistakes. */
+  readonly scanned: boolean;
   /** For a note in force: what it says. */
   readonly text: string | null;
   /** For a note that corrects a passage: which one, and how it is now. */

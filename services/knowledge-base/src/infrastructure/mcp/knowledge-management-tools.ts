@@ -109,6 +109,9 @@ const SourceSummarySchema = z.strictObject({
     "A file that was sent, or the one that takes its place, is still to be read. With hasText, the old one answers meanwhile.",
   ),
   hasText: z.boolean().describe("Something of it answers now."),
+  scanned: z.boolean().describe(
+    "Some of what it says now was read from a photo, a scanned page or an audio, and may have mistakes.",
+  ),
   text: z.string().nullable().describe("What a note in force says; null for anything else."),
   replaces: ReplacedPassageSchema.nullable().describe(
     "For a note of the owner that corrects a passage: which one, and how it is now. Null for anything else.",
