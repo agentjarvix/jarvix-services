@@ -380,6 +380,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.6.0
         version: 2.6.0
+      '@sentry/node':
+        specifier: 11.23.0
+        version: 11.23.0
       csv-parse:
         specifier: 7.0.3
         version: 7.0.3

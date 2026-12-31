@@ -1,6 +1,7 @@
 import { createAccessVerifier } from "@agentjarvix/sdk/access";
 import pg from "pg";
 import pino from "pino";
+import { z } from "zod";
 import { ElasticsearchProviderRepository } from "../../infrastructure/elasticsearch/provider/elasticsearch-provider-repository.ts";
 import { GooglePlacesClient } from "../../infrastructure/google-places/google-places-client.ts";
 import { CitiesMcpClient } from "../../infrastructure/mcp/cities-mcp-client.ts";
@@ -14,6 +15,7 @@ import {
   PostgreSqlTavilyQuota,
 } from "../../infrastructure/postgresql/quota/postgresql-search-quota.ts";
 import { ProviderWriter } from "../../infrastructure/provider-write/provider-writer.ts";
+import { reportError, startErrorReports } from "../../infrastructure/sentry/error-reports.ts";
 import { TavilySearch } from "../../infrastructure/tavily/tavily-search.ts";
 import { WebSearch } from "../../infrastructure/web-search/web-search.ts";
 import { ChannelVerificationRecorder } from "../providers/channel-verification.ts";
@@ -22,6 +24,12 @@ import { ProviderSearch } from "../providers/provider-search.ts";
 import { ProviderTools } from "../providers/provider-tools.ts";
 import { WebProviderDiscovery } from "../providers/web-provider-discovery.ts";
 import { createProvidersLoader } from "./providers-loader.ts";
+
+/** The number that pino gives to `error`. */
+const errorLevel = 50;
+
+/** An error as the load logs it. */
+const LoggedFailureSchema = z.looseObject({ event: z.string(), err: z.instanceof(Error) });
 
 function requiredVariable(name: string): string
 {
@@ -80,6 +88,7 @@ function monthlyCap(name: string): number
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>
 {
+  startErrorReports("providers-serve");
   const logger = pino({ name: "providers", level: optionalVariable("LOG_LEVEL") ?? "info" });
   const pool = new pg.Pool({ connectionString: requiredVariable("PROVIDERS_DATABASE_URL") });
   const writerPool = new pg.Pool({
@@ -186,7 +195,23 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
  */
 export async function runLoad(shutdown: AbortSignal): Promise<void>
 {
-  const logger = pino({ name: "providers-loader", level: optionalVariable("LOG_LEVEL") ?? "info" });
+  startErrorReports("providers-load");
+  const logger = pino({
+    name: "providers-loader",
+    level: optionalVariable("LOG_LEVEL") ?? "info",
+    hooks: {
+      // The load goes on after an error that it logs, so the log is where each one is seen.
+      logMethod(entry, method, level)
+      {
+        const failure = LoggedFailureSchema.safeParse(entry[0]);
+        if (failure.success && level >= errorLevel)
+        {
+          reportError(failure.data.err, { event: failure.data.event });
+        }
+        method.apply(this, entry);
+      },
+    },
+  });
   const cities = citiesClient();
   const indexPrefix = optionalVariable("PROVIDERS_ELASTICSEARCH_INDEX_PREFIX");
   const username = optionalVariable("PROVIDERS_ELASTICSEARCH_USERNAME");

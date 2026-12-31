@@ -21,10 +21,11 @@ import {
   setProviderPreferenceToolDescription,
   SetProviderPreferenceToolInputSchema,
 } from "../../application/providers/provider-tools-contract.ts";
+import { reportError } from "../sentry/error-reports.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
 
 /** A refusal is the tool's answer for the model to read; any other failure is the call's. */
-async function answered(
+export async function answered(
   log: ResultLog,
   tool: string,
   run: () => Promise<Record<string, unknown>>,
@@ -40,6 +41,7 @@ async function answered(
     {
       return { isError: true, content: [{ type: "text", text: error.message }] };
     }
+    reportError(error, { tool });
     throw error;
   }
 }

@@ -11,6 +11,7 @@ import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IProviderTools } from "../../application/providers/provider-tools-contract.ts";
+import { reportError } from "../sentry/error-reports.ts";
 import {
   registerApplicationProviderTools,
   registerModelProviderTools,
@@ -143,8 +144,9 @@ export function providersMcpHttpServer(dependencies: ProvidersMcpDependencies): 
       response.writeHead(404).end();
       return;
     }
-    answer(request, response, dependencies, register).catch(() =>
+    answer(request, response, dependencies, register).catch((error: unknown) =>
     {
+      reportError(error, { operation: "door" });
       if (!response.headersSent) response.writeHead(500);
       response.end();
     });
