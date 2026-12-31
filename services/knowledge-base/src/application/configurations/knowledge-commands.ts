@@ -100,6 +100,7 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
     groupIdlePages: positiveInteger("KNOWLEDGE_SITE_GROUP_IDLE_PAGES", 50),
     newTextCharacters: positiveInteger("KNOWLEDGE_SITE_NEW_TEXT_CHARACTERS", 200),
     fileMaxPages: positiveInteger("KNOWLEDGE_FILE_MAX_PAGES", 200),
+    siteFilesMax: positiveInteger("KNOWLEDGE_SITE_FILES_MAX", 300),
     filesPerScope: positiveInteger("KNOWLEDGE_CHECK_FILES_PER_TENANT", 1),
     filePauseSeconds: positiveInteger("KNOWLEDGE_FILE_PAUSE_SECONDS", 10),
   });

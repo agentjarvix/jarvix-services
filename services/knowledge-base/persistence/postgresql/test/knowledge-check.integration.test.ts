@@ -10,7 +10,12 @@ import {
 } from "../../../src/application/sources/file-reader.ts";
 import type { CrawlDependencies } from "../../../src/application/sources/site-crawler.ts";
 import type { KnowledgeScope } from "../../../src/domain/repositories/i-knowledge-repository.ts";
-import { problemReasons, tooManySheetsReason } from "../../../src/domain/services/problem-reasons.ts";
+import {
+  filesLeftOutReason,
+  notConvertedReason,
+  problemReasons,
+  tooManySheetsReason,
+} from "../../../src/domain/services/problem-reasons.ts";
 import {
   type PdfConversion,
   PdfConversionError,
@@ -1899,4 +1904,124 @@ it("leaves no queue behind when a site that was half read is removed", async () 
   expect(await held()).toBeGreaterThan(0);
   await store.removeSource(scope, sourceId);
   expect(await held()).toBe(0);
+});
+
+const regulation = `${home}arquivos/regulamento.pdf`;
+
+it("reads the files that a site's pages link to as documents of the site, again only when they changed, and stops answering with one that is no longer linked", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  web.pages.set(home, page("Início", textOf("início"), [regulation]));
+  const files = new FakeFiles();
+  files.files.set(regulation, pdfOf("regulamento"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  const failures: unknown[] = [];
+  await pass(web, failures, checkSettings(), files.dependencies());
+  expect(failures).toEqual([]);
+  expect((await documentsOf(sourceId)).map((row) => row.address)).toContain(regulation);
+  expect(files.converted).toHaveLength(1);
+  const hits = await store.search(scope, "quanto custa o ingresso", 5);
+  expect(hits[0]).toMatchObject({ address: regulation });
+  // The site is a site: its content type is not the one of its file.
+  expect((await store.listSources(scope)).find((source) => source.id === sourceId)?.contentType).toBeNull();
+  // The next round finds the same file: it is fetched again and not converted again.
+  web.time += 3600 * 1000 + 1;
+  await pass(web, failures, checkSettings(), files.dependencies());
+  expect(files.fetched).toEqual([regulation, regulation]);
+  expect(files.converted).toHaveLength(1);
+  // The site stops linking to it: at the end of that round it stops answering.
+  web.pages.set(home, page("Início", textOf("início"), []));
+  web.time += 3600 * 1000 + 1;
+  await pass(web, failures, checkSettings(), files.dependencies());
+  expect(failures).toEqual([]);
+  expect((await documentsOf(sourceId)).find((row) => row.address === regulation)?.removed).toBe(true);
+  expect(await store.search(scope, "quanto custa o ingresso", 5)).toEqual([]);
+});
+
+it("tells the owner of a file of a site that cannot be read, and of one that is gone, and a gone file stops answering", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  const gone = `${home}arquivos/antigo.pdf`;
+  web.pages.set(home, page("Início", textOf("início"), [regulation, gone]));
+  const files = new FakeFiles();
+  files.files.set(regulation, pdfOf("regulamento"));
+  files.files.set(gone, pdfOf("antigo"));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  const failures: unknown[] = [];
+  await pass(web, failures, checkSettings(), files.dependencies());
+  expect((await documentsOf(sourceId)).filter((row) => !row.removed).map((row) => row.address)).toContain(
+    gone,
+  );
+  // The site says the old file is gone but still links to it; the other one cannot be converted.
+  files.files.delete(gone);
+  files.conversion = new PdfConversionError("Docling conversion timed out");
+  files.files.set(regulation, pdfOf("regulamento, outra versão"));
+  web.time += 3600 * 1000 + 1;
+  await pass(web, failures, checkSettings(), files.dependencies());
+  expect(failures).toEqual([]);
+  const problems = await store.listProblems(scope);
+  expect(problems.find((problem) => problem.address === gone)?.reason).toBe(problemReasons.fileGone);
+  expect(problems.find((problem) => problem.address === regulation)?.reason).toBe(
+    notConvertedReason("Docling conversion timed out"),
+  );
+  const rows = await documentsOf(sourceId);
+  expect(rows.find((row) => row.address === gone)?.removed).toBe(true);
+  // What the other one said before keeps answering.
+  expect(rows.find((row) => row.address === regulation)?.removed).toBe(false);
+});
+
+it("reads no more files in a round than the setting says, and tells how many were left", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  const names = ["a", "b", "c"].map((name) => `${home}arquivos/${name}.pdf`);
+  web.pages.set(home, page("Início", textOf("início"), names));
+  const files = new FakeFiles();
+  for (const name of names) files.files.set(name, pdfOf(name));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  const failures: unknown[] = [];
+  await pass(web, failures, checkSettings({ siteFilesMax: 1 }), files.dependencies());
+  expect(failures).toEqual([]);
+  expect(files.converted).toHaveLength(1);
+  expect((await documentsOf(sourceId)).map((row) => row.address)).toContain(names[0]);
+  expect((await documentsOf(sourceId)).map((row) => row.address)).not.toContain(names[1]);
+  expect((await store.listProblems(scope)).map((problem) => problem.reason)).toContain(
+    filesLeftOutReason(1, 2),
+  );
+  expect((await store.listSources(scope)).find((source) => source.id === sourceId)?.leftOut).toEqual([
+    { code: "ROUND_FULL", address: null },
+  ]);
+});
+
+it("reads a big site's files over several checks, the round ending only when the files are read too", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  const names = ["a", "b", "c"].map((name) => `${home}arquivos/${name}.pdf`);
+  web.pages.set(home, page("Início", textOf("início"), names));
+  web.pages.set(`${home}velha`, page("Velha", textOf("velha"), []));
+  const files = new FakeFiles();
+  for (const name of names) files.files.set(name, pdfOf(name));
+  files.conversion = { markdown: manualMarkdown, pageCount: 2, scannedPages: [] };
+  // The converter is busy with someone else for the first check: the files wait, and the round stays open.
+  files.lock = { tryAcquire: () => Promise.resolve(null) };
+  const failures: unknown[] = [];
+  await pass(web, failures, checkSettings(), files.dependencies());
+  expect(files.converted).toHaveLength(0);
+  expect((await store.listSources(scope)).find((source) => source.id === sourceId)?.round).toMatchObject({
+    read: 1,
+  });
+  expect((await sourceOf(sourceId)).nextCheckAt).not.toBeNull();
+  files.lock = freeLock;
+  web.time += 301 * 1000;
+  await pass(web, failures, checkSettings(), files.dependencies());
+  expect(failures).toEqual([]);
+  expect(files.converted).toHaveLength(3);
+  expect((await store.listSources(scope)).find((source) => source.id === sourceId)?.round).toBeNull();
 });

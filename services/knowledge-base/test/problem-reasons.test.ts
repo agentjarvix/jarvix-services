@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import typescript from "typescript";
 import { describe, expect, it } from "vitest";
 import {
+  filesLeftOutReason,
   groupStoppedReason,
   knownProblemCode,
   notConvertedReason,
@@ -108,7 +109,13 @@ describe("The code of a reason", () =>
     const others = [...text.matchAll(/\{ start: "([^"]+)", code: "(?!GROUP_LEFT|ROUND_FULL)[A-Z_]+" \}/g)]
       .map((match) => match[1] ?? "");
     expect(others.length).toBeGreaterThan(10);
-    for (const reason of [groupStoppedReason("https://exemplo.test/agenda?mes", 50), roundFullReason(5000)])
+    for (
+      const reason of [
+        groupStoppedReason("https://exemplo.test/agenda?mes", 50),
+        roundFullReason(5000),
+        filesLeftOutReason(300, 40),
+      ]
+    )
     {
       expect(others.filter((start) => reason.startsWith(start))).toEqual([]);
     }
@@ -149,6 +156,7 @@ describe("The code of a reason", () =>
     ["PDF reading is not set up in this service", "OTHER"],
     [groupStoppedReason("https://exemplo.test/agenda?mes", 50), "GROUP_LEFT"],
     [roundFullReason(5000), "ROUND_FULL"],
+    [filesLeftOutReason(300, 40), "ROUND_FULL"],
     ["Something an older version wrote", "OTHER"],
   ])("of %j is %s", (reason, code) =>
   {

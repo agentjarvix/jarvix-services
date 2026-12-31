@@ -99,14 +99,21 @@ export interface IKnowledgeSchedule
   /** The site needed the Web Browser: its next pages go straight to it. */
   markNeedsBrowser(scope: KnowledgeScope, sourceId: string): Promise<void>;
   finishCheck(scope: KnowledgeScope, sourceId: string, end: CheckEnd): Promise<void>;
-  /** Starts a round at `start` when the site has none going. A round going is left as it is. */
-  beginRound(scope: KnowledgeScope, sourceId: string, start: RoundAddress): Promise<void>;
+  /** Starts a round at `start` when the site has none going; a round going is left as it is. Says whether it started one. */
+  beginRound(scope: KnowledgeScope, sourceId: string, start: RoundAddress): Promise<boolean>;
   /**
-   * The next address of the round to read, or null when none is left. The kinds of page take turns (the first of each,
+   * The next page of the round to read (the files have their own lane), or null when none is left. The kinds of page take turns (the first of each,
    * then the second of each...), so that an endless kind cannot hold back the others; a kind whose last `idlePages` pages
    * that were read all brought nothing new is left out.
    */
   nextAddress(scope: KnowledgeScope, sourceId: string, idlePages: number): Promise<RoundAddress | null>;
+  /** The address of the oldest file of the round that was not read yet, or null when none is left. Files are queued with `siteFileGroup`. */
+  nextFile(scope: KnowledgeScope, sourceId: string): Promise<string | null>;
+  /**
+   * When the round has read `max` files, the files of it that are left are not read: they are marked read and there, so
+   * that what they said before keeps answering. Says how many; zero while fewer than `max` were read.
+   */
+  skipFiles(scope: KnowledgeScope, sourceId: string, max: number): Promise<number>;
   /**
    * Adds the addresses found to the round, those already in it excepted, while the round holds no more than `roundMax`.
    * Says how many were left out for that.

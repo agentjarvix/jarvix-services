@@ -11,6 +11,15 @@ const indexNames: ReadonlySet<string> = new Set([
 const notPages =
   /\.(?:jpe?g|png|gif|webp|svg|ico|bmp|tiff?|pdf|docx?|xlsx?|pptx?|odt|ods|zip|rar|7z|gz|tar|mp3|mp4|m4a|avi|mov|wmv|mkv|wav|css|js|json|xml|rss|atom|md|markdown|txt|csv|woff2?|ttf|eot|exe|dmg|apk|iso)$/iu;
 
+/** The files a site's pages link to that are read as documents of the site; the other kinds in `notPages` are not. */
+const linkedFiles = /\.(?:pdf|docx|xlsx)$/iu;
+
+/**
+ * The group key that the queue of a round gives to a file instead of to a kind of page: not a web address, so that it can
+ * never be one. Rows with it are read by the files' lane, one at a time, and never by the pages' turns.
+ */
+export const siteFileGroup = "file";
+
 /** Names of a query that only ever hold a session, a secret or where a visit came from: they never say which page it is. */
 const droppedNames: ReadonlySet<string> = new Set([
   "phpsessid",
@@ -185,6 +194,25 @@ export function followedAddress(href: string, from: string, scope: SiteScope): s
     return null;
   }
   if (url.origin !== scope.origin || notPages.test(url.pathname)) return null;
+  const kept = requestedAddress(url.toString());
+  if (kept === null) return null;
+  const path = new URL(kept).pathname;
+  return path === scope.startPath || path.startsWith(scope.directory) ? kept : null;
+}
+
+/** The address of a PDF, Word or Excel file that a link names, inside the scope of the site; null for any other link. */
+export function linkedFileAddress(href: string, from: string, scope: SiteScope): string | null
+{
+  let url: URL;
+  try
+  {
+    url = new URL(href, from);
+  }
+  catch
+  {
+    return null;
+  }
+  if (url.origin !== scope.origin || !linkedFiles.test(url.pathname)) return null;
   const kept = requestedAddress(url.toString());
   if (kept === null) return null;
   const path = new URL(kept).pathname;

@@ -28,6 +28,12 @@ export const problemReasons = {
   readingNotSetUp: "PDF reading is not set up in this service",
 } as const;
 
+/** The reason for the files of a site that were not read because a round reads no more than `max` of them: how many were left. */
+export function filesLeftOutReason(max: number, left: number): string
+{
+  return `Files past ${String(max)} in one round were not read: ${String(left)}`;
+}
+
 /** The reason for a kind of page that is not followed any more: this many pages in a row said nothing that the site did not say already. */
 export function groupStoppedReason(group: string, idlePages: number): string
 {
@@ -105,6 +111,7 @@ const starts: readonly CodeOfStart[] = [
   { start: "The Web Browser ", code: "OTHER" },
   { start: "Stopped following ", code: "GROUP_LEFT" },
   { start: "Addresses past ", code: "ROUND_FULL" },
+  { start: "Files past ", code: "ROUND_FULL" },
 ];
 
 /** The code of a reason, or null for one that was given none. */

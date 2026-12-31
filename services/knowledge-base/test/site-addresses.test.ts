@@ -3,6 +3,7 @@ import {
   followedAddress,
   groupKeyOf,
   insideScope,
+  linkedFileAddress,
   pageAddress,
   requestedAddress,
   scopeOfStart,
@@ -164,6 +165,38 @@ describe("where the reading of a site may go", () =>
     expect(insideScope("https://www.exemplo.com.br/prefeitura/x", section ?? missing())).toBe(true);
     expect(insideScope("https://www.exemplo.com.br/outra", section ?? missing())).toBe(false);
     expect(insideScope("https://outro.test/prefeitura/x", section ?? missing())).toBe(false);
+  });
+});
+
+describe("the files that a site links to", () =>
+{
+  const section = scopeOfStart("https://www.exemplo.com.br/prefeitura/");
+  const from = "https://www.exemplo.com.br/prefeitura/";
+
+  it("names the PDF, Word and Excel files inside the scope, and no page", () =>
+  {
+    const scope = section ?? missing();
+    expect(linkedFileAddress("leis/lei-10.pdf", from, scope)).toBe(
+      "https://www.exemplo.com.br/prefeitura/leis/lei-10.pdf",
+    );
+    expect(linkedFileAddress("/prefeitura/edital.DOCX#pagina=2", from, scope)).toBe(
+      "https://www.exemplo.com.br/prefeitura/edital.DOCX",
+    );
+    expect(linkedFileAddress("planilha.xlsx?v=3", from, scope)).toBe(
+      "https://www.exemplo.com.br/prefeitura/planilha.xlsx?v=3",
+    );
+    expect(linkedFileAddress("secretarias/saude", from, scope)).toBeNull();
+    expect(followedAddress("leis/lei-10.pdf", from, scope)).toBeNull();
+  });
+
+  it("leaves out the files of another site, of outside the directory, and of the kinds that are not read", () =>
+  {
+    const scope = section ?? missing();
+    expect(linkedFileAddress("https://outro.com.br/a.pdf", from, scope)).toBeNull();
+    expect(linkedFileAddress("/contato/a.pdf", from, scope)).toBeNull();
+    expect(linkedFileAddress("antigo.doc", from, scope)).toBeNull();
+    expect(linkedFileAddress("foto.jpg", from, scope)).toBeNull();
+    expect(linkedFileAddress("mailto:prefeito@exemplo.com.br", from, scope)).toBeNull();
   });
 });
 

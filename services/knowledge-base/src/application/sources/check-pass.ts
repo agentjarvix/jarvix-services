@@ -2,13 +2,16 @@ import type { KnowledgeScope } from "../../domain/repositories/i-knowledge-repos
 import type { ClaimedSource } from "../../domain/repositories/i-knowledge-schedule.ts";
 import { type FileDependencies, type FileLimits, readFileSource } from "./file-reader.ts";
 import { type CrawlDependencies, type CrawlKnowledge, type CrawlLimits, crawlSite } from "./site-crawler.ts";
+import { filesProblemAddress, readSiteFiles } from "./site-files.ts";
 
 /** How a pass takes and reads the sources that are due. */
 export interface CheckPassSettings
 {
-  readonly limits: CrawlLimits;
+  readonly limits: Omit<CrawlLimits, "linkFiles">;
   /** What the reading of a file is bounded by. */
   readonly fileLimits: FileLimits;
+  /** The most files that a round of a site reads: the PDF, Word and Excel files that its pages link to. */
+  readonly siteFilesMax: number;
   /** The most sites one pass takes for one tenant. */
   readonly sourcesPerScope: number;
   /** The most files one pass takes for one tenant: a first load of many PDFs goes little by little. */
@@ -36,6 +39,7 @@ export interface CheckSettingsChoices
   readonly groupIdlePages?: number;
   readonly newTextCharacters?: number;
   readonly fileMaxPages?: number;
+  readonly siteFilesMax?: number;
   readonly filesPerScope?: number;
   readonly filePauseSeconds?: number;
 }
@@ -57,6 +61,7 @@ export function checkSettings(choices: CheckSettingsChoices = {}): CheckPassSett
       newTextCharacters: choices.newTextCharacters ?? 200,
     },
     fileLimits: { maxPages: choices.fileMaxPages ?? 200 },
+    siteFilesMax: choices.siteFilesMax ?? 300,
     sourcesPerScope: choices.sourcesPerScope ?? 3,
     filesPerScope: choices.filesPerScope ?? 1,
     filePauseMs: (choices.filePauseSeconds ?? 10) * 1000,
@@ -112,6 +117,11 @@ export async function checkDueSources(
 ): Promise<CheckPassResult>
 {
   const counters: PassCounters = { sources: 0, files: 0, pages: 0, changed: 0, removed: 0, failed: 0 };
+  // The files that a site links to are read only where Docling is set up and a round may read some.
+  const crawlLimits: CrawlLimits = {
+    ...settings.limits,
+    linkFiles: files.convert !== null && settings.siteFilesMax > 0,
+  };
 
   const readSite = async (scope: KnowledgeScope, source: ClaimedSource): Promise<void> =>
   {
@@ -119,27 +129,52 @@ export async function checkDueSources(
     const retry = Math.min(source.checkIntervalSeconds, settings.retrySeconds);
     try
     {
-      const outcome = await crawlSite(knowledge, scope, source, settings.limits, dependencies);
+      const started = dependencies.now();
+      const outcome = await crawlSite(knowledge, scope, source, crawlLimits, dependencies);
       counters.pages += outcome.pages;
       counters.changed += outcome.changed;
-      if (outcome.complete && outcome.footerAddress !== null)
+      // The files of the round are read after its pages, and the round is over only when both were: a first load of many
+      // files takes many checks, and the pages that were not seen stop answering only at its end.
+      let filesLeft = false;
+      if (crawlLimits.linkFiles && outcome.complete)
+      {
+        // What was said of the files left out of the last round is over; a round that leaves some out says it again.
+        if (outcome.newRound) await knowledge.resolveProblem(scope, source.id, filesProblemAddress(source));
+        filesLeft = await readSiteFiles(
+          knowledge,
+          scope,
+          source,
+          {
+            max: settings.siteFilesMax,
+            file: settings.fileLimits,
+            pauseMs: settings.limits.pauseMs,
+            conversionPauseMs: settings.filePauseMs,
+            stopAt: started + settings.limits.deadlineMs,
+          },
+          files,
+          dependencies,
+          (error) => failed(scope, "docling-lock", error),
+        );
+      }
+      const over = outcome.complete && !filesLeft;
+      if (over && outcome.footerAddress !== null)
       {
         counters.removed += await knowledge.removeUnseen(
           scope,
           source.id,
-          outcome.seen,
+          await knowledge.seenInRound(scope, source.id),
           outcome.footerAddress,
         );
       }
       // The round is over only when every address was read: its addresses are deleted and the next round starts from the start page.
-      if (outcome.complete) await knowledge.endRound(scope, source.id);
+      if (over) await knowledge.endRound(scope, source.id);
       await knowledge.finishCheck(scope, source.id, {
         heldUntil: source.heldUntil,
         at: new Date(dependencies.now()),
         error: outcome.error,
         dueInSeconds: outcome.startFailed
           ? retry
-          : outcome.resume
+          : outcome.resume || filesLeft
           ? settings.resumeSeconds
           : source.checkIntervalSeconds,
       });

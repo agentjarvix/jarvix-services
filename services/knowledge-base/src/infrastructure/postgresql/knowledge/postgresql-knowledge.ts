@@ -56,6 +56,7 @@ import type {
 } from "../../../domain/repositories/i-knowledge-schedule.ts";
 import { parseDocumentKey, parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
 import { knownProblemCode } from "../../../domain/services/problem-reasons.ts";
+import { siteFileGroup } from "../../../domain/services/site-addresses.ts";
 import type { DB } from "../generated/database.ts";
 import { inScope } from "../tenant-transaction.ts";
 
@@ -973,6 +974,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         )
           .innerJoin("documentOriginal", "documentOriginal.versionId", "documentVersion.id")
           .select("documentOriginal.contentType").whereRef("document.sourceId", "=", "source.id")
+          .where("source.kind", "=", "FILE")
           .where("document.removedAt", "is", null).where("documentVersion.closedAt", "is", null).limit(1)
           .as("contentType")
       ).select((select) =>
@@ -999,12 +1001,13 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         ).as("scanned")
       ).orderBy("createdAt").orderBy("id").execute();
       const rounds = await sql<RoundCountRow>`
-        SELECT source_id, count(read_at) AS read, count(*) AS found FROM site_address GROUP BY source_id`
+        SELECT source_id, count(read_at) AS read, count(*) AS found FROM site_address
+        WHERE group_key <> ${siteFileGroup} GROUP BY source_id`
         .execute(transaction);
       const roundOf = new Map(rounds.rows.map((round) => [round.sourceId, round]));
       const left = await sql<LeftOutRow>`
         SELECT source_id, address, reason FROM source_problem
-        WHERE resolved_at IS NULL AND (reason LIKE 'Stopped following %' OR reason LIKE 'Addresses past %')
+        WHERE resolved_at IS NULL AND (reason LIKE 'Stopped following %' OR reason LIKE 'Addresses past %' OR reason LIKE 'Files past %')
         ORDER BY created_at, address`.execute(transaction);
       const notes = await sql<NoteRow>`
         SELECT s.id AS source_id, p.text, s.replaces_key, s.replaces_version, ${replacedState} AS replaced_state
@@ -1491,16 +1494,47 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
-  public beginRound(scope: KnowledgeScope, sourceId: string, start: RoundAddress): Promise<void>
+  public beginRound(scope: KnowledgeScope, sourceId: string, start: RoundAddress): Promise<boolean>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      await sql`
+      const started = await sql<CountRow>`
         INSERT INTO site_address (source_id, address, group_key, depth)
         SELECT ${sourceId}::uuid, ${start.address}, ${start.groupKey}, ${start.depth}
-        WHERE NOT EXISTS (SELECT 1 FROM site_address WHERE source_id = ${sourceId}::uuid)`.execute(
-        transaction,
-      );
+        WHERE NOT EXISTS (SELECT 1 FROM site_address WHERE source_id = ${sourceId}::uuid)
+        RETURNING 1 AS count`.execute(transaction);
+      return started.rows.length > 0;
+    });
+  }
+
+  public nextFile(scope: KnowledgeScope, sourceId: string): Promise<string | null>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const next = await sql<AddressRow>`
+        SELECT address FROM site_address
+        WHERE source_id = ${sourceId}::uuid AND group_key = ${siteFileGroup} AND read_at IS NULL
+        ORDER BY found_seq LIMIT 1`.execute(transaction);
+      return next.rows[0]?.address ?? null;
+    });
+  }
+
+  public skipFiles(scope: KnowledgeScope, sourceId: string, max: number): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const skipped = await sql<CountRow>`
+        WITH done AS (
+          SELECT count(*) AS read FROM site_address
+          WHERE source_id = ${sourceId}::uuid AND group_key = ${siteFileGroup} AND read_at IS NOT NULL
+        ), left_out AS (
+          UPDATE site_address SET read_at = now(), seen = true
+          WHERE source_id = ${sourceId}::uuid AND group_key = ${siteFileGroup} AND read_at IS NULL
+            AND (SELECT read FROM done) >= ${max}
+          RETURNING 1
+        )
+        SELECT count(*) AS count FROM left_out`.execute(transaction);
+      return Number(skipped.rows[0]?.count ?? 0);
     });
   }
 
@@ -1524,7 +1558,8 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           SELECT address, group_key, depth, found_seq, read_at,
             row_number() OVER (PARTITION BY group_key ORDER BY depth, found_seq) AS turn
           FROM site_address
-          WHERE source_id = ${sourceId}::uuid AND group_key NOT IN (SELECT group_key FROM idle)
+          WHERE source_id = ${sourceId}::uuid AND group_key <> ${siteFileGroup}
+            AND group_key NOT IN (SELECT group_key FROM idle)
         ) AS ordered
         WHERE read_at IS NULL
         ORDER BY turn, depth, found_seq
@@ -1957,6 +1992,11 @@ interface LeftOutRow
   readonly sourceId: string;
   readonly address: string;
   readonly reason: string;
+}
+
+interface CountRow
+{
+  readonly count: string;
 }
 
 interface IdleRow

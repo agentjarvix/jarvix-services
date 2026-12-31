@@ -69,6 +69,8 @@ export interface FileOutcome
   readonly retrySoon: boolean;
   readonly changed: number;
   readonly problems: number;
+  /** The site says the file is not there any more. */
+  readonly gone?: true;
 }
 
 /** A PDF says so in its first bytes; a site that answers HTML at the address of a PDF does not. */
@@ -131,6 +133,13 @@ function hashOfPassages(passages: readonly PassageToSave[]): string
   return hash.digest("hex");
 }
 
+/** Where a file is read: as a source of its own, or as one of the files that a site links to. */
+export interface FileReading
+{
+  /** A file of a site: when its address is gone, only it stops answering, and never the rest of the site. */
+  readonly inSite?: boolean;
+}
+
 /**
  * Reads one file source: fetches the file as a site's page is fetched, keeps its bytes, has Docling turn it into text,
  * and saves the text as a new version only when it changed. A file whose bytes are the same as the one kept is not
@@ -144,6 +153,7 @@ export async function readFileSource(
   source: ClaimedSource,
   limits: FileLimits,
   dependencies: FileDependencies,
+  reading: FileReading = {},
 ): Promise<FileOutcome>
 {
   let problems = 0;
@@ -177,9 +187,10 @@ export async function readFileSource(
     }
     if (isGone(error))
     {
-      // The site says the file is gone: it stops answering, as a page that is gone does.
-      await knowledge.removeUnseen(scope, source.id, [], "");
-      return problem(problemReasons.fileGone);
+      // The site says the file is gone: it stops answering, as a page that is gone does. A file of a site is only not
+      // seen, and stops answering when its round ends.
+      if (reading.inSite !== true) await knowledge.removeUnseen(scope, source.id, [], "");
+      return { ...(await problem(problemReasons.fileGone)), gone: true };
     }
     return { ...(await problem(fetchReason(error))), retrySoon: true };
   }

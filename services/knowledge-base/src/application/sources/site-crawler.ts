@@ -18,8 +18,10 @@ import {
   followedAddress,
   groupKeyOf,
   insideScope,
+  linkedFileAddress,
   requestedAddress,
   scopeOfStart,
+  siteFileGroup,
   type SiteScope,
 } from "../../domain/services/site-addresses.ts";
 import { BrowserNotAvailableError } from "../../infrastructure/web/browser-page-fetch.ts";
@@ -46,6 +48,8 @@ export interface CrawlLimits
   readonly groupIdlePages: number;
   /** A page brings new text when at least this many characters of it are said by no other page of the site. */
   readonly newTextCharacters: number;
+  /** The PDF, Word and Excel files that the pages link to are queued, to be read by the files' lane; false when files are not read at all. */
+  readonly linkFiles: boolean;
 }
 
 /** What a check does with the world: the web, the clock and waiting; a test gives its own. */
@@ -73,8 +77,8 @@ export interface CrawlOutcome
   readonly error: string | null;
   /** The start page could not be read at all, so trying again soon is worth it. */
   readonly startFailed: boolean;
-  /** The addresses of the pages that are still there, read or not. */
-  readonly seen: readonly string[];
+  /** This check began a round: what was said of a limit of the last one is over. */
+  readonly newRound: boolean;
   readonly pages: number;
   readonly changed: number;
   readonly problems: number;
@@ -175,7 +179,7 @@ export async function crawlSite(
       resume: false,
       error: reason,
       startFailed: true,
-      seen: [],
+      newRound: false,
       pages: 0,
       changed: 0,
       problems,
@@ -192,7 +196,7 @@ export async function crawlSite(
       resume: false,
       error: reason,
       startFailed: true,
-      seen: [],
+      newRound: false,
       pages: 0,
       changed: 0,
       problems,
@@ -203,7 +207,7 @@ export async function crawlSite(
   const footerAddress = `${siteScope.origin}#footer`;
   // Where the reading has come to is kept between checks: a site bigger than one check is read to its end over several,
   // and what was read stays read until the round ends.
-  await knowledge.beginRound(scope, source.id, {
+  const newRound = await knowledge.beginRound(scope, source.id, {
     address: startAddress,
     groupKey: groupKeyOf(startAddress),
     depth: 0,
@@ -345,7 +349,13 @@ export async function crawlSite(
       for (const href of read.hrefs)
       {
         const next = followedAddress(href, result.finalUrl, siteScope);
-        if (next !== null) found.push({ address: next, groupKey: groupKeyOf(next), depth: row.depth + 1 });
+        if (next !== null)
+        {
+          found.push({ address: next, groupKey: groupKeyOf(next), depth: row.depth + 1 });
+          continue;
+        }
+        const file = limits.linkFiles ? linkedFileAddress(href, result.finalUrl, siteScope) : null;
+        if (file !== null) found.push({ address: file, groupKey: siteFileGroup, depth: row.depth + 1 });
       }
       const refused = await knowledge.queueAddresses(scope, source.id, found, limits.roundMax);
       if (refused > 0 && !roundFull)
@@ -367,13 +377,12 @@ export async function crawlSite(
     await knowledge.markRead(scope, source.id, address, seen, broughtNew);
     if (!broughtNew) await stopIdleGroup(row.groupKey);
   }
-  const everSeen = complete ? await knowledge.seenInRound(scope, source.id) : [];
   return {
     complete,
     resume,
     error,
     startFailed: false,
-    seen: everSeen,
+    newRound,
     pages,
     changed,
     problems,
