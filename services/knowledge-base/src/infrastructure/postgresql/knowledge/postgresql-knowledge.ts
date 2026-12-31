@@ -19,6 +19,7 @@ import { PassageNotInVersionError } from "../../../domain/exceptions/passage-not
 import { SiteNotKeptError } from "../../../domain/exceptions/site-not-kept-error.ts";
 import { SiteTakenError } from "../../../domain/exceptions/site-taken-error.ts";
 import { SourceNeedsAgentsError } from "../../../domain/exceptions/source-needs-agents-error.ts";
+import { SourceNotReadHereError } from "../../../domain/exceptions/source-not-read-here-error.ts";
 import type {
   AddedUpload,
   DecidedVersion,
@@ -699,6 +700,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       const existing = await transaction.selectFrom("source").select([
+        "kind",
         "address",
         "language",
         "removedAt",
@@ -706,7 +708,11 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       ])
         .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
         .where("id", "=", site.siteId).forUpdate().executeTakeFirst();
-      if (existing !== undefined && existing.siteHasSignIn === null) throw new SiteTakenError("id");
+      const takesOver = existing !== undefined && existing.siteHasSignIn === null;
+      if (takesOver && (existing.kind !== "SITE" || existing.removedAt !== null))
+      {
+        throw new SiteTakenError("id");
+      }
       const holder = await transaction.selectFrom("source").select(["id", "removedAt"])
         .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
         .where("kind", "=", "SITE").where("address", "=", site.address).where("id", "!=", site.siteId)
@@ -739,7 +745,15 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       await transaction.updateTable("source").set({
         ...given,
         removedAt: null,
+        ...(takesOver ? { nextCheckAt: null, lastError: null } : {}),
       }).where("id", "=", site.siteId).execute();
+      if (takesOver)
+      {
+        // Nobody reads the site here any more, so nobody would ever say that they are over.
+        await transaction.updateTable("sourceProblem").set({ resolvedAt: sql`now()` })
+          .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+          .where("sourceId", "=", site.siteId).where("resolvedAt", "is", null).execute();
+      }
       if (comesBack || site.agentIds !== undefined)
       {
         await giveAgents(transaction, scope, site.siteId, agents);
@@ -804,7 +818,15 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
 
   public saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>
   {
-    return inScope(this.database, scope, (transaction) => insertVersion(transaction, version));
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const held = await transaction.selectFrom("source").select("id")
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+        .where("id", "=", version.sourceId).where("removedAt", "is", null).where("siteHasSignIn", "is", null)
+        .forUpdate().executeTakeFirst();
+      if (held === undefined) throw new SourceNotReadHereError();
+      return insertVersion(transaction, version);
+    });
   }
 
   public saveFile(scope: KnowledgeScope, heldUntil: Date, version: VersionToSave): Promise<boolean>
@@ -1325,6 +1347,10 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
         .executeTakeFirst();
       if (open.numUpdatedRows > 0n) return;
+      const ofPlatform = await transaction.selectFrom("source").select("id")
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+        .where("id", "=", sourceId).where("siteHasSignIn", "is not", null).executeTakeFirst();
+      if (ofPlatform !== undefined) return;
       await transaction.insertInto("sourceProblem").values({ sourceId, address, reason }).execute();
     });
   }
@@ -1392,11 +1418,14 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
+      // A site that becomes the platform's waits for this, or is one already: its pages are not of this check any more.
+      await transaction.selectFrom("source").select("id").where("id", "=", sourceId).forUpdate().execute();
       // A document holds no tenant, so the source it belongs to is asked for in this tenant's name.
       const gone = await transaction.updateTable("document").set({ removedAt: sql`now()` })
         .where("sourceId", "=", sourceId).where("removedAt", "is", null)
         .where(sql<boolean>`EXISTS (SELECT 1 FROM source WHERE source.id = document.source_id
-          AND source.platform_id = ${scope.platformId} AND source.tenant_id = ${scope.tenantId})`)
+          AND source.platform_id = ${scope.platformId} AND source.tenant_id = ${scope.tenantId}
+          AND source.site_has_sign_in IS NULL)`)
         .where("address", "<>", keep)
         .where("address", "not in", seen.length === 0 ? [keep] : seen)
         .executeTakeFirst();

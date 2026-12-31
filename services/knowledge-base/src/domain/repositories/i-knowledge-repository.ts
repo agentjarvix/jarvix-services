@@ -317,7 +317,10 @@ export interface IKnowledgeRepository
    * Keeps a site that the platform reads, under the platform's id. Again for the same id, it changes the address, the
    * language and whether there is a sign-in, and brings back a site that was removed with nothing of what it said. With
    * an address of another origin, the pages of the old one stop answering.
-   * Throws SiteTakenError when another source in use has the address, or the id.
+   * With the id of a site that is read here, the platform takes it over: it is not read here any more, and what it says,
+   * its corrections and, unless they are given, its agents stay.
+   * Throws SiteTakenError when another source in use has the address, or when the id is of a file, a note, or a site that
+   * was read here and removed.
    */
   keepSite(scope: KnowledgeScope, site: SiteToKeep): Promise<void>;
   /**
@@ -404,7 +407,8 @@ export interface IKnowledgeRepository
   /**
    * Keeps a reading as the version in force, closing the one it replaces. One that waits leaves the version in force as
    * it is. Either way it takes the place of the one that waited before, which never answered. A text of the document that
-   * a person refused is not kept again.
+   * a person refused is not kept again. Throws SourceNotReadHereError for a source that was removed or that the platform
+   * reads.
    */
   saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>;
 }

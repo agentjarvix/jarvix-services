@@ -362,7 +362,7 @@ export function registerKnowledgeManagementTools(
 {
   server.registerTool("add_source", {
     description:
-      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent. With siteId and hasSignIn, it is a site that the platform reads: it is not read here, and calling again for the same siteId changes the address, the language, hasSignIn and, when agentIds is given, its agents; with an address of another origin, the pages of the old one stop answering. It is refused when another source in use has the address.",
+      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent. With siteId and hasSignIn, it is a site that the platform reads: it is not read here, and calling again for the same siteId changes the address, the language, hasSignIn and, when agentIds is given, its agents; with an address of another origin, the pages of the old one stop answering. With the id of a site that is read here as siteId, the platform takes it over: it is not read here any more, and what it says, its corrections and its agents stay. It is refused when another source in use has the address.",
     inputSchema: AddSourceInputSchema,
     outputSchema: SourceIdOutputSchema,
   }, (input) =>

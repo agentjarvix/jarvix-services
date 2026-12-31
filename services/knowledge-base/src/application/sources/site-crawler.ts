@@ -1,4 +1,5 @@
 import type { SourceLanguage } from "../../domain/entities/passage.ts";
+import { SourceNotReadHereError } from "../../domain/exceptions/source-not-read-here-error.ts";
 import type {
   IKnowledgeRepository,
   KnowledgeScope,
@@ -303,6 +304,12 @@ export async function crawlSite(
     }
     catch (failure)
     {
+      if (failure instanceof SourceNotReadHereError)
+      {
+        // Removed, or read by the platform from now on: the rest is not of this check any more.
+        complete = false;
+        break;
+      }
       await problem(kept, failureReason(failure));
     }
   }

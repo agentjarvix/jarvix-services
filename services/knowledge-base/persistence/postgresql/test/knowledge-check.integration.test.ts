@@ -1664,3 +1664,36 @@ it("uses the drawn text of a page that is short by itself, but marks the site on
   const hits = await store.search(scope, "aceitamos cookies", 3);
   expect(hits[0]?.address).toBe(home);
 });
+
+it.each(["saved", "failed"])(
+  "keeps nothing of a check that the platform's site overtook, when its next page is %s",
+  async (what) =>
+  {
+    const scope = scopeOf();
+    const siteId = await siteOf(scope);
+    const web = new FakeWeb();
+    web.pages.set(home, page("Início", "Bem-vindo ao museu dos trens.", ["/bilhetes"]));
+    web.pages.set(`${home}bilhetes`, page("Bilhetes", "O bilhete custa dez reais.", []));
+    await pass(web);
+    // The next check finds other words, or no page, and the site changes hands before it can say so.
+    if (what === "saved")
+    {
+      web.pages.set(`${home}bilhetes`, page("Bilhetes", "O bilhete custa vinte reais.", []));
+    }
+    if (what === "failed") web.pages.set(`${home}bilhetes`, { fails: "getaddrinfo ENOTFOUND" });
+    const lastPage = `${home}bilhetes`;
+    web.onFetch = async (address) =>
+    {
+      if (address !== lastPage) return;
+      await store.keepSite(scope, { siteId, address: home, language: "portuguese", hasSignIn: false });
+    };
+    expect(await store.checkNow(scope, siteId)).toBe(true);
+    web.time += 1000;
+    await pass(web);
+    expect(web.fetched.filter((address) => address === lastPage)).toHaveLength(2);
+    const found = (await store.search(scope, "bilhete custa reais", 5)).map(({ text }) => text).join();
+    expect(found).toContain("dez reais");
+    expect(await store.listProblems(scope)).toEqual([]);
+    expect(await store.listSources(scope)).toMatchObject([{ nextCheckAt: null, lastError: null }]);
+  },
+);

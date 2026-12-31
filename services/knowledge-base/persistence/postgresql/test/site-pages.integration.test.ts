@@ -225,6 +225,9 @@ it("takes pages only for a site of the platform that is there, of the same tenan
     language: "portuguese",
   });
   await expect(keep(scope, read, eight)).rejects.toThrow(SiteNotKeptError);
+  const note = await store.addNote(scope, { text: nine, language: "portuguese" });
+  await expect(store.keepSite(scope, siteWith({ siteId: note }))).rejects.toThrow(SiteTakenError);
+  await store.removeSource(scope, read);
   await expect(store.keepSite(scope, siteWith({ siteId: read }))).rejects.toThrow(SiteTakenError);
   await store.removeSource(scope, site.siteId);
   await expect(keep(scope, site.siteId, eight)).rejects.toThrow(SiteNotKeptError);
@@ -424,4 +427,40 @@ it("refuses in the table what would be off in two ways, or an id that is missing
     /source_except_agent_ids_check/u,
   );
   await expect(set("agent_ids = ARRAY[NULL]::text[]")).rejects.toThrow(/source_agent_ids_check/u);
+});
+
+it("takes over a site that was read here: what it says, its corrections and its agents stay, and it is not read here again", async () =>
+{
+  const scope = newScope();
+  const address = "https://sistema.exemplo.test/";
+  const siteId = await store.addSource(scope, {
+    kind: "SITE",
+    address,
+    language: "portuguese",
+    agentIds: ["agent-a"],
+  });
+  await store.saveVersion(scope, {
+    ...sitePage({ url, title: "Aluno", text: eight }),
+    sourceId: siteId,
+  });
+  const key = (await store.search(scope, "secretaria abre", 10))[0]?.key ?? "";
+  await store.addNote(scope, { text: nine, language: "portuguese", replaces: { key, version: 1 } });
+  await store.recordProblem(scope, siteId, address, "made up");
+  await store.keepSite(scope, { siteId, address, language: "portuguese", hasSignIn: true });
+  expect(await foundBy(scope, "agent-a")).toEqual([nine, eight]);
+  expect(await foundBy(scope, "agent-b")).toEqual([]);
+  expect((await store.listSources(scope)).find(({ id }) => id === siteId)).toMatchObject({
+    agentIds: ["agent-a"],
+    nextCheckAt: null,
+    lastError: null,
+  });
+  expect(await store.listProblems(scope)).toEqual([]);
+  const later = new Date(Date.now() + 400 * 24 * 60 * 60 * 1000);
+  expect(await store.claimDue(scope, later, 10, 60)).toEqual([]);
+  // A check that was already ending does not take its pages away.
+  expect(await store.removeUnseen(scope, siteId, [], "")).toBe(0);
+  expect(await foundBy(scope, "agent-a")).toEqual([nine, eight]);
+  // Now it is a site of the platform: what is read behind the sign-in waits, and the old reading answers meanwhile.
+  expect((await keep(scope, siteId, "A secretaria fechou.")).state).toBe("WAITS");
+  expect(await foundBy(scope, "agent-a")).toEqual([nine, eight]);
 });
