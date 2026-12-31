@@ -42,6 +42,7 @@ const ReminderSchema = z.object({
   recurrence: z.object({ frequency: z.string() }).optional(),
   dailySummary: z.boolean().optional(),
   assigneeId: z.string().optional(),
+  alertsInPrivate: z.boolean().optional(),
   caseId: z.string().optional(),
   completedAt: z.string().optional(),
 });
@@ -523,7 +524,7 @@ it("assigns a group's Reminder only to a member of that group, and a personal on
     .toMatchObject({ saved: false });
 });
 
-it("notifies a new assignee other than the speaker once, and nobody when the assignee is the speaker or unchanged (REM-026)", async () =>
+it("notifies a new assignee other than the speaker once when assigned outside the group, and nobody in the group's own conversation or when the assignee is the speaker or unchanged (REM-026)", async () =>
 {
   const tenant = `t-${randomUUID()}`;
   const group: Caller = {
@@ -535,12 +536,26 @@ it("notifies a new assignee other than the speaker once, and nobody when the ass
       "x-jarvix-group-members": "person-1,person-2",
     },
   };
-  const own = await save(group, { title: "Minha", assigneeId: "person-1" });
+  const inGroup = await save(group, { title: "Dito no grupo", assigneeId: "person-2" });
+  expect(inGroup.reminder).toMatchObject({ assigneeId: "person-2" });
+  expect(inGroup.notified).toBeUndefined();
+  expect(harness.store.assigned).not.toContain(inGroup.reminder?.id);
+  const alone: Caller = {
+    access: "access-of-app-a",
+    headers: {
+      "x-jarvix-tenant": tenant,
+      "x-jarvix-person": "person-1",
+      "x-jarvix-person-groups": "group-1",
+    },
+  };
+  const onList = (input: Record<string, unknown>) =>
+    call(alone, "save_reminder", { listId: inGroup.reminder?.listId, ...input }, SavedSchema);
+  const own = await onList({ title: "Minha", assigneeId: "person-1" });
   expect(own.notified).toBeUndefined();
-  const given = await save(group, { title: "Da Ana", assigneeId: "person-2" });
+  const given = await onList({ title: "Da Ana", assigneeId: "person-2" });
   expect(given.notified).toBe(true);
   const edited = await call(
-    group,
+    alone,
     "save_reminder",
     { reminderId: given.reminder?.id, notes: "mais" },
     SavedSchema,
@@ -640,4 +655,35 @@ it("counts today and a past alert in the zone of the person who speaks, not the 
   expect(await save(inSaoPaulo, alert)).toMatchObject({ saved: true });
   const inAuckland = person({ "x-jarvix-time-zone": "Pacific/Auckland" });
   expect(await save(inAuckland, alert)).toMatchObject({ saved: false, reason: "NOT_IN_THE_FUTURE" });
+});
+
+it("changes where a group's Reminder is reminded, in both directions, and refuses to send it to someone other than who asks", async () =>
+{
+  const tenant = `t-${randomUUID()}`;
+  const member = (id: string): Caller => ({
+    access: "access-of-app-a",
+    headers: {
+      "x-jarvix-tenant": tenant,
+      "x-jarvix-person": id,
+      "x-jarvix-group": "group-1",
+      "x-jarvix-group-members": "person-1,person-2",
+    },
+  });
+  const { reminder } = await save(member("person-1"), { title: "Reunião" });
+  expect(reminder?.alertsInPrivate).toBeUndefined();
+  const change = (id: string, input: Record<string, unknown>) =>
+    call(member(id), "save_reminder", { reminderId: reminder?.id, ...input }, SavedSchema);
+  // With no assignee it would reach its creator, not the one who asks.
+  const refused = await change("person-2", { alertsInPrivate: true });
+  expect(refused).toMatchObject({ saved: false });
+  expect(refused.refused).toContain("assign it to them");
+  expect((await change("person-1", { alertsInPrivate: true })).reminder?.alertsInPrivate).toBe(true);
+  // An edit that does not name the place keeps it, whoever makes it.
+  expect((await change("person-2", { notes: "sala 2" })).reminder?.alertsInPrivate).toBe(true);
+  expect((await change("person-2", { alertsInPrivate: false })).reminder?.alertsInPrivate).toBeUndefined();
+  expect((await change("person-2", { alertsInPrivate: true, assigneeId: "person-2" })).reminder)
+    .toMatchObject({ alertsInPrivate: true, assigneeId: "person-2" });
+  // It means nothing on a person's list.
+  expect((await save(person(), { title: "Pessoal", alertsInPrivate: true })).reminder?.alertsInPrivate)
+    .toBeUndefined();
 });

@@ -4,9 +4,9 @@ import { z } from "zod";
 import { ApplicationIdSchema } from "../../domain/services/reminder/application-id.ts";
 
 /**
- * A reminder's alert has come for one recipient, or for a Group when `recipientId` is null: an unassigned Reminder of a
- * Group has one alert, which the application tells in the Group. The key tells the application it is the same
- * alert if it repeats.
+ * A reminder's alert has come for one recipient, or for a Group when `recipientId` is null: a Reminder of a Group has one
+ * alert, which the application tells in the Group, naming its assignee when it has one. The key tells the application
+ * it is the same alert if it repeats.
  */
 export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
   event: z.literal("reminder.due"),
@@ -59,6 +59,11 @@ export const ReminderAssignedEventSchema = EventEnvelopeSchema.extend({
     listName: z.string().min(1),
     dueDate: z.iso.date().nullable(),
     idempotencyKey: z.string().min(1),
+    // A notice kept before these were told has none of them.
+    /** The Group that owns the Reminder's list. */
+    groupId: ApplicationIdSchema.nullable().optional(),
+    /** Whether the Reminder's alerts go in private to the assignee, and not in the Group. */
+    alertsInPrivate: z.boolean().optional(),
   }),
 });
 

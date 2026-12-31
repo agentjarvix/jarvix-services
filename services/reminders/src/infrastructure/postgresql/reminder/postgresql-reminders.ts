@@ -40,6 +40,7 @@ interface ReminderEntryRow
   readonly alerts: unknown;
   readonly recurrence: unknown;
   readonly dailySummary: boolean;
+  readonly alertsInPrivate: boolean | null;
   readonly assigneeId: string | null;
   readonly recipient: unknown;
   readonly caseId: string | null;
@@ -202,6 +203,7 @@ function reminderEntry(row: ReminderEntryRow): ReminderEntry
       recurrence: row.recurrence,
       dailySummary: row.dailySummary,
       assigneeId: row.assigneeId,
+      alertsInPrivate: row.alertsInPrivate === true,
       recipient: row.recipient,
       caseId: row.caseId,
       caseOpen: row.caseOpen,
@@ -295,6 +297,8 @@ export class PostgreSqlReminders implements IReminderRepository
         tags: [...changes.tags],
         alerts: JSON.stringify(changes.alerts),
         recurrence: changes.recurrence === null ? null : JSON.stringify(changes.recurrence),
+        // Null, never false, where they go to the owner of the list.
+        alertsInPrivate: changes.alertsInPrivate ? true : null,
         recipient: changes.recipient === null ? null : JSON.stringify(changes.recipient),
       };
       await transaction.insertInto("reminder").values({
@@ -507,7 +511,8 @@ export class PostgreSqlReminders implements IReminderRepository
             JOIN reminder_list list ON list.id = reminder.list_id
             WHERE list.owner_kind = 'GROUP' AND list.owner_id = ${facts.groupId}
               AND reminder.completed_at IS NULL AND jsonb_array_length(reminder.alerts) > 0
-              AND (reminder.assignee_id IS NOT NULL OR reminder.recipient IS NOT NULL OR reminder.daily_summary)`
+              AND (reminder.assignee_id IS NOT NULL OR reminder.recipient IS NOT NULL OR reminder.daily_summary
+                OR reminder.alerts_in_private)`
             .execute(
               transaction,
             );
@@ -827,6 +832,7 @@ export class PostgreSqlReminders implements IReminderRepository
         "reminder.recurrence",
         "reminder.dailySummary",
         "reminder.assigneeId",
+        "reminder.alertsInPrivate",
         "reminder.recipient",
         "reminder.caseId",
         "reminder.caseOpen",

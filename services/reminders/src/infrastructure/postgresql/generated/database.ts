@@ -25,6 +25,7 @@ export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface Reminder {
   alerts: Generated<Json>;
+  alertsInPrivate: boolean | null;
   applicationId: Generated<string>;
   assigneeId: string | null;
   caseId: string | null;

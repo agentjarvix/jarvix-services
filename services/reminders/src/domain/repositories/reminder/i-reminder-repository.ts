@@ -18,8 +18,7 @@ export interface ReminderOwner
 /**
  * Whom an alert may reach and in which time zone, as the application says it: the owner of a list, and who receives its
  * alerts. For a person's list that is the owner itself. For a group's it is the group, with the zone that counts where
- * that of the Reminder's creator is not kept, and each member, for a Reminder assigned to them or that they wrote to
- * someone outside.
+ * that of the Reminder's creator is not kept, and each member, for an alert that reaches one of them in private.
  */
 export interface ReminderRecipient
 {

@@ -147,7 +147,10 @@ export const SaveReminderInputSchema = z.strictObject({
     "true for the person's requested summary of each day's Reminders: a DAILY Reminder alerting at the requested time.",
   ),
   assigneeId: z.string().min(1).max(200).nullable().optional().describe(
-    "The id of the member of the list's group the Reminder is assigned to, whom alone its alerts then reach; null keeps its assignee.",
+    "The id of the member of the list's group the Reminder is assigned to, whom its alert in the group then names; null keeps its assignee.",
+  ),
+  alertsInPrivate: z.boolean().nullable().optional().describe(
+    "Only for a Reminder on a group's list, and only when someone asks to change where it is reminded: true for \"manda no meu privado\", so its alerts go in private to its assignee, or to who created it when it has none; false for \"manda no grupo\", so they go in the group again. Null keeps it as it is; a new one is reminded in the group.",
   ),
   recipient: ReminderRecipientInputSchema.nullable().optional().describe(
     "Whom Jarvix writes to at the Reminder's alert when it is not the person or their group; null when the Reminder is for the person or their group.",
@@ -342,6 +345,8 @@ const ModelReminderSchema = z.strictObject({
   }).optional(),
   dailySummary: z.literal(true).optional(),
   assigneeId: z.string().optional(),
+  /** Whether a group's Reminder is reminded in private, and not in the group. */
+  alertsInPrivate: z.literal(true).optional(),
   caseId: z.uuid().optional(),
   /** What the Runtime keeps to link work to this Reminder: given on an open Reminder, to pass into the work opened for it. */
   workReference: z.string().optional(),
@@ -383,6 +388,7 @@ function modelReminder(entry: ReminderEntry): ModelReminder
     ...(reminder.recurrence === null ? {} : { recurrence: reminder.recurrence }),
     ...(reminder.dailySummary ? { dailySummary: true as const } : {}),
     ...(reminder.assigneeId === null ? {} : { assigneeId: reminder.assigneeId }),
+    ...(reminder.alertsInPrivate ? { alertsInPrivate: true as const } : {}),
     ...(reminder.caseId === null ? {} : { caseId: reminder.caseId }),
     ...(reminder.completedAt === null ? { workReference: `${workReferencePrefix}${reminder.id}` } : {}),
     ...(reminder.caseId !== null && reminder.caseOpen && reminder.completedAt === null
@@ -516,6 +522,8 @@ const unknownReminderRefusal =
   "That id is not a Reminder of this person or group. Call find_reminders and use its id.";
 const assigneeRefusal =
   "Only a member of the Group that owns the list can be assigned, and a personal list has no assignee.";
+const privateAlertsRefusal =
+  "With no assignee, the private alerts of this Reminder would reach only who created it, not the person speaking. Offer to assign it to them, and save it with assigneeId and alertsInPrivate together once they agree.";
 const unknownListRefusal = "That id is not a list of this person or group.";
 
 /** Why a call's clear cannot apply, or undefined when it can. */
@@ -546,6 +554,7 @@ function reminderContent(
   previous: Reminder | null,
   title: string,
   parentReminderId: string | null,
+  onGroupList: boolean,
 ): ReminderContent
 {
   const cleared = new Set<ClearableReminderField>(given(input.clear) ?? []);
@@ -572,6 +581,7 @@ function reminderContent(
     recurrence,
     dailySummary: recurrence === null ? false : given(input.dailySummary) ?? previous?.dailySummary ?? false,
     assigneeId: cleared.has("assignee") ? null : given(input.assigneeId) ?? previous?.assigneeId ?? null,
+    alertsInPrivate: onGroupList && (given(input.alertsInPrivate) ?? previous?.alertsInPrivate ?? false),
     recipient: keptRecipient(input.recipient) ?? previous?.recipient ?? null,
     // The work a Reminder is linked to is never the model's to name: only link_work_reminder sets it.
     caseId: previous?.caseId ?? null,
@@ -662,6 +672,8 @@ export function registerReminderTools(
       {
         return { saved: false, refused: assigneeRefusal };
       }
+      const onGroupList = (await reminders.lists(audience.scope, audience.owners))
+        .some((list) => list.id === targetListId && list.ownerKind === "GROUP");
       const clearing = clearRefusal(input, previous?.reminder ?? null);
       if (clearing !== undefined) return { saved: false, refused: clearing };
       const givenAlerts = given(input.alerts)?.map(reminderAlert);
@@ -671,7 +683,15 @@ export function registerReminderTools(
         previous?.reminder ?? null,
         title,
         parentReminderId,
+        onGroupList,
       );
+      if (
+        content.alertsInPrivate && given(input.alertsInPrivate) === true && content.assigneeId === null
+        && previous !== null && previous.reminder.createdById !== audience.actorId
+      )
+      {
+        return { saved: false, refused: privateAlertsRefusal };
+      }
       let candidate: Reminder;
       try
       {
@@ -719,11 +739,12 @@ export function registerReminderTools(
       );
       const entry = await reminders.read(audience.scope, audience.owners, saved.id);
       if (entry === null) throw new Error("The saved Reminder is not available to this caller");
-      // A new assignee other than the speaker is told once: a notice for the application, which tells them in their own
-      // conversation. The service cannot know that conversation, so the application says when it could not.
+      // A new assignee other than the speaker is told once, by a notice for the application. In the conversation of the
+      // group that owns the list there is none: what is answered there already tells the group.
       const newAssignee = saved.assigneeId !== null
         && saved.assigneeId !== (previous?.reminder.assigneeId ?? null)
-        && saved.assigneeId !== audience.actorId;
+        && saved.assigneeId !== audience.actorId
+        && !(audience.owner.kind === "GROUP" && audience.owner.id === entry.list.ownerId);
       return {
         saved: true,
         reminder: modelReminder(entry),

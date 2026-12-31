@@ -110,8 +110,13 @@ export class Reminder implements ReminderState
     recurrence: ReminderRecurrenceSchema.nullable(),
     /** Whether this recurring Reminder is the person's summary of each day's Reminders, sent at its alert. */
     dailySummary: z.boolean(),
-    /** The member of the list's group this Reminder is assigned to, whom alone its alerts reach; null when unassigned. */
+    /** The member of the list's group this Reminder is assigned to, whom its alert in the group names; null when unassigned. */
     assigneeId: ApplicationIdSchema.nullable(),
+    /**
+     * Whether the alerts of a group's Reminder go in private, to its assignee or, with none, to its creator, and not in
+     * the group; false on a person's list, where they always do.
+     */
+    alertsInPrivate: z.boolean(),
     /** Whom Jarvix writes to at the Reminder's time when it is not its own audience; opaque, the caller's JSON; the store bounds it as the SDK's contract bounds opaque JSON. */
     recipient: z.json().nullable(),
     /** The case this Reminder belongs to; opaque, the caller's id. */
@@ -176,6 +181,7 @@ export class Reminder implements ReminderState
   declare readonly recurrence: ReminderState["recurrence"];
   declare readonly dailySummary: ReminderState["dailySummary"];
   declare readonly assigneeId: ReminderState["assigneeId"];
+  declare readonly alertsInPrivate: ReminderState["alertsInPrivate"];
   declare readonly recipient: ReminderState["recipient"];
   declare readonly caseId: ReminderState["caseId"];
   declare readonly caseOpen: ReminderState["caseOpen"];
@@ -239,6 +245,7 @@ export class Reminder implements ReminderState
       ]));
     return other.listId !== this.listId || other.dueDate !== this.dueDate || other.dueTime !== this.dueTime
       || other.completedAt !== this.completedAt || other.assigneeId !== this.assigneeId
+      || other.alertsInPrivate !== this.alertsInPrivate
       || moments(other) !== moments(this);
   }
 
