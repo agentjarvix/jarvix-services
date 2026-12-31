@@ -305,6 +305,41 @@ it("erases the agent: every cashbook goes with its receipt files, and a second e
   expect(await erasure.eraseAgent(scope)).toBe(0);
 });
 
+it("erases the customer: the cashbooks of every agent go with their files, and another customer keeps its own", async () =>
+{
+  const { store, storage, operations, audience, spend, taxi } = await world();
+  const scope = audience.scope;
+  const first = await spend("2026-11-10", 3250, taxi.id, "Táxi");
+  const attached = await operations.attachReceipt(audience, {
+    transactionId: first.id,
+    fileName: "nota.jpg",
+    contentType: "image/jpeg",
+    content: new Uint8Array([1]),
+  });
+  if (!attached.ok) throw new Error(attached.refused);
+  const secondAgent = { ...scope, agentId: "agent-two" };
+  const kept = await store.createCashbook(secondAgent, {
+    ownerKind: "GROUP",
+    ownerId: "family",
+    name: "Outro agente",
+    currency: "BRL",
+  });
+  const otherCustomer = { ...scope, tenantId: "another-customer" };
+  const theirs = await store.createCashbook(otherCustomer, {
+    ownerKind: "GROUP",
+    ownerId: "family",
+    name: "Outro cliente",
+    currency: "BRL",
+  });
+  const erasure = new FinanceErasure(store, storage);
+  expect(await erasure.eraseTenant(scope)).toBe(1);
+  expect(storage.objects.size).toBe(0);
+  expect(await store.getTransaction(scope, first.id)).toBeNull();
+  expect(await store.getCashbook(secondAgent, kept.id)).toBeNull();
+  expect((await store.getCashbook(otherCustomer, theirs.id))?.id).toBe(theirs.id);
+  expect(await erasure.eraseTenant(scope)).toBe(0);
+});
+
 it("deletes the files before the rows: a storage that fails leaves the rows, and the second try leaves nothing", async () =>
 {
   const { store, storage, operations, audience, spend, taxi } = await world();

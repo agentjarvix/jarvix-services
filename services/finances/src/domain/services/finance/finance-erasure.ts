@@ -36,4 +36,16 @@ export class FinanceErasure
     await this.repository.eraseAgent(scope);
     return keys.length;
   }
+
+  /**
+   * Erases everything the customer of the scope kept, whichever agent kept it: the last agent's step, which leaves
+   * nothing behind when an agent was erased before this service could be told. Erasing again changes nothing.
+   */
+  async eraseTenant(scope: FinanceScope): Promise<number>
+  {
+    const keys = await this.repository.receiptKeysOfTenant(scope);
+    await this.storage.delete(keys);
+    await this.repository.eraseTenant(scope);
+    return keys.length;
+  }
 }

@@ -176,4 +176,18 @@ export function registerPlatformFinanceTools(
         receiptsErased: await erasure.eraseAgent(scope),
       })),
   );
+
+  server.registerTool(
+    "erase_tenant",
+    {
+      description:
+        "The last agent of the customer was erased: every cashbook of the customer leaves, whichever agent kept it, with the accounts, transactions and receipts in them. Erasing it again changes nothing.",
+      inputSchema: EraseAgentInputSchema,
+      outputSchema: ErasedOutputSchema,
+    },
+    () =>
+      sized(log, "erase_tenant", async () => ({
+        receiptsErased: await erasure.eraseTenant(scope),
+      })),
+  );
 }

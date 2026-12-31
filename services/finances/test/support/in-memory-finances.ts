@@ -24,6 +24,8 @@ import { opens } from "../../src/domain/services/finance/cashbook-audience.ts";
 
 interface Agent
 {
+  readonly platformId: string;
+  readonly tenantId: string;
   readonly cashbooks: Cashbook[];
   readonly accounts: FinanceAccount[];
   readonly transactions: FinanceTransaction[];
@@ -45,12 +47,22 @@ export class InMemoryFinances implements IFinanceRepository
 {
   private readonly agents = new Map<string, Agent>();
 
+  /** Every agent the store holds under the platform and the customer of the scope. */
+  private agentsOfTenant(scope: FinanceScope): readonly Agent[]
+  {
+    return [...this.agents.values()].filter((agent) =>
+      agent.platformId === scope.platformId && agent.tenantId === scope.tenantId
+    );
+  }
+
   private agent(scope: FinanceScope): Agent
   {
     const key = JSON.stringify([scope.platformId, scope.tenantId, scope.agentId]);
     const found = this.agents.get(key);
     if (found !== undefined) return found;
     const created: Agent = {
+      platformId: scope.platformId,
+      tenantId: scope.tenantId,
       cashbooks: [],
       accounts: [],
       transactions: [],
@@ -369,6 +381,17 @@ export class InMemoryFinances implements IFinanceRepository
   eraseAgent(scope: FinanceScope): Promise<void>
   {
     this.removeCashbooks(this.agent(scope), () => true);
+    return Promise.resolve();
+  }
+
+  receiptKeysOfTenant(scope: FinanceScope): Promise<readonly string[]>
+  {
+    return Promise.resolve(this.agentsOfTenant(scope).flatMap((agent) => this.keysOf(agent, () => true)));
+  }
+
+  eraseTenant(scope: FinanceScope): Promise<void>
+  {
+    for (const agent of this.agentsOfTenant(scope)) this.removeCashbooks(agent, () => true);
     return Promise.resolve();
   }
 

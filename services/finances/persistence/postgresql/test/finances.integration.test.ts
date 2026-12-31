@@ -61,14 +61,15 @@ async function world(
     ownerKind: "PERSON",
     ownerId: personId,
   },
+  at: FinanceScope = scope,
 )
 {
-  const cashbook = await finances.createCashbook(scope, {
+  const cashbook = await finances.createCashbook(at, {
     ...owner,
     name,
     currency: "BRL",
   });
-  const bank = await finances.createAccount(scope, {
+  const bank = await finances.createAccount(at, {
     cashbookId: cashbook.id,
     name: "Banco",
     kind: "MONEY",
@@ -76,7 +77,7 @@ async function world(
     cardClosingDay: null,
     cardDueDay: null,
   });
-  const income = await finances.createAccount(scope, {
+  const income = await finances.createAccount(at, {
     cashbookId: cashbook.id,
     name: "Salário",
     kind: "INCOME",
@@ -84,7 +85,7 @@ async function world(
     cardClosingDay: null,
     cardDueDay: null,
   });
-  const card = await finances.createAccount(scope, {
+  const card = await finances.createAccount(at, {
     cashbookId: cashbook.id,
     name: "Cartão",
     kind: "DEBT",
@@ -457,6 +458,60 @@ it("erases an agent with everything it kept, leaves its neighbours alone, and ch
   expect((await finances.getCashbook(otherCustomer, otherCustomersAgent.id))?.id).toBe(
     otherCustomersAgent.id,
   );
+});
+
+it("erases a customer: every agent's cashbooks go with their receipts, another customer keeps its own, and a second run changes nothing", async () =>
+{
+  // A customer of its own, so that the others in this file keep what they made.
+  const customer: FinanceScope = { ...scope, tenantId: randomUUID() };
+  const customersOther: FinanceScope = { ...customer, agentId: randomUUID() };
+  const neighbour: FinanceScope = { ...scope, tenantId: randomUUID() };
+  const first = await world("Apagar cliente um", { ownerKind: "PERSON", ownerId: "tenant-gone" }, customer);
+  const [spent] = await finances.insertTransactions(customer, [
+    transaction(first.cashbook.id, {
+      status: "RECORDED",
+      fromAccountId: first.bank.id,
+      toAccountId: first.income.id,
+    }),
+  ]);
+  if (spent === undefined) throw new Error("not kept");
+  await finances.addReceipt(customer, {
+    transactionId: spent.id,
+    fileName: "nota.jpg",
+    contentType: "image/jpeg",
+    sizeBytes: 3,
+    storageKey: "app/t/tenant/1",
+    readAmountCents: null,
+    readDate: null,
+    readMerchant: null,
+  });
+  const second = await finances.createCashbook(customersOther, {
+    ownerKind: "PERSON",
+    ownerId: "tenant-gone",
+    name: "Apagar cliente dois",
+    currency: "BRL",
+  });
+  const theirs = await finances.createCashbook(neighbour, {
+    ownerKind: "PERSON",
+    ownerId: "tenant-gone",
+    name: "Cliente vizinho",
+    currency: "BRL",
+  });
+  // The keys come from every agent of the customer and from no other customer.
+  expect(await finances.receiptKeysOfTenant(customersOther)).toEqual(["app/t/tenant/1"]);
+  expect(await finances.receiptKeysOfTenant(neighbour)).toEqual([]);
+  // Asked as one agent, it still reaches the other agent's rows: that is what the last agent's step needs.
+  await finances.eraseTenant(customersOther);
+  expect(await finances.getCashbook(customer, first.cashbook.id)).toBeNull();
+  expect(await finances.getTransaction(customer, spent.id)).toBeNull();
+  expect(await finances.getCashbook(customersOther, second.id)).toBeNull();
+  expect((await finances.getCashbook(neighbour, theirs.id))?.id).toBe(theirs.id);
+  expect(await finances.receiptKeysOfTenant(customer)).toEqual([]);
+  await finances.eraseTenant(customersOther);
+  expect((await finances.getCashbook(neighbour, theirs.id))?.id).toBe(theirs.id);
+  // A call that names no customer reaches nothing.
+  await finances.eraseTenant({ ...neighbour, tenantId: "no-such-customer" });
+  expect((await finances.getCashbook(neighbour, theirs.id))?.id).toBe(theirs.id);
 });
 
 it("gives the runtime login no more than the tables and no way to lift the isolation", async () =>

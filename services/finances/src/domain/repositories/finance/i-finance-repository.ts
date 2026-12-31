@@ -178,4 +178,8 @@ export interface IFinanceRepository
   receiptKeysOfAgent(scope: FinanceScope): Promise<readonly string[]>;
   /** Erases the agent: its cashbooks leave with the accounts, transactions and receipts in them. */
   eraseAgent(scope: FinanceScope): Promise<void>;
+  /** The keys of the receipt files of every agent of the customer of the scope. */
+  receiptKeysOfTenant(scope: FinanceScope): Promise<readonly string[]>;
+  /** Erases the customer: the cashbooks of every one of its agents leave, with everything in them. */
+  eraseTenant(scope: FinanceScope): Promise<void>;
 }

@@ -38,6 +38,7 @@ const platformTools = [
   "erase_agent",
   "erase_group",
   "erase_person",
+  "erase_tenant",
   "refund_transaction",
   "save_agent_account",
   "save_agent_cashbook",
