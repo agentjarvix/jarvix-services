@@ -108,3 +108,30 @@ REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.coding_usage(
   text, timestamp with time zone, timestamp with time zone, timestamp with time zone, uuid, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}.coding_usage(
   text, timestamp with time zone, timestamp with time zone, timestamp with time zone, uuid, integer) TO coding_runtime;
+
+-- Deletes what is kept of the agent that the transaction acts for, and the turn of its tenant when nothing of the tenant
+-- is left. What has not ended stays, because a computer may be running for it, and the answer is then false.
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}.coding_erase_agent()
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  platform text := nullif(current_setting('app.platform_id', true), '');
+  tenant text := nullif(current_setting('app.tenant_id', true), '');
+  agent text := nullif(current_setting('app.agent_id', true), '');
+BEGIN
+  IF platform IS NULL OR tenant IS NULL OR agent IS NULL THEN
+    RAISE EXCEPTION 'The transaction acts for no agent';
+  END IF;
+  DELETE FROM ${flyway:defaultSchema}.coding_request AS request
+    WHERE request.platform_id = platform AND request.tenant_id = tenant AND request.agent_id = agent
+      AND request.state = 'DONE';
+  DELETE FROM ${flyway:defaultSchema}.coding_tenant_turn AS turn
+    WHERE turn.platform_id = platform AND turn.tenant_id = tenant
+      AND NOT EXISTS (SELECT 1 FROM ${flyway:defaultSchema}.coding_request AS request
+        WHERE request.platform_id = platform AND request.tenant_id = tenant);
+  RETURN NOT EXISTS (SELECT 1 FROM ${flyway:defaultSchema}.coding_request AS request
+    WHERE request.platform_id = platform AND request.tenant_id = tenant AND request.agent_id = agent);
+END
+$$;
+REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.coding_erase_agent() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}.coding_erase_agent() TO coding_runtime;

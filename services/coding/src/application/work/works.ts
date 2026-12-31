@@ -2,7 +2,7 @@ import type { WorkRequestState, WorkScope } from "../../domain/entities/line/wor
 import type { IWorkLine, WorkUsage, WorkUsageQuery } from "../../domain/repositories/line/i-work-line.ts";
 import type { IComputers } from "../../domain/repositories/work/i-computers.ts";
 import type { IObjectStorage, StoredObject } from "../../domain/repositories/work/i-object-storage.ts";
-import { personPrefix, workFilePlaces } from "../../domain/services/work-files.ts";
+import { agentPrefix, personPrefix, workFilePlaces } from "../../domain/services/work-files.ts";
 import type { LineSettings } from "../line/line-settings.ts";
 import type { IWorks, WorkToGive } from "./work-contract.ts";
 
@@ -79,6 +79,17 @@ export class Works implements IWorks
       await storage.delete(files.map(({ key }) => key));
       await line.forgetPerson(scope, personId);
     }
+  }
+
+  public async eraseAgent(scope: WorkScope): Promise<void>
+  {
+    const { line, storage } = this.dependencies;
+    // In the order of a person's, and all the computers at once: whoever asks waits for the slowest one only.
+    const ended = await line.endAgent(scope);
+    await Promise.all(ended.map((workId) => this.untilGone(workId)));
+    const files = await storage.list(agentPrefix(scope));
+    await storage.delete(files.map(({ key }) => key));
+    if (!await line.forgetAgent(scope)) throw new Error("The agent was given work while it was being erased");
   }
 
   public usage(query: WorkUsageQuery): Promise<readonly WorkUsage[]>

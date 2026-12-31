@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { WorkRequest, WorkRequestReference } from "../src/domain/entities/line/work-request.ts";
+import type {
+  WorkRequest,
+  WorkRequestReference,
+  WorkScope,
+} from "../src/domain/entities/line/work-request.ts";
 import type { IWorkLine, WorkRequestToAdd } from "../src/domain/repositories/line/i-work-line.ts";
 import type { ComputerToStart, IComputers } from "../src/domain/repositories/work/i-computers.ts";
 import type { IObjectStorage, StoredObject } from "../src/domain/repositories/work/i-object-storage.ts";
@@ -194,10 +198,39 @@ export class MemoryLine implements IWorkLine
     return Promise.resolve();
   }
 
+  public endAgent(of: WorkScope): Promise<readonly string[]>
+  {
+    for (const { id, state } of this.ofAgent(of))
+    {
+      if (state === "DONE") continue;
+      this.change(id, { state: "DONE", endReason: "ENDED", outcome: "FAILED" });
+      this.unsettled.add(id);
+    }
+    return Promise.resolve(this.ofAgent(of).map(({ id }) => id).filter((id) => this.unsettled.has(id)));
+  }
+
+  public forgetAgent(of: WorkScope): Promise<boolean>
+  {
+    for (const { id, state } of this.ofAgent(of))
+    {
+      if (state !== "DONE") continue;
+      this.unsettled.delete(id);
+      this.requests.delete(id);
+    }
+    return Promise.resolve(this.ofAgent(of).length === 0);
+  }
+
   public usage(query: Parameters<IWorkLine["usage"]>[0]): ReturnType<IWorkLine["usage"]>
   {
     this.usageQueries.push(query);
     return Promise.resolve(this.usageItems);
+  }
+
+  private ofAgent({ agentId, platformId, tenantId }: WorkScope): readonly WorkRequest[]
+  {
+    return [...this.requests.values()].filter(({ scope: of }) =>
+      of.platformId === platformId && of.tenantId === tenantId && of.agentId === agentId
+    );
   }
 
   private change(id: string, changes: Partial<WorkRequest>): WorkRequest

@@ -76,6 +76,10 @@ export interface IWorkLine
   endPerson(scope: WorkScope, personId: string): Promise<readonly string[]>;
   /** Takes the person out of every request of theirs, all of which have ended. The times stay. */
   forgetPerson(scope: WorkScope, personId: string): Promise<void>;
+  /** Ends everything that an agent has in the line or running, and gives the ids of what is not settled. */
+  endAgent(scope: WorkScope): Promise<readonly string[]>;
+  /** Deletes every request of an agent that has ended, with its times. False when one that has not ended is left. */
+  forgetAgent(scope: WorkScope): Promise<boolean>;
   /** In the order in which they ended. */
   usage(query: WorkUsageQuery): Promise<readonly WorkUsage[]>;
 }

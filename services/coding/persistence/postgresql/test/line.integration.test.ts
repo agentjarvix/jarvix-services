@@ -390,6 +390,58 @@ it("takes a person out of the line and of every request, and keeps the machine t
   expect(await line.read(namesake)).toMatchObject({ personId: "ana", state: "WAITING" });
 });
 
+it("erases an agent whole, and leaves the other agents and the tenant of the same agent id as they were (#162)", async () =>
+{
+  const running = await add("tenant", "ana");
+  await line.takePlace(9);
+  await line.start(running);
+  const waiting = await add("tenant", "bia");
+  const { scope } = running;
+  // Each of the others has one that ended and one that waits.
+  const others = [await add("tenant", "ana", {}, "seller"), await add("other", "ana")];
+  for (const other of others)
+  {
+    await line.endAgent(other.scope);
+    await add(other.scope.tenantId, "ana", {}, other.scope.agentId);
+  }
+  const rows = async (): Promise<readonly unknown[]> =>
+    (await owner.query<Record<string, unknown>>(
+      "SELECT * FROM coding_request WHERE (tenant_id, agent_id) <> ('tenant', 'helper') ORDER BY id",
+    ))
+      .rows;
+  const turns = async (): Promise<readonly unknown[]> =>
+    (await owner.query<Record<string, unknown>>("SELECT tenant_id FROM coding_tenant_turn")).rows;
+  const before = await rows();
+  expect(before).toHaveLength(4);
+
+  // What has not ended stays, because its computer may be running.
+  expect(await line.forgetAgent(scope)).toBe(false);
+  expect(await line.read(running)).toMatchObject({ state: "RUNNING" });
+  expect([...await line.endAgent(scope)].sort()).toEqual([running.id, waiting.id].sort());
+  expect(await line.endAgent(scope)).toHaveLength(2);
+  expect(await line.forgetAgent(scope)).toBe(true);
+  const { rows: left } = await owner.query(
+    "SELECT id FROM coding_request WHERE (tenant_id, agent_id) = ('tenant', 'helper')",
+  );
+  expect(left).toEqual([]);
+  expect(await rows()).toEqual(before);
+  expect(await turns()).toEqual([{ tenant_id: "tenant" }]);
+
+  // Again, there is nothing to do.
+  expect(await line.endAgent(scope)).toEqual([]);
+  expect(await line.forgetAgent(scope)).toBe(true);
+  expect(await rows()).toEqual(before);
+
+  // With the tenant's last agent goes its turn.
+  const [seller] = others;
+  if (seller === undefined) throw new Error("There is no other agent");
+  await line.endAgent(seller.scope);
+  expect(await line.forgetAgent(seller.scope)).toBe(true);
+  expect(await turns()).toEqual([]);
+  await expect(sql`SELECT coding_erase_agent()`.execute(database)).rejects.toThrow("acts for no agent");
+  await expect(sql`DELETE FROM coding_request`.execute(database)).rejects.toThrow("permission denied");
+});
+
 it("gives the machine time of every tenant of one platform, by pages, and only of what started", async () =>
 {
   const first = await add("a", "1");

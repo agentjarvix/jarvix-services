@@ -194,6 +194,13 @@ async function answer(
     response.writeHead(204).end();
     return;
   }
+  if (route === "POST /erase-agent")
+  {
+    // The headers already say which one, and there is nothing else to say.
+    await works.eraseAgent(scope);
+    response.writeHead(204).end();
+    return;
+  }
   const match = /^\/works\/([^/]+)(?:\/files\/([^/]+))?$/u.exec(url.pathname);
   if (match?.[1] === undefined) throw new CallRefused(404, "There is no such address");
   const workId = valid(WorkIdSchema, match[1]);

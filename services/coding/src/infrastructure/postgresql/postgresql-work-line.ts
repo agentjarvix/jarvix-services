@@ -42,6 +42,11 @@ interface UsageRow
   readonly finishedAt: string;
 }
 
+interface ErasedRow
+{
+  readonly erased: boolean;
+}
+
 const databaseNow = sql<Date>`clock_timestamp()`;
 
 function requestOf(row: Selectable<CodingRequest>): WorkRequest
@@ -217,21 +222,7 @@ export class PostgreSqlWorkLine implements IWorkLine
 
   public endPerson(scope: WorkScope, personId: string): Promise<readonly string[]>
   {
-    return this.inScope(scope, async (transaction) =>
-    {
-      const ended = await transaction.updateTable("codingRequest").set({
-        state: "DONE",
-        endReason: "ENDED",
-        endedAt: databaseNow,
-        outcome: "FAILED",
-        computerTokenHash: null,
-        settleAfter: databaseNow,
-      }).where("personId", "=", personId).where("state", "<>", "DONE").returning("id").execute();
-      if (ended.length > 0) await ring(transaction);
-      const unsettled = await transaction.selectFrom("codingRequest").select("id")
-        .where("personId", "=", personId).where("settleAfter", "is not", null).execute();
-      return unsettled.map(({ id }) => id);
-    });
+    return this.endOpen(scope, personId);
   }
 
   public async forgetPerson(scope: WorkScope, personId: string): Promise<void>
@@ -242,6 +233,21 @@ export class PostgreSqlWorkLine implements IWorkLine
         transaction.updateTable("codingRequest").set({ personId: null, settleAfter: null })
           .where("personId", "=", personId).where("state", "=", "DONE").execute(),
     );
+  }
+
+  public endAgent(scope: WorkScope): Promise<readonly string[]>
+  {
+    return this.endOpen(scope);
+  }
+
+  public forgetAgent(scope: WorkScope): Promise<boolean>
+  {
+    return this.inScope(scope, async (transaction) =>
+    {
+      const { rows: [row] } = await sql<ErasedRow>`SELECT coding_erase_agent() AS erased`
+        .execute(transaction);
+      return row?.erased === true;
+    });
   }
 
   public async usage({ after, platformId, from, most, to }: WorkUsageQuery): Promise<readonly WorkUsage[]>
@@ -256,6 +262,29 @@ export class PostgreSqlWorkLine implements IWorkLine
       machineSeconds,
       finishedAt,
     }));
+  }
+
+  /** Ends what an agent has open, or only what one person has with it, and gives the ids of what is not settled. */
+  private endOpen(scope: WorkScope, personId?: string): Promise<readonly string[]>
+  {
+    return this.inScope(scope, async (transaction) =>
+    {
+      const ended = await transaction.updateTable("codingRequest").set({
+        state: "DONE",
+        endReason: "ENDED",
+        endedAt: databaseNow,
+        outcome: "FAILED",
+        computerTokenHash: null,
+        settleAfter: databaseNow,
+      }).where("state", "<>", "DONE")
+        .$if(personId !== undefined, (query) => query.where("personId", "=", personId ?? null))
+        .returning("id").execute();
+      if (ended.length > 0) await ring(transaction);
+      const unsettled = await transaction.selectFrom("codingRequest").select("id")
+        .where("settleAfter", "is not", null)
+        .$if(personId !== undefined, (query) => query.where("personId", "=", personId ?? null)).execute();
+      return unsettled.map(({ id }) => id);
+    });
   }
 
   /** One transaction that acts for the platform, the tenant and the agent, and for nobody afterwards. */

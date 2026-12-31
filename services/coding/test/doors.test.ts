@@ -374,3 +374,72 @@ it("does not say that a person was erased while their computer is still there", 
   expect(line.requests.get(work.id)?.personId).toBe("ana");
   expect(errors).toHaveLength(1);
 });
+
+it("erases an agent: its computers, its line and the files of everybody, and nothing of another agent", async () =>
+{
+  const works = [await workOf("one"), await workOf("two", "bia")];
+  const others = [{ ...scope, agentId: "helper2" }, { ...scope, tenantId: "another" }];
+  for (const other of others)
+  {
+    await line.add({
+      scope: other,
+      id: randomUUID(),
+      personId: "ana",
+      limits: { tenantMost: 1, timeLimitSeconds: 600 },
+      longestWaitSeconds: 60,
+    });
+    await storage.put(`app/${other.tenantId}/${other.agentId}/ana/saved/x`, {
+      bytes: Buffer.from("x"),
+      contentType: "text/plain",
+    });
+  }
+  const erase = (): Promise<Response> => ask("/erase-agent", { method: "POST" });
+  expect((await erase()).status).toBe(204);
+  expect([...computers.removed].sort()).toEqual(works.map(({ id }) => id).sort());
+  expect([...storage.objects.keys()]).toEqual([
+    "app/tenant/helper2/ana/saved/x",
+    "app/another/helper/ana/saved/x",
+  ]);
+  expect([...line.requests.values()].map((request) => [request.scope, request.state]))
+    .toEqual(others.map((other) => [other, "WAITING"]));
+  expect((await call("one", "POST", "/computer/alive")).status).toBe(401);
+  // Again, it finds nothing and says the same.
+  expect((await erase()).status).toBe(204);
+  expect(computers.removed).toHaveLength(2);
+  expect(line.requests.size).toBe(2);
+});
+
+it("erases no agent for who does not say which one, or may not call", async () =>
+{
+  await workOf("one");
+  const erase = (headers: Record<string, string>): Promise<Response> =>
+    ask("/erase-agent", { method: "POST" }, headers);
+  expect((await erase({ "x-jarvix-agent": "" })).status).toBe(400);
+  expect((await erase({ "x-jarvix-tenant": "" })).status).toBe(400);
+  expect((await erase({ authorization: "Bearer stranger" })).status).toBe(403);
+  expect(line.requests.size).toBe(1);
+  expect(storage.objects.size).toBe(1);
+});
+
+it("does not say that an agent was erased while a computer is still there, or when it was given work meanwhile", async () =>
+{
+  const work = await workOf("one");
+  computers.ending = 1000;
+  const erase = async (): Promise<number> => (await ask("/erase-agent", { method: "POST" })).status;
+  expect(await erase()).toBe(500);
+  expect(line.requests.get(work.id)?.personId).toBe("ana");
+  expect(storage.objects.size).toBe(1);
+  computers.ending = 0;
+  const list = storage.list.bind(storage);
+  storage.list = async (prefix) =>
+  {
+    storage.list = list;
+    await runningWork(line, "bia");
+    return list(prefix);
+  };
+  expect(await erase()).toBe(500);
+  expect([...line.requests.values()].map(({ personId }) => personId)).toEqual(["bia"]);
+  expect(errors).toHaveLength(2);
+  expect(await erase()).toBe(204);
+  expect(line.requests.size).toBe(0);
+});

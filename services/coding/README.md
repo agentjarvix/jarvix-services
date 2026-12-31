@@ -19,7 +19,11 @@ When it asks for the token and gives the result, the service names the platform,
 work came with, in `x-jarvix-platform`, `x-jarvix-tenant` and `x-jarvix-agent`, percent-encoded. With any other, or with none, the Runtime answers
 `404 unknown_work`, as for a work that does not exist.
 
-`POST /erase-person` answers only when the person has no pod, no place in the line and no file. `GET /usage` gives the
+`POST /erase-person` answers only when the person has no pod, no place in the line and no file.
+`POST /erase-agent` has no body: the three headers say which agent. It answers `204` only when the agent has no pod, no row
+and no file, of anybody, and its machine time goes too, so whoever needs that reads `GET /usage` before. Any other answer
+means that something may be left, and both may be asked for again. The platform stops giving the agent work before it asks.
+`GET /usage` gives the
 machine time of a platform, and says the tenant and the agent of each one. A call needs the three headers, except
 `GET /usage`, which needs only the platform.
 

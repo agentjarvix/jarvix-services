@@ -33,6 +33,8 @@ export interface IWorks
   output(scope: WorkScope, workId: string, name: string): Promise<StoredObject | null>;
   /** Comes back only when nothing of them is left. It may be asked for again. */
   erasePeople(scope: WorkScope, personIds: readonly string[]): Promise<void>;
+  /** As for people, of everybody that the agent has, and its machine time goes too. */
+  eraseAgent(scope: WorkScope): Promise<void>;
   usage(query: WorkUsageQuery): Promise<readonly WorkUsage[]>;
 }
 
