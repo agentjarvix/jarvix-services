@@ -347,7 +347,7 @@ it("gives each ended request to one pod to settle, again later until it is settl
   const taken = (await Promise.all([line.takeUnsettled(10), line.takeUnsettled(10), line.takeUnsettled(10)]))
     .flat();
   expect(new Map(taken.map(({ id, outcome }) => [id, outcome]))).toEqual(
-    new Map([[done.id, "MONEY_LIMIT"], [lost.id, "FAILED"], [late.id, "COULD_NOT_START"]]),
+    new Map([[done.id, "MONEY_LIMIT"], [lost.id, "FAILED"], [late.id, "WAITED_TOO_LONG"]]),
   );
   expect(taken).toHaveLength(3);
   expect(await line.takeUnsettled(10)).toEqual([]);
@@ -356,6 +356,21 @@ it("gives each ended request to one pod to settle, again later until it is settl
   expect((await line.takeUnsettled(10)).map(({ id }) => id).sort()).toEqual([lost.id, late.id].sort());
   await owner.query("UPDATE coding_request SET settle_after = settle_after - interval '61 seconds'");
   expect(await line.takeUnsettled(10)).toEqual([]);
+});
+
+it("tells a request that never got a place from one whose computer did not start, and keeps a busy account", async () =>
+{
+  const unstarted = await add("tenant", "ana");
+  await line.takePlace(1);
+  const late = await add("tenant", "bia");
+  await goBack(unstarted, "seen_at", 400);
+  await goBack(late, "waits_until", 600);
+  await line.endOverdue(90, 300);
+  expect(await line.read(unstarted)).toMatchObject({ endReason: "LOST", outcome: "COULD_NOT_START" });
+  expect(await line.read(late)).toMatchObject({ endReason: "WAITED_TOO_LONG", outcome: "WAITED_TOO_LONG" });
+  const busy = await add("tenant", "ana");
+  await line.takePlace(1);
+  expect(await line.end(busy, "ACCOUNT_BUSY")).toMatchObject({ outcome: "ACCOUNT_BUSY" });
 });
 
 it("takes a person out of the line and of every request, and keeps the machine time", async () =>

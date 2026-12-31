@@ -126,9 +126,9 @@ export class CodexSpecialist implements ISpecialist
     {
       return { end: { outcome: "MONEY_LIMIT", text }, hasActed: true };
     }
-    if (failure.includes("ACCOUNT_USED_UP"))
+    for (const outcome of ["ACCOUNT_USED_UP", "ACCOUNT_BUSY"] as const)
     {
-      return { end: { outcome: "ACCOUNT_USED_UP", text }, hasActed: true };
+      if (failure.includes(outcome)) return { end: { outcome, text }, hasActed: true };
     }
     this.settings.logError("The specialist failed", failure);
     return { end: { outcome: "FAILED", text }, hasActed };

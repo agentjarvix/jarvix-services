@@ -2,7 +2,8 @@
 -- when to tell the platform again. What was asked and what came out stay in the object storage, never here.
 ALTER TABLE ${flyway:defaultSchema}.coding_request
   ADD COLUMN IF NOT EXISTS outcome text CONSTRAINT coding_request_outcome_check CHECK (outcome IN
-    ('DONE', 'TIME_LIMIT', 'MONEY_LIMIT', 'ACCOUNT_USED_UP', 'COULD_NOT_START', 'FAILED')),
+    ('DONE', 'TIME_LIMIT', 'MONEY_LIMIT', 'ACCOUNT_USED_UP', 'ACCOUNT_BUSY', 'WAITED_TOO_LONG', 'COULD_NOT_START',
+      'FAILED')),
   ADD COLUMN IF NOT EXISTS computer_token_hash text,
   ADD COLUMN IF NOT EXISTS settle_after timestamp with time zone,
   ADD COLUMN IF NOT EXISTS settle_attempts integer NOT NULL DEFAULT 0;
@@ -43,7 +44,8 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 
     SET state = 'DONE',
       end_reason = CASE request.state WHEN 'WAITING' THEN 'WAITED_TOO_LONG' ELSE 'LOST' END,
       ended_at = CASE request.state WHEN 'WAITING' THEN clock_timestamp() ELSE request.seen_at END,
-      outcome = CASE WHEN request.started_at IS NULL THEN 'COULD_NOT_START' ELSE 'FAILED' END,
+      outcome = CASE WHEN request.state = 'WAITING' THEN 'WAITED_TOO_LONG'
+        WHEN request.started_at IS NULL THEN 'COULD_NOT_START' ELSE 'FAILED' END,
       computer_token_hash = NULL,
       settle_after = clock_timestamp()
     FROM overdue

@@ -275,7 +275,13 @@ it("passes a call to the model on with the token of the work, and says each limi
   const answer = await call("one", "POST", "/v1/responses", "{\"stream\":true}");
   expect([answer.headers.get("content-type"), await answer.text()]).toEqual([model.type, model.body]);
   expect(asked).toEqual([{ access: "Bearer service-key", token: "one", body: "{\"stream\":true}" }]);
-  for (const [status, code] of [[403, "WORK_LIMIT_REACHED"], [429, "ACCOUNT_USED_UP"]] as const)
+  for (
+    const [status, code] of [
+      [403, "WORK_LIMIT_REACHED"],
+      [429, "ACCOUNT_USED_UP"],
+      [429, "ACCOUNT_BUSY"],
+    ] as const
+  )
   {
     model = { status, type: "application/json", body: JSON.stringify({ code }) };
     const refused = await call("one", "POST", "/v1/responses", "{}");
@@ -289,7 +295,7 @@ it("passes a call to the model on with the token of the work, and says each limi
     "{\"error\":\"The model could not be called\"}",
   ]);
   expect((await call("two", "POST", "/v1/responses", "{}")).status).toBe(401);
-  expect(asked).toHaveLength(4);
+  expect(asked).toHaveLength(5);
 });
 
 it("says the limit even when the Runtime refuses before it has read a large call", async () =>

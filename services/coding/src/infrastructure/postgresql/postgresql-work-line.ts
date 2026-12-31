@@ -25,6 +25,8 @@ const OutcomeSchema = z.enum([
   "TIME_LIMIT",
   "MONEY_LIMIT",
   "ACCOUNT_USED_UP",
+  "ACCOUNT_BUSY",
+  "WAITED_TOO_LONG",
   "COULD_NOT_START",
   "FAILED",
 ])

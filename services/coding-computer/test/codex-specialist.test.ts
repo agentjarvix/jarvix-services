@@ -63,6 +63,7 @@ describe.concurrent("Codex", () =>
     const [code, outcome] of [
       ["WORK_LIMIT_REACHED", "MONEY_LIMIT"],
       ["ACCOUNT_USED_UP", "ACCOUNT_USED_UP"],
+      ["ACCOUNT_BUSY", "ACCOUNT_BUSY"],
     ] as const
   )
   {

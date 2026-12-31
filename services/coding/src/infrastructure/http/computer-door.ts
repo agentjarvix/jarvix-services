@@ -28,10 +28,20 @@ const bodyLimitBytes = 1024 * 1024;
 
 const FolderSchema = z.enum(["inputs", "outputs", "saved", "thread"]);
 const EndSchema = z.strictObject({
-  outcome: z.enum(["DONE", "TIME_LIMIT", "MONEY_LIMIT", "ACCOUNT_USED_UP", "COULD_NOT_START", "FAILED"]),
+  outcome: z.enum([
+    "DONE",
+    "TIME_LIMIT",
+    "MONEY_LIMIT",
+    "ACCOUNT_USED_UP",
+    "ACCOUNT_BUSY",
+    "COULD_NOT_START",
+    "FAILED",
+  ]),
   text: z.string().max(500_000),
 });
-const ModelRefusalSchema = z.object({ code: z.enum(["WORK_LIMIT_REACHED", "ACCOUNT_USED_UP"]) });
+const ModelRefusalSchema = z.object({
+  code: z.enum(["WORK_LIMIT_REACHED", "ACCOUNT_USED_UP", "ACCOUNT_BUSY"]),
+});
 
 async function refusalOf(answer: Response): Promise<string | null>
 {

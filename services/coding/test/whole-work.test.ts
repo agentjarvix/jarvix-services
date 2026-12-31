@@ -355,6 +355,17 @@ describe.concurrent("a piece of work, from the platform to its result", () =>
     expect(await (await ask("GET", `/works/${work}/files/parte.txt`)).text()).toBe("metade");
   });
 
+  it("tells the platform when the account is busy after the first answer", async ({ expect, onTestFinished }) =>
+  {
+    const { give, result, runtime } = await serve(onTestFinished);
+    runtime.model = [[says("Vou começar."), runs("true")], "ACCOUNT_BUSY"];
+    expect(await result(await give("Faça tudo"))).toEqual({
+      outcome: "ACCOUNT_BUSY",
+      text: "Vou começar.",
+      files: [],
+    });
+  });
+
   it("says that it failed, and keeps the reason out of the computer's log", async ({ expect, onTestFinished }) =>
   {
     const { computers, give, result, runtime } = await serve(onTestFinished);

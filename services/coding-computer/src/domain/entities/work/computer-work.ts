@@ -12,7 +12,13 @@ export interface ComputerWork
 /** The files of a computer: what came with the work, what it gives back, what stays, and the specialist's conversation. */
 export type ComputerFolder = "inputs" | "outputs" | "saved" | "thread";
 
-export type WorkOutcome = "DONE" | "TIME_LIMIT" | "MONEY_LIMIT" | "ACCOUNT_USED_UP" | "FAILED";
+export type WorkOutcome =
+  | "DONE"
+  | "TIME_LIMIT"
+  | "MONEY_LIMIT"
+  | "ACCOUNT_USED_UP"
+  | "ACCOUNT_BUSY"
+  | "FAILED";
 
 /** How the work ended, and what the specialist said last. */
 export interface ComputerEnd
