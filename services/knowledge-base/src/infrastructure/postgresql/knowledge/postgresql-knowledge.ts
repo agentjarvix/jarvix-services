@@ -352,7 +352,8 @@ function neighbourOf(row: PassageRow | undefined): PassageNeighbour | null
 {
   if (row === undefined) return null;
   const { text, truncated } = cut(row.text, neighbourTextLimit);
-  return { key: passageKey(row.documentId, row.path), heading: row.heading, text, truncated };
+  const { heading, scanned, version } = row;
+  return { key: passageKey(row.documentId, row.path), version, heading, text, truncated, scanned };
 }
 
 /** The Knowledge Base in PostgreSQL: every call runs in one transaction that names its tenant, so row-level security holds. */

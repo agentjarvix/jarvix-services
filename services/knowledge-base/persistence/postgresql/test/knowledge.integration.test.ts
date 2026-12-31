@@ -28,12 +28,13 @@ const PassageSchema = z.looseObject({
   truncated: z.boolean(),
 });
 const SearchSchema = z.looseObject({ passages: z.array(PassageSchema) });
+const NeighbourSchema = z.looseObject({ key: z.string(), version: z.int(), scanned: z.boolean() });
 const ReadSchema = z.looseObject({
   found: z.boolean(),
   passage: PassageSchema.nullable(),
   parents: z.array(z.looseObject({ heading: z.string().nullable() })),
-  previous: z.looseObject({ key: z.string() }).nullable(),
-  next: z.looseObject({ key: z.string() }).nullable(),
+  previous: NeighbourSchema.nullable(),
+  next: NeighbourSchema.nullable(),
 });
 
 const DocumentPageSchema = z.looseObject({
@@ -297,8 +298,16 @@ it("reads a passage with the headings above it and one neighbour on each side", 
   const read = await tool(tenant, "read", { key: `d_${saved.documentId}/cap-1/art-2` }, ReadSchema);
   expect(read.passage?.text).toContain("coleta de lixo");
   expect(read.parents.map((parent) => parent.heading)).toEqual(["Capítulo I: dos serviços"]);
-  expect(read.previous?.key).toBe(`d_${saved.documentId}/cap-1/art-1`);
-  expect(read.next?.key).toBe(`d_${saved.documentId}/cap-1/art-3`);
+  expect(read.previous).toMatchObject({
+    key: `d_${saved.documentId}/cap-1/art-1`,
+    version: 1,
+    scanned: false,
+  });
+  expect(read.next).toMatchObject({
+    key: `d_${saved.documentId}/cap-1/art-3`,
+    version: 1,
+    scanned: false,
+  });
   const missing = await tool(tenant, "read", { key: `d_${saved.documentId}/cap-9` }, ReadSchema);
   expect(missing).toMatchObject({ found: false, passage: null });
 });

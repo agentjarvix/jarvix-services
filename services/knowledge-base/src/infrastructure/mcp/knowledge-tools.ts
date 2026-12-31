@@ -71,9 +71,13 @@ const PassageSchema = z.strictObject({
 
 const NeighbourSchema = z.strictObject({
   key: z.string(),
+  version: z.int().describe("The version of the document that was read."),
   heading: z.string().nullable(),
   text: z.string(),
   truncated: z.boolean(),
+  scanned: z.boolean().describe(
+    "The text came from a scanned page, a photo or an audio, and may need checking.",
+  ),
 });
 
 const SearchOutputSchema = z.strictObject({ passages: z.array(PassageSchema) });

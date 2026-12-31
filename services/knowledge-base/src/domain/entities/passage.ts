@@ -63,9 +63,11 @@ export interface PassageParent
 export interface PassageNeighbour
 {
   readonly key: string;
+  readonly version: number;
   readonly heading: string | null;
   readonly text: string;
   readonly truncated: boolean;
+  readonly scanned: boolean;
 }
 
 /** A passage read by its key, with where it is in the document. */
