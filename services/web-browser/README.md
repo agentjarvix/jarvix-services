@@ -15,7 +15,8 @@ for a place, with ids, times and kinds.
   `NOT_A_PAGE` (a PDF or a download) or `CANNOT_OPEN`.
 - Two lanes, each with places of its own: `CONVERSATION` (3 places, 8 s) for a person who waits, and `SITE` (1 place,
   20 s) for a site read ahead of time. With no free place the page waits in the line, and answers `BUSY` when its time
-  passes. More pages at once come from more pods.
+  passes. With `waitSeconds` it waits less; with 0 it answers `BUSY` at once unless a place is free now. More pages at
+  once come from more pods.
 - Each page opens in a context of its own: no cookie, no sign-in, nothing from the page before. Downloads are refused,
   dialogs dismissed, popups closed, and images, fonts and media never load.
 - Only the clients named in `WEB_BROWSER_TRUSTED_CLIENTS` get in, whatever their signature: no agent's access does. The

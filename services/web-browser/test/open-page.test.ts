@@ -103,8 +103,8 @@ describe("Opening a page", () =>
   it("gives a page less time when whoever asks wants less, and never more than its lane", async () =>
   {
     const { renderer, dependencies } = setup();
-    await openPage(dependencies, knowledgeBase, "SITE", address, never, 5);
-    await openPage(dependencies, knowledgeBase, "CONVERSATION", address, never, 30);
+    await openPage(dependencies, knowledgeBase, "SITE", address, never, { seconds: 5 });
+    await openPage(dependencies, knowledgeBase, "CONVERSATION", address, never, { seconds: 30 });
     expect(renderer.asked.map((asked) => asked.limits.timeoutMs)).toEqual([5000, 7975]);
   });
 
@@ -134,10 +134,12 @@ describe("Opening a page", () =>
     const first = openPage(dependencies, knowledgeBase, "SITE", address, never);
     await vi.waitFor(() => expect(renderer.asked).toHaveLength(1));
     // The reading of a site has one place and it is taken: this one has no turn within its second.
-    expect(await openPage(dependencies, knowledgeBase, "SITE", address, never, 1)).toMatchObject({
-      status: "REFUSED",
-      code: "BUSY",
-    });
+    expect(await openPage(dependencies, knowledgeBase, "SITE", address, never, { seconds: 1 })).toMatchObject(
+      {
+        status: "REFUSED",
+        code: "BUSY",
+      },
+    );
     expect(renderer.asked).toHaveLength(1);
     // A conversation still has its own places.
     const conversation = openPage(dependencies, knowledgeBase, "CONVERSATION", address, never);
@@ -150,6 +152,31 @@ describe("Opening a page", () =>
     for (const page of [first, conversation, waiting]) expect((await page).status).toBe("OPENED");
     expect(renderer.asked[2]?.limits.timeoutMs).toBe(20000);
     expect(lines.map((line) => line.outcome).toSorted()).toEqual(["BUSY", "OPENED", "OPENED", "OPENED"]);
+    expect(dependencies.places.open).toBe(0);
+  });
+
+  it("without waiting, gives the page when a place is free now and says busy at once when none is", async () =>
+  {
+    const { renderer, line, dependencies } = setup();
+    let open: () => void = () => undefined;
+    renderer.hold = new Promise<void>((resolve) =>
+    {
+      open = resolve;
+    });
+    const noWait = { seconds: 8, waitSeconds: 0 };
+    const first = openPage(dependencies, knowledgeBase, "SITE", address, never, noWait);
+    await vi.waitFor(() => expect(renderer.asked).toHaveLength(1));
+    expect(renderer.asked[0]?.limits.timeoutMs).toBe(8000);
+    // Far less than the second that the line has to answer.
+    const asked = performance.now();
+    expect(await openPage(dependencies, knowledgeBase, "SITE", address, never, noWait)).toMatchObject({
+      status: "REFUSED",
+      code: "BUSY",
+    });
+    expect(performance.now() - asked).toBeLessThan(500);
+    expect(line.requests.map(({ state }) => state)).toEqual(["RUNNING", "DONE"]);
+    open();
+    expect((await first).status).toBe("OPENED");
     expect(dependencies.places.open).toBe(0);
   });
 

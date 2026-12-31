@@ -108,6 +108,31 @@ describe("The places of a pod in the line", () =>
     expect(await ask(places, "SITE")).not.toBeNull();
   });
 
+  it("without waiting, still gets a free place when the pod is busy giving another one", async () =>
+  {
+    const line = new MemoryBrowserLine();
+    const places = podOf(line, { site: 2 });
+    let go: () => void = () => undefined;
+    const held = new Promise<void>((resolve) =>
+    {
+      go = resolve;
+    });
+    const giveNext = line.giveNext.bind(line);
+    line.giveNext = async (kind, pod) =>
+    {
+      const given = await giveNext(kind, pod);
+      await held;
+      return given;
+    };
+    const first = ask(places, "SITE");
+    await settled();
+    const second = ask(places, "SITE", "tenant-b", 0);
+    await settled();
+    go();
+    expect(await first).not.toBeNull();
+    expect(await second).not.toBeNull();
+  });
+
   it("gives a page's place back when its turn comes just as whoever asked goes away", async () =>
   {
     const line = new MemoryBrowserLine();

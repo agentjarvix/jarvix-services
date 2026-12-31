@@ -63,6 +63,8 @@ export class MemoryBrowserLine implements IBrowserLine
     const next = this.requests.find(({ request, state }) =>
       state === "WAITING" && request.kind === kind && (kind === "SESSION" || request.pod === pod)
       && this.running(request) < request.tenantMost
+      // As in the database, a request without time is given nothing.
+      && request.waitMs > 0
     );
     if (next === undefined) return Promise.resolve(null);
     next.state = "RUNNING";

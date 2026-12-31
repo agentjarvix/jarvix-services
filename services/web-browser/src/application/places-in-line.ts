@@ -25,6 +25,7 @@ export interface PlaceAsk
   readonly tenantMost?: number | undefined;
   /** The same, for the person it is for. */
   readonly personMost?: number | undefined;
+  /** The most time in the line; with 0 it gets a place that is free now, or none. */
   readonly waitMs: number;
 }
 
@@ -55,6 +56,9 @@ interface Waiter
   readonly answer: (place: GivenPlace | null) => void;
 }
 
+/** The most time that the line itself may take to say whether a place is free now. */
+const lookMs = 1000;
+
 const kinds: readonly PlaceKind[] = ["CONVERSATION", "SITE", "SESSION"];
 
 /**
@@ -67,7 +71,7 @@ export class PlacesInLine
   private readonly held = new Map<string, Release>();
   private sessions: SessionHolder | null = null;
   private leaving = false;
-  private serving = false;
+  private serving: Promise<void> | null = null;
   private serveAgain = false;
 
   public constructor(private readonly dependencies: PlacesInLineDependencies)
@@ -107,8 +111,10 @@ export class PlacesInLine
       this.waiting.delete(id);
       answer(null);
     };
+    // The line gives nothing to a request whose time has passed, so one that does not wait still has the time of a look.
+    const waitMs = ask.waitMs === 0 ? lookMs : ask.waitMs;
     this.waiting.set(id, { kind: ask.kind, answer });
-    const timer = setTimeout(giveUp, ask.waitMs);
+    const timer = setTimeout(giveUp, waitMs);
     signal.addEventListener("abort", giveUp, { once: true });
     try
     {
@@ -118,10 +124,11 @@ export class PlacesInLine
         kind: ask.kind,
         tenantMost: ask.tenantMost ?? tenantMost,
         personMost: ask.personMost ?? personMost,
-        waitMs: ask.waitMs,
+        waitMs,
         pod,
       });
-      void this.serve();
+      const served = this.serve();
+      if (ask.waitMs === 0) void served.then(giveUp);
       const place = await answered;
       // Out of the line; when a place came at this very moment, whoever has it finds the request ended.
       if (place === null) await line.end(id);
@@ -140,12 +147,19 @@ export class PlacesInLine
     }
   }
 
-  /** Gives the free places of this pod and answers those who wait in it. One at a time; a call meanwhile runs it again. */
-  public async serve(): Promise<void>
+  /**
+   * Gives the free places of this pod and answers those who wait in it. One at a time; a call meanwhile runs it again, and
+   * ends when that is done.
+   */
+  public serve(): Promise<void>
   {
     this.serveAgain = true;
-    if (this.serving) return;
-    this.serving = true;
+    this.serving ??= this.giveAll();
+    return this.serving;
+  }
+
+  private async giveAll(): Promise<void>
+  {
     try
     {
       while (this.takeServeAgain())
@@ -160,7 +174,7 @@ export class PlacesInLine
     }
     finally
     {
-      this.serving = false;
+      this.serving = null;
     }
   }
 

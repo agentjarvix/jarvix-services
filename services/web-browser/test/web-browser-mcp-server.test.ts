@@ -226,6 +226,14 @@ describe("The door of the Web Browser", () =>
         });
         expect(busy.isError).toBe(true);
         expect(JSON.stringify(busy.content)).toContain("BUSY");
+        const asked = performance.now();
+        const atOnce = await second.callTool({
+          name: "open_page",
+          arguments: { address: "https://example.test/b", lane: "SITE", waitSeconds: 0 },
+        });
+        expect(JSON.stringify(atOnce.content)).toContain("BUSY");
+        // Its lane would have it wait much longer.
+        expect(performance.now() - asked).toBeLessThan(900);
       }
       finally
       {

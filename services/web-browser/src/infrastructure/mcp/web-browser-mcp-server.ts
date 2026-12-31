@@ -35,6 +35,9 @@ const OpenPageInputSchema = z.strictObject({
   seconds: z.int().min(1).max(60).optional().describe(
     "How long the page may take at most; a page never gets more time than its lane gives, only less.",
   ),
+  waitSeconds: z.int().min(0).max(60).optional().describe(
+    "How long to wait for a free browser at most, within the time of the page; 0 answers BUSY unless one is free now.",
+  ),
   lane: z.enum(["CONVERSATION", "SITE"]).describe(
     "CONVERSATION when a person is waiting for the answer, SITE when a site is being read ahead of time.",
   ),
@@ -64,7 +67,7 @@ export function createWebBrowserMcpServer(
       input.lane,
       input.address,
       signal,
-      input.seconds,
+      { seconds: input.seconds, waitSeconds: input.waitSeconds },
     );
     if (outcome.status === "OPENED")
     {
