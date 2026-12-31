@@ -47,7 +47,7 @@ const digest = "a".repeat(64);
 
 function newScope(): KnowledgeScope
 {
-  return { applicationId: "app", tenantId: `tenant-${randomUUID()}` };
+  return { platformId: "app", tenantId: `tenant-${randomUUID()}` };
 }
 
 function siteOf(scope: KnowledgeScope): Promise<string>

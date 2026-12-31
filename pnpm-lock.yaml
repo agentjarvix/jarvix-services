@@ -531,6 +531,33 @@ importers:
 
 packages:
 
+  '@agentjarvix/sdk@0.2.0':
+    resolution: {integrity: sha512-UvRHK4fYipBN0VqXJlB+W9TQoCT7M5L6WPkpKVe3eevsqCawtEcnliNnhu5RpNOErW3WxAxO6T6iQcJYPfBoDQ==}
+    engines: {node: '>=26.15.1'}
+    peerDependencies:
+      '@ai-sdk/provider': 4.0.39
+      '@mastra/core': 1.91.0
+      '@modelcontextprotocol/core': ^2.4.0
+      '@modelcontextprotocol/node': ^2.1.2
+      '@types/pg': ^8.23.1
+      hyparquet: ^1.33.1
+      pg: ^8.23.1
+    peerDependenciesMeta:
+      '@ai-sdk/provider':
+        optional: true
+      '@mastra/core':
+        optional: true
+      '@modelcontextprotocol/core':
+        optional: true
+      '@modelcontextprotocol/node':
+        optional: true
+      '@types/pg':
+        optional: true
+      hyparquet:
+        optional: true
+      pg:
+        optional: true
+
   '@agentjarvix/sdk@0.4.0':
     resolution: {integrity: sha512-JIipF81KY+JXmPZyGuaRUSJNbgjJpWGvidp253EvhSXQxWO7WAgAru8RQsFYV+7noFdo0h08xkYEGyfqjn6y/w==}
     version: 0.4.0
@@ -2974,6 +3001,19 @@ packages:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
+
+  '@agentjarvix/sdk@0.2.0(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/node@2.1.3(@modelcontextprotocol/server@2.6.0))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)':
+    dependencies:
+      ipaddr.js: 2.5.0
+      jose: 6.3.1
+      standardwebhooks: 1.4.2
+      zod: 4.6.7
+    optionalDependencies:
+      '@modelcontextprotocol/core': 2.6.0
+      '@modelcontextprotocol/node': 2.1.3(@modelcontextprotocol/server@2.6.0)
+      '@types/pg': 8.23.1
+      hyparquet: 1.33.1
+      pg: 8.23.1
 
   '@agentjarvix/sdk@0.4.0(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/node@2.1.3(@modelcontextprotocol/server@2.6.0))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)':
     dependencies:

@@ -35,7 +35,7 @@ export interface ChromiumOptions
 /** Whether the main document answered something a browser can draw as a page. */
 function isHtml(contentType: string): boolean
 {
-  return /^(text\/html|platform\/xhtml\+xml)\b/iu.test(contentType);
+  return /^(text\/html|application\/xhtml\+xml)\b/iu.test(contentType);
 }
 
 /**

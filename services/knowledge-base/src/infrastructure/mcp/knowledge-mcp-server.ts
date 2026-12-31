@@ -169,7 +169,7 @@ async function answerOriginal(
   encodedKey: string,
 ): Promise<void>
 {
-  const caller = await callerOf(request, dependencies);
+  const caller = await callerOf(request, dependencies, "PLATFORM");
   if (typeof caller === "number")
   {
     response.writeHead(caller).end();

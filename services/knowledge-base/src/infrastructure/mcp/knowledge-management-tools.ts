@@ -7,10 +7,9 @@ import {
   unansweredKinds,
   type UnansweredToRecord,
 } from "../../domain/repositories/i-knowledge-repository.ts";
-import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
-import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
 import { ExternalIdSchema } from "../../domain/services/external-id.ts";
 import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
+import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
 import { isFromUploadHost } from "../web/upload-fetch.ts";
 import { ReplacedPassageSchema } from "./knowledge-tools.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";

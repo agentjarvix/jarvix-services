@@ -141,7 +141,7 @@ it("sends an error that the load only logs, since the load goes on after it", as
     SENTRY_DSN: dsn,
     PROVIDERS_LOADER_DATABASE_URL: `postgres://loader:my-password@${nowhere}/jarvix`,
     PROVIDERS_ELASTICSEARCH_URL: await elasticsearch(onTestFinished),
-    PROVIDERS_CITIES_MCP_URL: `http://${nowhere}/mcp/application`,
+    PROVIDERS_CITIES_MCP_URL: `http://${nowhere}/mcp/platform`,
     PROVIDERS_CITIES_APPLICATION_ID: "providers",
     PROVIDERS_CITIES_TENANT_ID: "providers",
     PROVIDERS_ACCESS_TOKEN_URL: `http://${nowhere}/token`,

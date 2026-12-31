@@ -887,7 +887,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         FROM document_version v
         JOIN document d ON d.id = v.document_id AND d.removed_at IS NULL
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
-        WHERE v.application_id = ${scope.applicationId} AND v.tenant_id = ${scope.tenantId}
+        WHERE v.platform_id = ${scope.platformId} AND v.tenant_id = ${scope.tenantId}
           AND v.confirmed_at IS NULL
         ORDER BY v.fetched_at, v.id LIMIT ${limit}`.execute(transaction);
       return rows.map((row): WaitingVersion => ({
@@ -916,7 +916,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         "document.sourceId",
       )
         .innerJoin("documentVersion", "documentVersion.documentId", "document.id").select("document.id")
-        .where("document.applicationId", "=", scope.applicationId).where(
+        .where("document.platformId", "=", scope.platformId).where(
           "document.tenantId",
           "=",
           scope.tenantId,
@@ -1032,7 +1032,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         .executeTakeFirst();
       const confirmations = await transaction.updateTable("documentVersion")
         .set({ confirmedBy: null })
-        .where("applicationId", "=", scope.applicationId)
+        .where("platformId", "=", scope.platformId)
         .where("tenantId", "=", scope.tenantId)
         .where("confirmedBy", "=", personId)
         .executeTakeFirst();
@@ -1196,7 +1196,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
         JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
         JOIN document_original o ON o.version_id = v.id
-        WHERE d.application_id = ${scope.applicationId} AND d.tenant_id = ${scope.tenantId}
+        WHERE d.platform_id = ${scope.platformId} AND d.tenant_id = ${scope.tenantId}
           AND d.id = ${documentId} AND d.removed_at IS NULL`.execute(transaction);
       return rows[0] ?? null;
     });
