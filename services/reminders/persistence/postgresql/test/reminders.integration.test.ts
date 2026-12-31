@@ -2472,8 +2472,8 @@ it("goes back from V20 with a notice for each Reminder that waited in one togeth
     readFileSync(new URL("../way-back/V20/split-notices.sql", import.meta.url), "utf8")
       .replaceAll("tenant_id", "tenant_id, notice.agent_id").replaceAll("application_id", "platform_id")
       .replace(
-        "INSERT INTO reminder_notice (id, platform_id, tenant_id, notice.agent_id,",
-        "INSERT INTO reminder_notice (id, platform_id, tenant_id, agent_id,",
+        "INSERT INTO services_reminders.reminder_notice (id, platform_id, tenant_id, notice.agent_id,",
+        "INSERT INTO services_reminders.reminder_notice (id, platform_id, tenant_id, agent_id,",
       )
       .replace("single.tenant_id, notice.agent_id", "single.tenant_id, single.agent_id"),
   );
