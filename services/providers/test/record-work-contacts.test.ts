@@ -9,7 +9,7 @@ import type {
 const work = "0199e000-0000-7000-8000-000000000001";
 const first = "019b1000-0000-7000-8000-0000000000a1";
 const second = "019b1000-0000-7000-8000-0000000000a2";
-const caller = { platformId: "app", agentId: "tenant", personId: "person-1" };
+const caller = { platformId: "app", tenantId: "customer-a", agentId: "tenant", personId: "person-1" };
 
 function contact(providerId: string, fields: Partial<Record<string, unknown>> = {})
 {
@@ -79,7 +79,7 @@ it("keys a group's work to the group, and the platform and agent come from the c
 {
   const { instance, record } = tools();
   await instance.recordWorkContacts(
-    { ...caller, platformId: "caller-app", agentId: "caller-tenant" },
+    { ...caller, platformId: "caller-app", tenantId: "customer-a", agentId: "caller-tenant" },
     RecordWorkContactsToolInputSchema.parse({
       workReference: work,
       forGroup: "group-1",
@@ -87,7 +87,7 @@ it("keys a group's work to the group, and the platform and agent come from the c
     }),
   );
   const [scope, entry] = record.mock.calls[0] ?? [];
-  expect(scope).toEqual({ platformId: "caller-app", agentId: "caller-tenant" });
+  expect(scope).toEqual({ platformId: "caller-app", tenantId: "customer-a", agentId: "caller-tenant" });
   expect(entry?.owner).toEqual({ kind: "GROUP", id: "group-1" });
   expect(entry?.contactOutcome).toBe("WRONG_NUMBER");
 });

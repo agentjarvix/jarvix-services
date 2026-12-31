@@ -13,8 +13,8 @@ LANGUAGE plpgsql IMMUTABLE AS $rewrite$
 DECLARE
   rewritten text := source;
   pairs constant text[][] := ARRAY[
-    ('app.application_id', 'app.platform_id'),
-    ('application_id', 'platform_id')
+    ['app.application_id', 'app.platform_id'],
+    ['application_id', 'platform_id']
   ];
 BEGIN
   FOR index IN 1 .. array_length(pairs, 1) LOOP

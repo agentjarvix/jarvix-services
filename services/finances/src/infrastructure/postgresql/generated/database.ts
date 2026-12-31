@@ -23,6 +23,7 @@ export interface Cashbook {
   ownerKind: string;
   summaryOfferedAt: Timestamp | null;
   agentId: Generated<string>;
+  tenantId: Generated<string>;
 }
 
 export interface FinanceAccount {
@@ -37,6 +38,7 @@ export interface FinanceAccount {
   name: string;
   parentAccountId: string | null;
   agentId: Generated<string>;
+  tenantId: Generated<string>;
 }
 
 export interface FinanceReceipt {
@@ -51,6 +53,7 @@ export interface FinanceReceipt {
   sizeBytes: Int8;
   storageKey: string;
   agentId: Generated<string>;
+  tenantId: Generated<string>;
   transactionId: string;
 }
 
@@ -71,6 +74,7 @@ export interface FinanceTransaction {
   status: string;
   tags: Generated<string[]>;
   agentId: Generated<string>;
+  tenantId: Generated<string>;
   toAccountId: string | null;
   transactionDate: Timestamp;
 }

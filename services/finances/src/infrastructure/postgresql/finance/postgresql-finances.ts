@@ -320,7 +320,11 @@ export class PostgreSqlFinances implements IFinanceRepository
         newTransactionValues(transaction),
       )
         .onConflict((conflict) =>
-          conflict.columns(["platformId", "agentId", "externalId"]).where("externalId", "is not", null)
+          conflict.columns(["platformId", "tenantId", "agentId", "externalId"]).where(
+            "externalId",
+            "is not",
+            null,
+          )
             .doNothing()
         ).returning(transactionColumns).executeTakeFirst();
       if (inserted !== undefined) return { transaction: transactionOf(inserted), created: true };

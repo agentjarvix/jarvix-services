@@ -12,13 +12,13 @@ LANGUAGE plpgsql IMMUTABLE AS $rewrite$
 DECLARE
   rewritten text := source;
   pairs constant text[][] := ARRAY[
-    ('app.application_id', 'app.platform_id'),
-    ('app.tenant_id', 'app.agent_id'),
-    ('application_id', 'platform_id'),
-    ('tenant_id', 'agent_id'),
-    ('tenant_isolation', 'agent_isolation'),
-    ('erase_tenant', 'erase_agent'),
-    ('_tenant', '_agent')
+    ['app.application_id', 'app.platform_id'],
+    ['app.tenant_id', 'app.agent_id'],
+    ['application_id', 'platform_id'],
+    ['tenant_id', 'agent_id'],
+    ['tenant_isolation', 'agent_isolation'],
+    ['erase_tenant', 'erase_agent'],
+    ['_tenant', '_agent']
   ];
 BEGIN
   FOR index IN 1 .. array_length(pairs, 1) LOOP
@@ -143,3 +143,100 @@ BEGIN
   END LOOP;
 END
 $s2$;
+
+-- #211: a row of an agent's data belongs to the platform, the customer (tenant) and the agent: an agent's id is unique
+-- only within its customer. Until now the rows named the platform and the agent; the customer is added here, and each
+-- row takes the one its agent had: after the model's migration in the Runtime an existing customer's id is its agent's.
+-- Every key, index and policy that named the platform and the agent names the customer between them, so two customers
+-- of one platform whose agents share an id never see each other's rows, and erasing one agent leaves the other's.
+DO $s2_customer$
+DECLARE
+  schema_name constant text := '${flyway:defaultSchema}';
+  item record;
+  tenant_default constant text := 'nullif(current_setting(''app.tenant_id'', true), '''')';
+BEGIN
+  -- The tables that carry the agent. The backfill below writes to rows that row-level security would hide from their
+  -- owner when it is forced, so the force is lifted first and given back at the end, on the same tables.
+  CREATE TEMP TABLE s2_agent_table ON COMMIT DROP AS
+    SELECT c.oid AS id, c.relname AS name, c.relforcerowsecurity AS forced
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = schema_name AND c.relkind = 'r' AND EXISTS (
+      SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'agent_id' AND NOT a.attisdropped);
+  FOR item IN SELECT * FROM s2_agent_table WHERE forced LOOP
+    EXECUTE format('ALTER TABLE %I.%I NO FORCE ROW LEVEL SECURITY', schema_name, item.name);
+  END LOOP;
+
+  -- The keys and indexes that name the platform and the agent, and the policies: kept, dropped, created again below.
+  CREATE TEMP TABLE s2_key ON COMMIT DROP AS
+    SELECT k.conname AS name, c.relname AS table_name, k.contype AS kind, pg_get_constraintdef(k.oid) AS definition
+    FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN s2_agent_table t ON t.id = c.oid
+    WHERE k.contype IN ('p', 'u', 'f') AND pg_get_constraintdef(k.oid) ~ 'platform_id, agent_id';
+  CREATE TEMP TABLE s2_index ON COMMIT DROP AS
+    SELECT i.indexname AS name, i.indexdef AS definition
+    FROM pg_indexes i JOIN s2_agent_table t ON t.name = i.tablename
+    WHERE i.schemaname = schema_name AND i.indexdef ~ 'platform_id, agent_id'
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conname = i.indexname);
+  CREATE TEMP TABLE s2_policy_customer ON COMMIT DROP AS
+    SELECT p.tablename, p.policyname, p.permissive, p.roles, p.cmd, p.qual, p.with_check
+    FROM pg_policies p JOIN s2_agent_table t ON t.name = p.tablename
+    WHERE p.schemaname = schema_name AND (p.qual ~ 'app.agent_id' OR p.with_check ~ 'app.agent_id');
+
+  FOR item IN SELECT * FROM s2_policy_customer LOOP
+    EXECUTE format('DROP POLICY %I ON %I.%I', item.policyname, schema_name, item.tablename);
+  END LOOP;
+  FOR item IN SELECT * FROM s2_key WHERE kind = 'f' LOOP
+    EXECUTE format('ALTER TABLE %I.%I DROP CONSTRAINT %I', schema_name, item.table_name, item.name);
+  END LOOP;
+  FOR item IN SELECT * FROM s2_key WHERE kind IN ('p', 'u') LOOP
+    EXECUTE format('ALTER TABLE %I.%I DROP CONSTRAINT %I', schema_name, item.table_name, item.name);
+  END LOOP;
+  FOR item IN SELECT * FROM s2_index LOOP
+    EXECUTE format('DROP INDEX %I.%I', schema_name, item.name);
+  END LOOP;
+
+  -- The customer: each row takes its agent's id.
+  FOR item IN SELECT * FROM s2_agent_table LOOP
+    EXECUTE format('ALTER TABLE %I.%I ADD COLUMN tenant_id text', schema_name, item.name);
+    EXECUTE format('UPDATE %I.%I SET tenant_id = agent_id', schema_name, item.name);
+    EXECUTE format('ALTER TABLE %I.%I ALTER COLUMN tenant_id SET NOT NULL', schema_name, item.name);
+    EXECUTE format('ALTER TABLE %I.%I ALTER COLUMN tenant_id SET DEFAULT %s', schema_name, item.name, tenant_default);
+    EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I CHECK (length(tenant_id) BETWEEN 1 AND 200)', schema_name,
+      item.name, item.name || '_tenant_id_check');
+  END LOOP;
+
+  -- The keys, the indexes and the policies, with the customer between the platform and the agent.
+  FOR item IN SELECT * FROM s2_key WHERE kind IN ('p', 'u') LOOP
+    EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I %s', schema_name, item.table_name, item.name,
+      replace(item.definition, 'platform_id, agent_id', 'platform_id, tenant_id, agent_id'));
+  END LOOP;
+  FOR item IN SELECT * FROM s2_index LOOP
+    EXECUTE replace(item.definition, 'platform_id, agent_id', 'platform_id, tenant_id, agent_id');
+  END LOOP;
+  FOR item IN SELECT * FROM s2_key WHERE kind = 'f' LOOP
+    EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I %s', schema_name, item.table_name, item.name,
+      replace(item.definition, 'platform_id, agent_id', 'platform_id, tenant_id, agent_id'));
+  END LOOP;
+  FOR item IN SELECT * FROM s2_policy_customer LOOP
+    EXECUTE format('CREATE POLICY %I ON %I.%I AS %s FOR %s TO %s%s%s',
+      item.policyname, schema_name, item.tablename, item.permissive, item.cmd,
+      (SELECT string_agg(CASE WHEN r = 'public' THEN 'PUBLIC' ELSE quote_ident(r) END, ', ') FROM unnest(item.roles) r),
+      CASE WHEN item.qual IS NULL THEN '' ELSE ' USING (' || replace(item.qual,
+        '(agent_id = NULLIF(current_setting(''app.agent_id''::text, true), ''''::text))',
+        '(tenant_id = NULLIF(current_setting(''app.tenant_id''::text, true), ''''::text)) AND (agent_id = NULLIF(current_setting(''app.agent_id''::text, true), ''''::text))') || ')' END,
+      CASE WHEN item.with_check IS NULL THEN '' ELSE ' WITH CHECK (' || replace(item.with_check,
+        '(agent_id = NULLIF(current_setting(''app.agent_id''::text, true), ''''::text))',
+        '(tenant_id = NULLIF(current_setting(''app.tenant_id''::text, true), ''''::text)) AND (agent_id = NULLIF(current_setting(''app.agent_id''::text, true), ''''::text))') || ')' END);
+  END LOOP;
+
+  FOR item IN SELECT * FROM s2_agent_table WHERE forced LOOP
+    EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', schema_name, item.name);
+  END LOOP;
+
+  -- A policy that still reads the agent alone would let one customer's agent see another's: stop if any is left.
+  IF EXISTS (SELECT 1 FROM pg_policies p JOIN s2_agent_table t ON t.name = p.tablename
+             WHERE p.schemaname = schema_name AND p.policyname <> 'owner_access'
+               AND (p.qual !~ 'app.tenant_id' OR p.with_check !~ 'app.tenant_id')) THEN
+    RAISE EXCEPTION 'a policy on a table of the agent does not name the customer';
+  END IF;
+END
+$s2_customer$;

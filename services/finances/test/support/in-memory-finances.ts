@@ -38,7 +38,7 @@ interface MutableFlow
 }
 
 /**
- * The repository's contract kept in memory, keyed by the platform and the agent together, so a test of what the door
+ * The repository's contract kept in memory, keyed by the platform, the customer and the agent together, so a test of what the door
  * and the tools do needs no database. What a test of the store proves is proved against PostgreSQL instead.
  */
 export class InMemoryFinances implements IFinanceRepository
@@ -47,7 +47,7 @@ export class InMemoryFinances implements IFinanceRepository
 
   private agent(scope: FinanceScope): Agent
   {
-    const key = JSON.stringify([scope.platformId, scope.agentId]);
+    const key = JSON.stringify([scope.platformId, scope.tenantId, scope.agentId]);
     const found = this.agents.get(key);
     if (found !== undefined) return found;
     const created: Agent = {

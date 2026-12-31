@@ -23,7 +23,7 @@ const wider = ProviderSearchToolInputSchema.parse({ ...input, includeNeighboring
 
 function caller(fields: Partial<ProviderToolCaller>): ProviderToolCaller
 {
-  return { platformId: "app", agentId: "tenant", personId: "person-1", ...fields };
+  return { platformId: "app", tenantId: "customer-a", agentId: "tenant", personId: "person-1", ...fields };
 }
 
 function setup(questionApplies: boolean)

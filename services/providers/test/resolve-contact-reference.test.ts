@@ -9,6 +9,7 @@ const otherId = "019b1000-0000-7000-8000-0000000000a2";
 const origin = { system: "SYNTHETIC_REGISTRY", recordId: "synthetic-record" };
 const trusted: ProviderToolCaller = {
   platformId: "app",
+  tenantId: "customer-a",
   agentId: "tenant",
   personId: "person-1",
   trusted: true,

@@ -5,6 +5,7 @@ import type { CashbookOwners, FinanceScope } from "../../repositories/finance/i-
 export interface CashbookCaller
 {
   readonly platformId: string;
+  readonly tenantId: string;
   readonly agentId: string;
   readonly personId?: string;
   readonly groupId?: string;
@@ -29,7 +30,11 @@ export interface CashbookAudience
 export function cashbookAudience(caller: CashbookCaller): CashbookAudience | null
 {
   if (caller.personId === undefined) return null;
-  const scope: FinanceScope = { platformId: caller.platformId, agentId: caller.agentId };
+  const scope: FinanceScope = {
+    platformId: caller.platformId,
+    tenantId: caller.tenantId,
+    agentId: caller.agentId,
+  };
   const owners: CashbookOwners = caller.groupId === undefined
     ? {
       personIds: [caller.personId],

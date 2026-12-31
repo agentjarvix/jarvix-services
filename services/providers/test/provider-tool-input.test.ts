@@ -49,7 +49,7 @@ it("takes from the model only search decisions: access, identity, deadline, limi
       { deadline: "2026-12-24T00:00:00Z" },
       { limits: { results: 99, bytes: 1 } },
       { audience: { platformId: "other" } },
-      { platformId: "other", agentId: "other" },
+      { platformId: "other", tenantId: "customer-a", agentId: "other" },
       { query: { match_all: {} } },
       { field: "names" },
     ]
@@ -83,7 +83,7 @@ it("writes a preference to the person's or the Group's history only, never to th
     { read: () => Promise.resolve(null) },
   );
   await tools.setPreference(
-    { platformId: "app", agentId: "tenant", personId: "person-1" },
+    { platformId: "app", tenantId: "customer-a", agentId: "tenant", personId: "person-1" },
     { providerId: "019b1000-0000-7000-8000-0000000000cc", preference: "AVOID", target: "PERSON" },
   );
   expect(setPreference).toHaveBeenCalledOnce();

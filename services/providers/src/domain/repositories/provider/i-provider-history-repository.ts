@@ -6,10 +6,11 @@ import type {
   ProviderSearchPreferences,
 } from "./provider-operations.ts";
 
-/** Whom every call acts for: the platform that asked and the agent it names, by the platform's own ids. */
+/** Whom every call acts for: the platform that asked, the customer and the agent it names, by the platform's own ids. An agent's id is unique only within its customer. */
 export interface ProviderHistoryScope
 {
   readonly platformId: string;
+  readonly tenantId: string;
   readonly agentId: string;
 }
 

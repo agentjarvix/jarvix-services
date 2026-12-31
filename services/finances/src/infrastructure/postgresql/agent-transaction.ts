@@ -13,8 +13,10 @@ export function inScope<Result>(
   return database.transaction().execute(async (transaction) =>
   {
     ExternalIdSchema.parse(scope.platformId);
+    ExternalIdSchema.parse(scope.tenantId);
     ExternalIdSchema.parse(scope.agentId);
     await sql`SELECT set_config('app.platform_id', ${scope.platformId}, true),
+      set_config('app.tenant_id', ${scope.tenantId}, true),
       set_config('app.agent_id', ${scope.agentId}, true)`.execute(transaction);
     return operation(transaction);
   });

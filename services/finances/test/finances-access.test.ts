@@ -125,6 +125,25 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
       .toEqual([]);
     expect(mine.id).toBeDefined();
   });
+
+  it("keeps two customers of one platform apart even when their agents have the same id", async () =>
+  {
+    const first = privateCall("person-7");
+    const second = {
+      ...first,
+      headers: {
+        ...first.headers,
+        "x-jarvix-tenant": "customer-2",
+        "x-jarvix-agent": first.headers["x-jarvix-agent"] ?? "",
+      },
+    };
+    const mine = await openedCashbook(harness, first, { owner: "ME", name: "Casa", currency: "BRL" });
+    expect(await cashbooksOf(harness, second)).toEqual([]);
+    const theirs = await openedCashbook(harness, second, { owner: "ME", name: "Casa", currency: "BRL" });
+    expect(theirs.id).not.toBe(mine.id);
+    expect((await cashbooksOf(harness, first)).map(({ id }) => id)).toEqual([mine.id]);
+    expect((await cashbooksOf(harness, second)).map(({ id }) => id)).toEqual([theirs.id]);
+  });
 });
 
 describe("criterion 13: the agent's cashbook opens only for a person the platform names in the call", () =>

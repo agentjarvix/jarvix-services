@@ -381,6 +381,7 @@ export class FinanceOperations
     }
     const storageKey = [
       audience.scope.platformId,
+      audience.scope.tenantId,
       audience.scope.agentId,
       input.transactionId,
       randomUUID(),

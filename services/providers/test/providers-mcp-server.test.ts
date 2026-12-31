@@ -49,8 +49,8 @@ const tokens: Readonly<Record<string, string>> = {
 /** What each agent's history says: agent A closed one Provider, agent B another. */
 function historyOf(scope: ProviderHistoryScope): readonly string[]
 {
-  if (scope.platformId === "app-1" && scope.agentId === "tenant-a") return [closedForAgentA];
-  if (scope.platformId === "app-1" && scope.agentId === "tenant-b") return [closedForAgentB];
+  if (scope.platformId === "app-1" && scope.agentId === "agent-a") return [closedForAgentA];
+  if (scope.platformId === "app-1" && scope.agentId === "agent-b") return [closedForAgentB];
   return [];
 }
 
@@ -125,7 +125,7 @@ beforeAll(async () =>
         refusedProviderIds: workReference === refusedWork ? [refusedProvider] : [],
       }),
   };
-  let scope: ProviderHistoryScope = { platformId: "", agentId: "" };
+  let scope: ProviderHistoryScope = { platformId: "", tenantId: "customer-a", agentId: "" };
   const dependencies: ProviderSearchDependencies = {
     providers: {
       search: (_criteria, location, _limits, _timeout, signals) =>
@@ -168,7 +168,11 @@ beforeAll(async () =>
     logger: { info: () => undefined, warn: () => undefined },
   };
   const offers = new InMemoryNeighborsOffers();
-  await offers.offer({ platformId: "app-1", agentId: "tenant-a" }, neighborsWork, neighborsOfferMessage);
+  await offers.offer(
+    { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" },
+    neighborsWork,
+    neighborsOfferMessage,
+  );
   const tools = new ProviderTools(
     new ProviderSearch(dependencies),
     history,
@@ -288,8 +292,8 @@ it("reads the same data for a platform calling directly and for the Runtime call
   const second = await callSearch(viaRuntime);
   expect(second).toEqual(first);
   expect(searches.map(({ scope }) => scope)).toEqual([
-    { platformId: "app-1", agentId: "agent-a" },
-    { platformId: "app-1", agentId: "agent-a" },
+    { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" },
+    { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" },
   ]);
   expect(sizes.map(({ tool }) => tool)).toEqual(["provider_search", "provider_search"]);
   expect(sizes.every(({ bytes }) => bytes > 0)).toBe(true);
@@ -325,10 +329,10 @@ it("refuses a header that is blank, missing or cannot be decoded with 400", asyn
   // A call of the new kind needs the platform, the customer and the agent: the agent is never read as the customer.
   const { "x-jarvix-tenant": _customer, ...withoutCustomer } = direct;
   expect(await status(withoutCustomer)).toBe(400);
-  // A call of the earlier kind is still served, its tenant header being the agent.
+  // A call of the earlier kind names no customer, and the history is kept by customer: it is refused.
   const { "x-jarvix-platform": _platform, "x-jarvix-tenant": _tenant, "x-jarvix-agent": _agent, ...earlier } =
     direct;
-  expect(await status({ ...earlier, "x-jarvix-tenant": "agent-a" })).toBe(200);
+  expect(await status({ ...earlier, "x-jarvix-tenant": "agent-a" })).toBe(400);
   expect(await status({ authorization: "Bearer token-app-1" })).toBe(400);
   expect(await status(direct)).toBe(200);
 });
@@ -438,13 +442,13 @@ it("lands a Group preference on the Group of the call only, and a person's on th
   expect(await setPreference(inGroup, { providerId, preference: "PREFER", target: "PERSON" })).toBe(true);
   expect(preferences).toEqual([
     {
-      scope: { platformId: "app-1", agentId: "tenant-a" },
+      scope: { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" },
       owner: { kind: "GROUP", id: "group-1" },
       providerId,
       preference: "AVOID",
     },
     {
-      scope: { platformId: "app-1", agentId: "tenant-a" },
+      scope: { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" },
       owner: { kind: "PERSON", id: personId },
       providerId,
       preference: "PREFER",
@@ -470,7 +474,7 @@ describe("a Group preference stated in private", () =>
     )
       .toBe(true);
     expect(preferences).toEqual([{
-      scope: { platformId: "app-1", agentId: "tenant-a" },
+      scope: { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" },
       owner: { kind: "GROUP", id: "group-2" },
       providerId,
       preference: "AVOID",
@@ -586,7 +590,7 @@ it("erases a person's and a group's history for the agent the platform call name
   {
     await client.close();
   }
-  const scope = { platformId: "app-1", agentId: "tenant-a" };
+  const scope = { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" };
   expect(erased).toEqual([
     { kind: "PERSON", scope, id: "person-9" },
     { kind: "GROUP", scope, id: "group-9" },
@@ -615,14 +619,14 @@ it("erases an agent for the platform and agent the platform call names, repeats 
   {
     expect((await client.callTool({ name: "erase_agent", arguments: {} })).isError).not.toBe(true);
     expect((await client.callTool({ name: "erase_agent", arguments: {} })).isError).not.toBe(true);
-    expect((await client.callTool({ name: "erase_agent", arguments: { agentId: "tenant-b" } })).isError)
+    expect((await client.callTool({ name: "erase_agent", arguments: { agentId: "agent-b" } })).isError)
       .toBe(true);
   }
   finally
   {
     await client.close();
   }
-  const scope = { platformId: "app-1", agentId: "tenant-a" };
+  const scope = { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" };
   expect(erased).toEqual([{ kind: "TENANT", scope, id: null }, { kind: "TENANT", scope, id: null }]);
   const model = new Client({ name: "test", version: "0.0.0" });
   await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
@@ -659,9 +663,9 @@ it("offers the model only the model-facing tools at /mcp and the platform only i
     "set_provider_preference",
   ]);
   expect(await toolsOn(platformUrl, direct)).toEqual([
+    "erase_agent",
     "erase_group",
     "erase_person",
-    "erase_agent",
     "record_channel_verification",
     "record_work_contacts",
     "resolve_contact_reference",
@@ -746,9 +750,9 @@ describe.each(["modern", "legacy"] as const)(
         const [at, names] of [
           [url, ["provider_search", "set_provider_preference"]],
           [platformUrl, [
+            "erase_agent",
             "erase_group",
             "erase_person",
-            "erase_agent",
             "record_channel_verification",
             "record_work_contacts",
             "resolve_contact_reference",

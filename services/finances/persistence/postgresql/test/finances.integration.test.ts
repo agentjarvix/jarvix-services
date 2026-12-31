@@ -23,9 +23,11 @@ let owner: pg.Pool;
 let runtime: pg.Pool;
 let finances: PostgreSqlFinances;
 
-const scope: FinanceScope = { platformId: randomUUID(), agentId: randomUUID() };
-const otherAgent: FinanceScope = { platformId: scope.platformId, agentId: randomUUID() };
-const otherPlatform: FinanceScope = { platformId: randomUUID(), agentId: scope.agentId };
+const scope: FinanceScope = { platformId: randomUUID(), tenantId: randomUUID(), agentId: randomUUID() };
+const otherAgent: FinanceScope = { ...scope, agentId: randomUUID() };
+const otherPlatform: FinanceScope = { ...scope, platformId: randomUUID() };
+// Another customer of the same platform whose agent has the very same id: an agent's id is unique only within its customer.
+const otherCustomer: FinanceScope = { ...scope, tenantId: randomUUID() };
 const personId = randomUUID();
 const groupId = randomUUID();
 const everyone: CashbookOwners = { personIds: [personId], groupIds: [groupId], agent: true };
@@ -169,9 +171,10 @@ it("sees no row without the agent it acts for, even with the runtime login's own
   try
   {
     await scoped.query(
-      "SELECT set_config('app.platform_id', $1, false), set_config('app.agent_id', $2, false)",
+      "SELECT set_config('app.platform_id', $1, false), set_config('app.tenant_id', $2, false), set_config('app.agent_id', $3, false)",
       [
         otherAgent.platformId,
+        otherAgent.tenantId,
         otherAgent.agentId,
       ],
     );
@@ -179,8 +182,8 @@ it("sees no row without the agent it acts for, even with the runtime login's own
       [],
     );
     await expect(scoped.query(
-      "INSERT INTO cashbook (platform_id, agent_id, owner_kind, owner_id, name, currency) VALUES ($1, $2, 'PERSON', 'x', 'Roubo', 'BRL')",
-      [scope.platformId, scope.agentId],
+      "INSERT INTO cashbook (platform_id, tenant_id, agent_id, owner_kind, owner_id, name, currency) VALUES ($1, $2, $3, 'PERSON', 'x', 'Roubo', 'BRL')",
+      [scope.platformId, scope.tenantId, scope.agentId],
     )).rejects.toThrow();
   }
   finally
@@ -383,6 +386,25 @@ it("erases a person's own cashbooks with their receipts, and leaves the others' 
   expect(await finances.receiptKeysOfGroup(scope, "family")).toEqual([]);
   await finances.eraseGroup(scope, "family");
   expect(await finances.getCashbook(scope, shared.cashbook.id)).toBeNull();
+});
+
+it("keeps two customers of one platform apart even when their agents have the same id, and erases one without the other", async () =>
+{
+  const mine = await world("Cliente um", { ownerKind: "PERSON", ownerId: "same-person" });
+  const theirs = await finances.createCashbook(otherCustomer, {
+    ownerKind: "PERSON",
+    ownerId: "same-person",
+    name: "Cliente um",
+    currency: "BRL",
+  });
+  // The same platform, the same agent id, the same owner and the same name: one cashbook for each customer.
+  expect(theirs.id).not.toBe(mine.cashbook.id);
+  expect(await finances.getCashbook(scope, theirs.id)).toBeNull();
+  expect(await finances.getCashbook(otherCustomer, mine.cashbook.id)).toBeNull();
+  expect((await finances.getCashbook(otherCustomer, theirs.id))?.id).toBe(theirs.id);
+  await finances.erasePerson(otherCustomer, "same-person");
+  expect(await finances.getCashbook(otherCustomer, theirs.id)).toBeNull();
+  expect((await finances.getCashbook(scope, mine.cashbook.id))?.id).toBe(mine.cashbook.id);
 });
 
 it("gives the runtime login no more than the tables and no way to lift the isolation", async () =>

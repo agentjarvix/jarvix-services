@@ -8,10 +8,11 @@ import type {
   TransactionStatus,
 } from "../../entities/finance/finance-transaction.ts";
 
-/** The platform and the agent together; nothing is ever read or written by the agent alone. */
+/** The platform, the customer and the agent together; an agent's id is unique only within its customer, so nothing is ever read or written by the agent alone. */
 export interface FinanceScope
 {
   readonly platformId: string;
+  readonly tenantId: string;
   readonly agentId: string;
 }
 

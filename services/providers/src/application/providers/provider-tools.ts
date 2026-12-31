@@ -57,7 +57,7 @@ export class ProviderTools implements IProviderTools
     {
       throw new ProviderToolRefusal("A Provider search is made on behalf of a person: this call names none.");
     }
-    const scope = { platformId: caller.platformId, agentId: caller.agentId };
+    const scope = { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId };
     const includeNeighboringCities = await this.mayIncludeNeighbors(caller, scope, input);
     const output = await this.providerSearch.search({
       operationId: randomUUID(),
@@ -139,7 +139,7 @@ export class ProviderTools implements IProviderTools
       }
       : { kind: "PERSON" as const, id: caller.personId };
     await this.history.setPreference(
-      { platformId: caller.platformId, agentId: caller.agentId },
+      { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId },
       owner,
       input.providerId,
       input.preference,
@@ -207,7 +207,7 @@ export class ProviderTools implements IProviderTools
   async erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>
   {
     await this.history.erasePerson(
-      { platformId: caller.platformId, agentId: caller.agentId },
+      { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId },
       input.personId,
     );
     return { erased: true };
@@ -216,7 +216,7 @@ export class ProviderTools implements IProviderTools
   async eraseGroup(caller: ProviderToolCaller, input: EraseGroupToolInput): Promise<ProviderHistoryErased>
   {
     await this.history.eraseGroup(
-      { platformId: caller.platformId, agentId: caller.agentId },
+      { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId },
       input.groupId,
     );
     return { erased: true };
@@ -224,7 +224,11 @@ export class ProviderTools implements IProviderTools
 
   async eraseAgent(caller: ProviderToolCaller): Promise<ProviderHistoryErased>
   {
-    await this.history.eraseAgent({ platformId: caller.platformId, agentId: caller.agentId });
+    await this.history.eraseAgent({
+      platformId: caller.platformId,
+      tenantId: caller.tenantId,
+      agentId: caller.agentId,
+    });
     return { erased: true };
   }
 
@@ -234,7 +238,7 @@ export class ProviderTools implements IProviderTools
     input: RecordWorkContactsToolInput,
   ): Promise<WorkContactsRecorded>
   {
-    const scope = { platformId: caller.platformId, agentId: caller.agentId };
+    const scope = { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId };
     const owner = input.forPerson === undefined
       ? { kind: "GROUP" as const, id: input.forGroup ?? "" }
       : { kind: "PERSON" as const, id: input.forPerson };

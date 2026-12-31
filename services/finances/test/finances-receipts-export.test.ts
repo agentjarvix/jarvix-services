@@ -19,7 +19,13 @@ async function world()
     storage,
     new XlsxWriter(),
   );
-  const caller = { platformId: "app", agentId: "t", personId: "p1", agentCashbookAllowed: false };
+  const caller = {
+    platformId: "app",
+    tenantId: "customer-1",
+    agentId: "t",
+    personId: "p1",
+    agentCashbookAllowed: false,
+  };
   const audience = cashbookAudience(caller);
   const stranger = cashbookAudience({ ...caller, personId: "p2" });
   if (audience === null || stranger === null) throw new Error("no audience");

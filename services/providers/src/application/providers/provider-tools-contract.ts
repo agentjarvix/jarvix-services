@@ -2,10 +2,11 @@ import { z } from "zod";
 import { ProviderSearchCriteriaSchema } from "../../domain/repositories/provider/provider-operations.ts";
 import type { ProviderSearchModelOutput } from "./provider-search.ts";
 
-/** For whom a call is made, in the platform's own ids: the service keys everything by platform and agent. */
+/** For whom a call is made, in the platform's own ids: the service keys everything by platform, customer and agent. */
 export interface ProviderToolCaller
 {
   readonly platformId: string;
+  readonly tenantId: string;
   readonly agentId: string;
   readonly personId?: string;
   readonly groupId?: string;

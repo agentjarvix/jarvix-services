@@ -97,9 +97,10 @@ function databaseUrl(administrator: URL, database: string): URL
 }
 
 /** A template is migrated once for one exact set of migrations and access grants. */
-function templateDatabaseName(): string
+function templateDatabaseName(upToVersion: string | undefined): string
 {
   const digest = createHash("sha256");
+  digest.update(`up to ${upToVersion ?? "the last"}`);
   for (const name of readdirSync(migrationsDirectory).sort())
   {
     digest.update(name).update(readFileSync(`${migrationsDirectory}/${name}`));
@@ -145,7 +146,12 @@ async function grantDatabase(admin: pg.Client, database: string): Promise<void>
 }
 
 /** The one-shot wait fails the start when Flyway exits with a non-zero code. */
-async function migrate(administrator: URL, database: string, password: string): Promise<void>
+async function migrate(
+  administrator: URL,
+  database: string,
+  password: string,
+  upToVersion: string | undefined,
+): Promise<void>
 {
   const migrationOutput: string[] = [];
   const target = databaseUrl(administrator, database);
@@ -164,6 +170,7 @@ async function migrate(administrator: URL, database: string, password: string): 
         "jarvix_admin",
         password,
       ),
+      ...(upToVersion === undefined ? [] : [`-target=${upToVersion}`]),
       "migrate",
     ])
     .withWaitStrategy(Wait.forOneShotStartup())
@@ -183,6 +190,7 @@ async function ensureTemplate(
   administrator: URL,
   template: string,
   migratorPassword: string,
+  upToVersion: string | undefined,
 ): Promise<void>
 {
   const existing = await admin.query<DatabaseNameRow>("SELECT datname FROM pg_database WHERE datname = $1", [
@@ -204,7 +212,7 @@ async function ensureTemplate(
     {
       await schemaAccess.end();
     }
-    await migrate(administrator, template, migratorPassword);
+    await migrate(administrator, template, migratorPassword, upToVersion);
   }
   catch (error)
   {
@@ -252,13 +260,14 @@ export async function startEmptyDatabase(): Promise<EmptyDatabase>
 
 /**
  * A PostgreSQL database of its own for this test file, on the server the run shares: a copy of the
- * template migrated once per migration set, dropped when the file stops.
+ * template migrated once per migration set, dropped when the file stops. With `upToVersion`, the migrations stop at
+ * that version: a migration is tried on a database that holds the rows of the version before it.
  */
-export async function startDatabaseEnvironment(): Promise<DatabaseEnvironment>
+export async function startDatabaseEnvironment(upToVersion?: string): Promise<DatabaseEnvironment>
 {
   const administrator = administratorUrl();
   const passwords = rolePasswords();
-  const template = templateDatabaseName();
+  const template = templateDatabaseName(upToVersion);
   const database = `${fileDatabasePrefix}${String(Math.floor(Date.now() / 1000))}_${
     randomBytes(4).toString("hex")
   }`;
@@ -271,7 +280,7 @@ export async function startDatabaseEnvironment(): Promise<DatabaseEnvironment>
     {
       await ensureRoles(admin, passwords);
       await sweepStaleDatabases(admin);
-      await ensureTemplate(admin, administrator, template, passwords.jarvix_admin);
+      await ensureTemplate(admin, administrator, template, passwords.jarvix_admin, upToVersion);
       await admin.query(`CREATE DATABASE "${database}" TEMPLATE "${template}"`);
       await grantDatabase(admin, database);
     }

@@ -121,7 +121,7 @@ function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbo
     place: { cityRegionId: cityId },
     limits: { results: 10, bytes: 32768 },
     audience: {
-      scope: { platformId: "app", agentId: "tenant" },
+      scope: { platformId: "app", tenantId: "customer-a", agentId: "tenant" },
       requester: { kind: "PERSON", id: "person-1" },
       groupId: null,
     },

@@ -55,9 +55,10 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     {
       await client.query("BEGIN");
       await client.query(
-        "SELECT set_config('app.platform_id', $1, true), set_config('app.agent_id', $2, true)",
+        "SELECT set_config('app.platform_id', $1, true), set_config('app.tenant_id', $2, true), set_config('app.agent_id', $3, true)",
         [
           scope.platformId,
+          scope.tenantId,
           scope.agentId,
         ],
       );
@@ -84,7 +85,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
         `INSERT INTO provider_history (case_reference, provider_id, person_id, group_id, result, selected,
            contact_replied, contact_first_reply_minutes, contact_outcome)
          VALUES ($1, $2, $3, $4, $5, COALESCE($6, false), $7, $8, $9)
-         ON CONFLICT (platform_id, agent_id, case_reference, provider_id) DO UPDATE SET
+         ON CONFLICT (platform_id, tenant_id, agent_id, case_reference, provider_id) DO UPDATE SET
            result = COALESCE($5, provider_history.result),
            selected = provider_history.selected OR COALESCE($6, false),
            contact_replied = CASE WHEN $7::boolean IS NULL THEN provider_history.contact_replied
@@ -192,7 +193,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
       await client.query(
         `INSERT INTO provider_preference (owner_kind, owner_id, provider_id, preference)
          VALUES ($1, $2, $3, $4)
-         ON CONFLICT (platform_id, agent_id, owner_kind, owner_id, provider_id)
+         ON CONFLICT (platform_id, tenant_id, agent_id, owner_kind, owner_id, provider_id)
          DO UPDATE SET preference = $4, updated_at = now()`,
         [owner.kind, owner.id, providerId, preference],
       );
@@ -242,18 +243,30 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     // Each delete names the agent itself, so a connection that row level security does not bind still erases one agent.
     await this.inScope(scope, async (client) =>
     {
-      await client.query("DELETE FROM provider_history WHERE platform_id = $1 AND agent_id = $2", [
-        scope.platformId,
-        scope.agentId,
-      ]);
-      await client.query("DELETE FROM provider_preference WHERE platform_id = $1 AND agent_id = $2", [
-        scope.platformId,
-        scope.agentId,
-      ]);
-      await client.query("DELETE FROM neighbors_offer WHERE platform_id = $1 AND agent_id = $2", [
-        scope.platformId,
-        scope.agentId,
-      ]);
+      await client.query(
+        "DELETE FROM provider_history WHERE platform_id = $1 AND tenant_id = $2 AND agent_id = $3",
+        [
+          scope.platformId,
+          scope.tenantId,
+          scope.agentId,
+        ],
+      );
+      await client.query(
+        "DELETE FROM provider_preference WHERE platform_id = $1 AND tenant_id = $2 AND agent_id = $3",
+        [
+          scope.platformId,
+          scope.tenantId,
+          scope.agentId,
+        ],
+      );
+      await client.query(
+        "DELETE FROM neighbors_offer WHERE platform_id = $1 AND tenant_id = $2 AND agent_id = $3",
+        [
+          scope.platformId,
+          scope.tenantId,
+          scope.agentId,
+        ],
+      );
     });
   }
 

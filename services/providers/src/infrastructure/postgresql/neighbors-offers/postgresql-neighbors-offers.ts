@@ -26,8 +26,8 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
     {
       await client.query("BEGIN");
       await client.query(
-        "SELECT set_config('app.platform_id', $1, true), set_config('app.agent_id', $2, true)",
-        [scope.platformId, scope.agentId],
+        "SELECT set_config('app.platform_id', $1, true), set_config('app.tenant_id', $2, true), set_config('app.agent_id', $3, true)",
+        [scope.platformId, scope.tenantId, scope.agentId],
       );
       const result = await operation(client);
       await client.query("COMMIT");
@@ -63,7 +63,7 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
     {
       await client.query(
         `INSERT INTO neighbors_offer (work_reference, message_id) VALUES ($1, $2)
-         ON CONFLICT (platform_id, agent_id, work_reference)
+         ON CONFLICT (platform_id, tenant_id, agent_id, work_reference)
          DO UPDATE SET message_id = EXCLUDED.message_id, offered_at = now()`,
         [work, messageId],
       );

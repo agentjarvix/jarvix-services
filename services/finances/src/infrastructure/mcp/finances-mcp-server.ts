@@ -5,7 +5,6 @@ import {
   CallerHeaderInvalid,
   CallerRefused,
   readServiceCaller,
-  type ServiceCaller,
 } from "@agentjarvix/sdk/access";
 import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
@@ -16,7 +15,7 @@ import type { ISpreadsheetWriter } from "../../domain/repositories/finance/i-spr
 import { registerFinanceFileTools } from "./finance-file-tools.ts";
 import { registerPlatformFinanceTools } from "./finance-platform-tools.ts";
 import { registerFinanceTools } from "./finance-tools.ts";
-import { financesAudience } from "./finances-audience.ts";
+import { type CustomerServiceCaller, financesAudience } from "./finances-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
@@ -47,7 +46,7 @@ const surfaces: Readonly<Record<string, FinancesSurface>> = {
 
 /** The tools offered to one call on one path, for the cashbooks the caller opens. */
 export function createFinancesMcpServer(
-  caller: ServiceCaller,
+  caller: CustomerServiceCaller,
   dependencies: FinancesMcpDependencies,
   surface: FinancesSurface,
 ): McpServer
@@ -65,6 +64,7 @@ export function createFinancesMcpServer(
   {
     registerPlatformFinanceTools(server, {
       platformId: caller.platformId,
+      tenantId: caller.tenantId,
       agentId: caller.agentId,
     }, tools);
     return server;
@@ -93,17 +93,19 @@ function bearer(request: IncomingMessage): string | undefined
 async function callerOf(
   request: IncomingMessage,
   dependencies: FinancesMcpDependencies,
-): Promise<ServiceCaller | number>
+): Promise<CustomerServiceCaller | number>
 {
   const access = bearer(request);
   if (access === undefined) return 401;
   try
   {
     const platformId = await dependencies.verify(access);
-    return readServiceCaller(
+    const caller = readServiceCaller(
       { get: (name) => header(request, name.toLowerCase()) ?? null },
       { platformId, trusted: dependencies.trustedClients.has(platformId) },
     );
+    // The cashbooks are kept by platform, customer and agent: a call that does not name its customer is refused.
+    return caller.tenantId === undefined ? 400 : { ...caller, tenantId: caller.tenantId };
   }
   catch (error)
   {

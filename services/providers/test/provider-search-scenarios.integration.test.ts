@@ -189,7 +189,7 @@ it.each(fixture.scenarios.map((scenario) => scenario.id))("%s", async (scenarioI
     place: { cityRegionId: clarifies ? unknownCityId : (expectedRegionId ?? unknownCityId) },
     limits: { results: 20, bytes: 65536 },
     audience: {
-      scope: { platformId: "app", agentId: "tenant" },
+      scope: { platformId: "app", tenantId: "customer-a", agentId: "tenant" },
       requester: { kind: "PERSON", id: "person-1" },
       groupId: null,
     },

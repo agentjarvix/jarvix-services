@@ -101,6 +101,14 @@ async function answer(
     response.writeHead(status).end();
     return;
   }
+  // The history, the preferences and the offers are kept by platform, customer and agent: a call that does not name
+  // its customer is refused.
+  const customer = caller.tenantId;
+  if (customer === undefined)
+  {
+    response.writeHead(400).end();
+    return;
+  }
   // Stateless: one server for each call, so nothing from one agent reaches another's call. It serves a client of
   // 2026-07-28 and one of 2025-11-25 at the same address.
   const handler = createMcpHandler(() =>
@@ -110,6 +118,7 @@ async function answer(
       server,
       {
         platformId: caller.platformId,
+        tenantId: customer,
         agentId: caller.agentId,
         trusted,
         ...(caller.personId === undefined ? {} : { personId: caller.personId }),

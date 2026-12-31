@@ -141,8 +141,8 @@ it("refuses any other path, a missing or refused access, a foreign platform and 
   expect(await status("/mcp", { ...app, "x-jarvix-tenant": "customer-1", "x-jarvix-agent": "t-1" })).toBe(
     400,
   );
-  // A call of the earlier kind is still served: its tenant header is the agent.
-  expect(await status("/mcp", { ...app, "x-jarvix-tenant": "t-1" })).toBe(200);
+  // A call of the earlier kind names no customer, and the cashbooks are kept by customer: it is refused.
+  expect(await status("/mcp", { ...app, "x-jarvix-tenant": "t-1" })).toBe(400);
 });
 
 it("answers 503 when the provider's keys are unreadable", async () =>
