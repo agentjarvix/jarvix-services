@@ -65,6 +65,15 @@ export interface DrawnForm
   readonly fields: readonly FormField[];
 }
 
+/** Where a form is sent, whole: its `action` from the base of the page, or the page itself when it says none. */
+export function targetAddressOf(action: string, pageAddress: string, base: string): string
+{
+  if (action.trim() !== "") return new URL(action, base).href;
+  const page = new URL(pageAddress);
+  page.hash = "";
+  return page.href;
+}
+
 /** A piece of an address that names one thing among many: a number, a UUID, or a long code with digits. */
 function isChanging(piece: string): boolean
 {

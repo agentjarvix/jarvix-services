@@ -8,6 +8,7 @@ import {
   type FormDescriptor,
   type FormDetails,
   type FormField,
+  targetAddressOf,
 } from "../../domain/services/form-descriptor.ts";
 
 /** A box as the page has it: its number is missing when the text of the page did not list it. */
@@ -23,7 +24,10 @@ interface DrawnBox
 /** All that is read of a form inside the browser, at one moment. */
 interface DrawnWhole
 {
-  readonly form: DrawnForm;
+  readonly form: Omit<DrawnForm, "target">;
+  /** As it is written: relative to `base`, or empty. */
+  readonly action: string;
+  readonly base: string;
   readonly buttonRef: number | null;
   readonly boxes: readonly DrawnBox[];
   readonly regionText: string;
@@ -140,7 +144,7 @@ export async function readForm(
       }
     }
     // Read from the attributes: a box named "action" would hide the property of the form.
-    const target = element.getAttribute("formaction") ?? form?.getAttribute("action") ?? "";
+    const action = element.getAttribute("formaction") ?? form?.getAttribute("action") ?? "";
     const names = [
       element.getAttribute("aria-label"),
       element instanceof HTMLElement ? element.innerText : "",
@@ -150,16 +154,18 @@ export async function readForm(
     return {
       form: {
         address: location.href,
-        target: target === "" ? location.href : new URL(target, document.baseURI).href,
         button: names.find((name) => name !== null && name.trim() !== "") ?? "",
         fields,
       },
+      action,
+      base: document.baseURI,
       buttonRef: element.isConnected ? refOf(element) : null,
       boxes,
       regionText: words.join(" ").replace(/\s+/gu, " ").trim(),
       hiddenNames,
     };
   });
+  const target = targetAddressOf(drawn.action, drawn.form.address, drawn.base);
   const boxes: FormBox[] = [];
   for (const { ref, value, ...box } of drawn.boxes)
   {
@@ -167,11 +173,11 @@ export async function readForm(
     boxes.push({ ref, ...box, label: labels[ref - 1] ?? "", ...(value === null ? {} : { value }) });
   }
   return {
-    form: describeForm(drawn.form),
+    form: describeForm({ ...drawn.form, target }),
     details: drawn.buttonRef === null || boxes.length !== drawn.boxes.length ? null : {
       buttonRef: drawn.buttonRef,
       boxes,
-      targetAddress: drawn.form.target,
+      targetAddress: target,
       regionDigest: createHash("sha256").update(drawn.regionText).digest("hex"),
       hiddenNames: drawn.hiddenNames,
     },

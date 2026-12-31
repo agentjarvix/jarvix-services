@@ -4,6 +4,7 @@ import {
   describeForm,
   type DrawnForm,
   isSameForm,
+  targetAddressOf,
 } from "../src/domain/services/form-descriptor.ts";
 import { siteOf } from "../src/domain/services/site-domain.ts";
 
@@ -79,5 +80,27 @@ describe("The site of an address", () =>
     expect(siteOf("https://ana.github.io/")).not.toBe(siteOf("https://bia.github.io/"));
     expect(siteOf("http://127.0.0.1:80/")).toBe("127.0.0.1");
     expect(siteOf("about:blank")).toBe("");
+  });
+});
+
+describe("Where a form is sent", () =>
+{
+  const page = "https://city.example.com/requests/new?item=7#part-2";
+
+  it.each([
+    ["relative to the site", "/requests/save", page, "https://city.example.com/requests/save"],
+    ["relative to the page", "save?draft=1", page, "https://city.example.com/requests/save?draft=1"],
+    [
+      "relative to the base of the page",
+      "save",
+      "https://city.example.com/app/",
+      "https://city.example.com/app/save",
+    ],
+    ["whole", "https://pay.example.com/start", page, "https://pay.example.com/start"],
+    ["empty, for the page itself", "", page, "https://city.example.com/requests/new?item=7"],
+    ["blank, for the page itself", " ", page, "https://city.example.com/requests/new?item=7"],
+  ])("gives the whole address of an action that is %s", (_, action, base, expected) =>
+  {
+    expect(targetAddressOf(action, page, base)).toBe(expected);
   });
 });
