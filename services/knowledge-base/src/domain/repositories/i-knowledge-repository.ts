@@ -53,8 +53,13 @@ export interface SiteToKeep
   readonly language: SourceLanguage;
   /** What is read behind a sign-in waits for a person to confirm it. */
   readonly hasSignIn: boolean;
-  /** The agents the site answers for. Left out, a new site answers for every agent and one that is there keeps its own. */
-  readonly agentIds?: readonly string[];
+  /**
+   * The agents the site answers for: null says every agent, and an empty list none for now. Left out, a new site answers
+   * for every agent and one that is there keeps its own.
+   */
+  readonly agentIds?: readonly string[] | null;
+  /** With `agentIds` null, the agents that the site leaves out. */
+  readonly exceptAgentIds?: readonly string[];
 }
 
 /** A file the person sent: it is read once from a link the platform gave, and kept under its name. */
@@ -199,8 +204,10 @@ export interface SourceSummary
   readonly text: string | null;
   /** For a note that corrects a passage: which one, and how it is now. */
   readonly replaces: ReplacedPassage | null;
-  /** The agents the source answers for; null says every agent. */
+  /** The agents the source answers for; null says every agent, and an empty list, of a site, none for now. */
   readonly agentIds: readonly string[] | null;
+  /** The agents that a source for every agent leaves out. */
+  readonly exceptAgentIds: readonly string[];
 }
 
 /** A file or a page that could not be read, for the customer to see. */
@@ -352,13 +359,15 @@ export interface IKnowledgeRepository
   ): Promise<boolean>;
   listSources(scope: KnowledgeScope): Promise<readonly SourceSummary[]>;
   /**
-   * Changes the agents a source answers for: a list names only those, null says every agent. False when the source does
-   * not exist or was removed.
+   * Changes the agents a source answers for, with the notes that correct it: a list names only those, and null says every
+   * agent but `exceptAgentIds`, which is only for null. False when the source does not exist or was removed. Throws
+   * SourceNeedsAgentsError for an empty list of anything but a site.
    */
   setSourceAgents(
     scope: KnowledgeScope,
     sourceId: string,
     agentIds: readonly string[] | null,
+    exceptAgentIds?: readonly string[],
   ): Promise<boolean>;
   /** The three below say false when the source does not exist. */
   setCheckInterval(scope: KnowledgeScope, sourceId: string, seconds: number): Promise<boolean>;

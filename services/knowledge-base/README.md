@@ -21,7 +21,7 @@ answer a question and answers only from them. It has its own data, tests, versio
 - The search is by words, in the language of each source, with accents ignored. The tools hide how it works, so it can
   change later.
 - The data of each tenant is kept apart by the database. Which tenant it is comes from the access, never from the model.
-- A source answers for every agent of its tenant, or only for the agents its owner chose (`agentIds`, kept as a list on the source; no list means every agent, including the ones created later). The model's tools (`/mcp`) filter on the agent the Runtime names in `x-jarvix-agent`, never on one the model says; a source limited to other agents is not found by `search`, `read`, `read_document` or `list_documents`. The owner's tools (`/mcp/platform`) see every source and change the list with `agentIds` on `add_source`, `add_upload` and `add_note`, and with `set_source_agents`.
+- A source answers for every agent of its tenant, or only for the agents its owner chose (`agentIds`, kept as a list on the source; no list means every agent, including the ones created later). The model's tools (`/mcp`) filter on the agent the Runtime names in `x-jarvix-agent`, never on one the model says; a source limited to other agents is not found by `search`, `read`, `read_document` or `list_documents`. The owner's tools (`/mcp/platform`) see every source and change the list with `agentIds` on `add_source`, `add_upload` and `add_note`, and with `set_source_agents`. A site can be off for one agent: a list without it, which may be empty, or, for a site of every agent, `exceptAgentIds`. Nothing is erased or read again, and the notes that correct a source always have the same agents as it.
 
 ## Commands
 

@@ -343,3 +343,85 @@ it("refuses in the database a refused reading that answers, and a name with no r
   await expect(change("refused_at = now()")).rejects.toThrow("document_version_refused_closed");
   await expect(change("refused_by = 'person-a'")).rejects.toThrow("document_version_refused_by_someone");
 });
+
+/** What one agent finds of the opening hours, which is all that these sites say. */
+async function foundBy(scope: KnowledgeScope, agentId: string): Promise<readonly string[]>
+{
+  return (await store.search({ ...scope, agentId }, "secretaria abre", 10)).map(({ text }) => text).sort();
+}
+
+it("is off for one agent of all and goes on for the others, and for an agent created later", async () =>
+{
+  const scope = newScope();
+  const site = siteWith({ hasSignIn: false, agentIds: null, exceptAgentIds: ["agent-b", "agent-b"] });
+  await store.keepSite(scope, site);
+  await keep(scope, site.siteId, eight);
+  expect(await foundBy(scope, "agent-a")).toEqual([eight]);
+  expect(await foundBy(scope, "agent-b")).toEqual([]);
+  expect(await foundBy(scope, "agent-created-later")).toEqual([eight]);
+  expect(await answers(scope)).toEqual([eight]);
+  expect(await store.listSources(scope)).toMatchObject([{ agentIds: null, exceptAgentIds: ["agent-b"] }]);
+  // Saved again with no word of its agents, it keeps them; saved with the whole pair, it takes it.
+  const { agentIds: _, exceptAgentIds: __, ...again } = site;
+  await store.keepSite(scope, again);
+  expect(await foundBy(scope, "agent-b")).toEqual([]);
+  await store.keepSite(scope, { ...again, agentIds: null, exceptAgentIds: [] });
+  expect(await foundBy(scope, "agent-b")).toEqual([eight]);
+});
+
+it("comes back for the only agent that had it off, with nothing read again", async () =>
+{
+  const scope = newScope();
+  const site = siteWith({ agentIds: ["agent-a"] });
+  await store.keepSite(scope, site);
+  const saved = await keep(scope, site.siteId, eight);
+  await decide(scope, saved.versionId, "CONFIRMED");
+  expect(await store.setSourceAgents(scope, site.siteId, [])).toBe(true);
+  expect(await foundBy(scope, "agent-a")).toEqual([]);
+  expect(await foundBy(scope, "agent-created-later")).toEqual([]);
+  expect(await store.setSourceAgents(scope, site.siteId, ["agent-a"])).toBe(true);
+  expect(await foundBy(scope, "agent-a")).toEqual([eight]);
+  expect(await foundBy(scope, "agent-created-later")).toEqual([]);
+});
+
+it.each([
+  ["an empty list", ["agent-b"], [], []],
+  ["an exception to every agent", null, null, ["agent-b"]],
+])("hides with the site the notes that correct it, by %s, and gives them back", async (_, on, off, except) =>
+{
+  const scope = newScope();
+  const site = siteWith({ hasSignIn: false, agentIds: on });
+  await store.keepSite(scope, site);
+  await keep(scope, site.siteId, eight);
+  const key = (await store.search(scope, "secretaria abre", 10))[0]?.key ?? "";
+  await store.addNote(scope, { text: nine, language: "portuguese", replaces: { key, version: 1 } });
+  expect(await foundBy(scope, "agent-b")).toEqual([nine, eight]);
+  await store.setSourceAgents(scope, site.siteId, off, except);
+  expect(await foundBy(scope, "agent-b")).toEqual([]);
+  // A correction made while the site is off is born off, and one that moves to the site goes off with it.
+  const late = "A secretaria abre às dez.";
+  await store.addNote(scope, { text: late, language: "portuguese", replaces: { key, version: 1 } });
+  const moved = "A secretaria abre às onze.";
+  const note = await store.addNote(scope, { text: moved, language: "portuguese" });
+  expect(await foundBy(scope, "agent-b")).toEqual([moved]);
+  await store.correctNote(scope, note, moved, { key, version: 1 });
+  expect(await foundBy(scope, "agent-b")).toEqual([]);
+  // The platform sends the agents with each save of the site, and the corrections follow that too.
+  await store.keepSite(scope, { ...site, agentIds: on, exceptAgentIds: [] });
+  expect(await foundBy(scope, "agent-b")).toEqual([eight, nine, late, moved].sort());
+});
+
+it("refuses in the table what would be off in two ways, or an id that is missing", async () =>
+{
+  const scope = newScope();
+  const site = siteWith();
+  await store.keepSite(scope, site);
+  const set = (values: string): Promise<unknown> =>
+    owner.query(`UPDATE source SET ${values} WHERE id = $1`, [site.siteId]);
+  await expect(set("agent_ids = '{a}', except_agent_ids = '{b}'"))
+    .rejects.toThrow(/source_except_agents_of_all_check/u);
+  await expect(set("except_agent_ids = ARRAY[NULL]::text[]")).rejects.toThrow(
+    /source_except_agent_ids_check/u,
+  );
+  await expect(set("agent_ids = ARRAY[NULL]::text[]")).rejects.toThrow(/source_agent_ids_check/u);
+});

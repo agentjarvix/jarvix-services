@@ -80,6 +80,7 @@ export interface Source {
   agentIds: string[] | null;
   checkIntervalSeconds: Generated<number>;
   createdAt: Generated<Timestamp>;
+  exceptAgentIds: Generated<string[]>;
   id: Generated<string>;
   kind: string;
   language: string;

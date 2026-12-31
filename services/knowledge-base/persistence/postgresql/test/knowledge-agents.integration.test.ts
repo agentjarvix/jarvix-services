@@ -407,3 +407,39 @@ it("takes a call for the whole customer on the platform's path with no agent, an
   ]);
   await expect(connect(tenant, undefined, "/mcp")).rejects.toThrow();
 });
+
+it("takes the agents of a site by the tools, whole or with exceptions, and refuses what does not go together", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const site = {
+    kind: "SITE",
+    address: `https://clinica-${randomUUID()}.example.test/`,
+    language: "portuguese",
+  };
+  const siteId = randomUUID();
+  const ofPlatform = { ...site, siteId, hasSignIn: false };
+  await manage(
+    tenant,
+    "add_source",
+    { ...ofPlatform, agentIds: null, exceptAgentIds: ["agent-two"] },
+    SourceIdSchema,
+  );
+  const listed = async (): Promise<unknown> =>
+    (await manage(tenant, "list_sources", {}, SourcesSchema)).sources;
+  expect(await listed()).toMatchObject([{ agentIds: null, exceptAgentIds: ["agent-two"] }]);
+  expect(await manage(tenant, "set_source_agents", { sourceId: siteId, agentIds: [] }, DoneSchema))
+    .toEqual({ done: true });
+  expect(await listed()).toMatchObject([{ agentIds: [], exceptAgentIds: [] }]);
+  const refused: readonly (readonly [string, Record<string, unknown>])[] = [
+    ["set_source_agents", { sourceId: siteId, agentIds: ["agent-one"], exceptAgentIds: ["agent-two"] }],
+    ["add_source", { ...ofPlatform, exceptAgentIds: ["agent-two"] }],
+    ["add_source", { ...ofPlatform, agentIds: ["agent-one"], exceptAgentIds: ["agent-two"] }],
+    ["add_source", { ...site, agentIds: [] }],
+    ["add_source", { ...site, agentIds: null, exceptAgentIds: ["agent-two"] }],
+  ];
+  for (const [name, input] of refused)
+  {
+    await expect(manage(tenant, name, input, z.unknown()), JSON.stringify(input)).rejects.toThrow();
+  }
+  expect(await listed()).toMatchObject([{ agentIds: [], exceptAgentIds: [] }]);
+});

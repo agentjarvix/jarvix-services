@@ -35,6 +35,14 @@ const AgentIdsSchema = z.array(ExternalIdSchema).min(1).describe(
   "The agents of the tenant the source answers for, by their ids. Leave it out for every agent, which includes the ones created later.",
 );
 
+/** The same for a site, which may be left with no agent and turned on again. */
+const SiteAgentIdsSchema = z.array(ExternalIdSchema).nullable();
+const ExceptAgentIdsSchema = z.array(ExternalIdSchema).describe(
+  "With agentIds null, and only then: the agents that do not find the source. An agent created later finds it.",
+);
+const exceptWithoutAll =
+  "exceptAgentIds is only for agentIds null: a list already leaves out whoever is not in it";
+
 /** What a person may send: a PDF, a Word file, a spreadsheet, a photo of a page, or an audio, which arrives as the text of what was said in it. */
 export const uploadContentTypes = [
   "application/pdf",
@@ -113,7 +121,10 @@ const AddSourceInputSchema = z.strictObject({
   address: WebAddressSchema,
   language: LanguageSchema,
   checkIntervalSeconds: IntervalSecondsSchema.optional().describe("One day when not given."),
-  agentIds: AgentIdsSchema.optional(),
+  agentIds: SiteAgentIdsSchema.optional().describe(
+    "The agents of the tenant the source answers for, by their ids. Null, or left out, for every agent, which includes the ones created later. An empty list is only for a siteId: no agent finds the site until it is given one.",
+  ),
+  exceptAgentIds: ExceptAgentIdsSchema.optional(),
   siteId: z.uuid().optional().describe(
     "For a site that the platform reads itself: the platform's id of it, which the source takes. Its pages come only by keep_site_page, and it is never checked here.",
   ),
@@ -122,7 +133,25 @@ const AddSourceInputSchema = z.strictObject({
   ),
 }).check((context) =>
 {
-  const { siteId, hasSignIn, kind, checkIntervalSeconds } = context.value;
+  const { siteId, hasSignIn, kind, checkIntervalSeconds, agentIds, exceptAgentIds } = context.value;
+  if (siteId === undefined && (agentIds?.length === 0 || exceptAgentIds !== undefined))
+  {
+    context.issues.push({
+      code: "custom",
+      message: "An empty agentIds and exceptAgentIds are only for a site with a siteId",
+      input: context.value,
+      path: [exceptAgentIds === undefined ? "agentIds" : "exceptAgentIds"],
+    });
+  }
+  if (exceptAgentIds !== undefined && exceptAgentIds.length > 0 && agentIds !== null)
+  {
+    context.issues.push({
+      code: "custom",
+      message: exceptWithoutAll,
+      input: context.value,
+      path: ["exceptAgentIds"],
+    });
+  }
   if (siteId === undefined && hasSignIn === undefined) return;
   if (
     siteId !== undefined && hasSignIn !== undefined && kind === "SITE" && checkIntervalSeconds === undefined
@@ -195,9 +224,19 @@ const DecidePagesOutputSchema = z.strictObject({
 });
 const SetSourceAgentsInputSchema = z.strictObject({
   sourceId: z.uuid(),
-  agentIds: AgentIdsSchema.nullable().describe(
-    "The agents the source answers for, or null for every agent, which includes the ones created later.",
+  agentIds: SiteAgentIdsSchema.describe(
+    "The agents the source answers for, or null for every agent, which includes the ones created later. An empty list is only for a site: no agent finds it until it is given one.",
   ),
+  exceptAgentIds: ExceptAgentIdsSchema.default([]),
+}).check((context) =>
+{
+  if (context.value.exceptAgentIds.length === 0 || context.value.agentIds === null) return;
+  context.issues.push({
+    code: "custom",
+    message: exceptWithoutAll,
+    input: context.value,
+    path: ["exceptAgentIds"],
+  });
 });
 
 const CorrectNoteInputSchema = z.strictObject({
@@ -233,8 +272,9 @@ const SourceSummarySchema = z.strictObject({
     "For a note of the owner that corrects a passage: which one, and how it is now. Null for anything else.",
   ),
   agentIds: z.array(z.string()).nullable().describe(
-    "The agents the source answers for; null says every agent.",
+    "The agents the source answers for; null says every agent, and an empty list none for now.",
   ),
+  exceptAgentIds: z.array(z.string()).describe("With agentIds null, the agents that do not find the source."),
 });
 const ListSourcesOutputSchema = z.strictObject({ sources: z.array(SourceSummarySchema) });
 
@@ -322,17 +362,23 @@ export function registerKnowledgeManagementTools(
 {
   server.registerTool("add_source", {
     description:
-      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent. With siteId and hasSignIn, it is a site that the platform reads: it is not read here, and calling again for the same siteId changes the address, the language and hasSignIn; with an address of another origin, the pages of the old one stop answering. It is refused when another source in use has the address.",
+      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent. With siteId and hasSignIn, it is a site that the platform reads: it is not read here, and calling again for the same siteId changes the address, the language, hasSignIn and, when agentIds is given, its agents; with an address of another origin, the pages of the old one stop answering. It is refused when another source in use has the address.",
     inputSchema: AddSourceInputSchema,
     outputSchema: SourceIdOutputSchema,
   }, (input) =>
     sized(log, "add_source", async () =>
     {
       const { address, language, siteId, hasSignIn } = input;
-      const agents = input.agentIds === undefined ? {} : { agentIds: input.agentIds };
       if (siteId !== undefined && hasSignIn !== undefined)
       {
-        await knowledge.keepSite(scope, { siteId, address, language, hasSignIn, ...agents });
+        await knowledge.keepSite(scope, {
+          siteId,
+          address,
+          language,
+          hasSignIn,
+          ...(input.agentIds === undefined ? {} : { agentIds: input.agentIds }),
+          ...(input.exceptAgentIds === undefined ? {} : { exceptAgentIds: input.exceptAgentIds }),
+        });
         return { sourceId: siteId };
       }
       return {
@@ -343,7 +389,7 @@ export function registerKnowledgeManagementTools(
           ...(input.checkIntervalSeconds === undefined
             ? {}
             : { checkIntervalSeconds: input.checkIntervalSeconds }),
-          ...agents,
+          ...(input.agentIds === undefined || input.agentIds === null ? {} : { agentIds: input.agentIds }),
         }),
       };
     }));
@@ -450,12 +496,12 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("set_source_agents", {
     description:
-      "Change the agents a source answers for: a list names only those, null says every agent. An agent left out no longer finds the source, at once. The source is not read again and nothing is lost.",
+      "Change the agents a source answers for: a list names only those, null says every agent but exceptAgentIds. An agent left out no longer finds the source nor the notes that correct it, at once, and finds them again when it is given back. The source is not read again and nothing is lost.",
     inputSchema: SetSourceAgentsInputSchema,
     outputSchema: DoneOutputSchema,
   }, (input) =>
     sized(log, "set_source_agents", async () => ({
-      done: await knowledge.setSourceAgents(scope, input.sourceId, input.agentIds),
+      done: await knowledge.setSourceAgents(scope, input.sourceId, input.agentIds, input.exceptAgentIds),
     })));
 
   server.registerTool("set_source_interval", {

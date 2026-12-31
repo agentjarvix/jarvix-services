@@ -187,3 +187,54 @@ it(
   },
   300000,
 );
+
+it(
+  "goes back from V16 only when no source in use is off for an agent, once and for all",
+  async () =>
+  {
+    const lookAt16 = scriptOf("V16", "0-look.sql");
+    const backFrom16 = scriptOf("V16", "1-columns.sql");
+    const environment16 = await startDatabaseEnvironment("16");
+    const owner16 = new pg.Client({ connectionString: environment16.connectionUrl("knowledge_owner") });
+    await owner16.connect();
+    try
+    {
+      await owner16.query(
+        `INSERT INTO source (platform_id, tenant_id, kind, address, language, agent_ids, except_agent_ids, removed_at)
+         VALUES ('app', 'one', 'SITE', 'https://um.exemplo.test/', 'portuguese', NULL, '{b}', NULL),
+           ('app', 'one', 'SITE', 'https://dois.exemplo.test/', 'portuguese', '{}', '{}', NULL),
+           ('app', 'one', 'SITE', 'https://tres.exemplo.test/', 'portuguese', '{a}', '{}', NULL),
+           ('app', 'one', 'SITE', 'https://quatro.exemplo.test/', 'portuguese', '{}', '{}', now())`,
+      );
+      const counts = { sources_off_for_some_agent: "2", columns_to_drop: "1", migrations_to_forget: "1" };
+      expect((await owner16.query(lookAt16)).rows).toEqual([counts]);
+      await expect(owner16.query(backFrom16)).rejects.toThrow("2 sources are off for some agent");
+      await owner16.query("ROLLBACK");
+      expect((await owner16.query(lookAt16)).rows).toEqual([counts]);
+      await owner16.query(
+        "UPDATE source SET agent_ids = NULL, except_agent_ids = '{}' WHERE removed_at IS NULL AND agent_ids IS DISTINCT FROM '{a}'",
+      );
+      for (const time of ["first", "second"])
+      {
+        await owner16.query(backFrom16);
+        expect((await owner16.query(lookAt16)).rows, time).toEqual([{
+          sources_off_for_some_agent: "0",
+          columns_to_drop: "0",
+          migrations_to_forget: "0",
+        }]);
+      }
+      expect((await owner16.query("SELECT agent_ids FROM source WHERE agent_ids IS NOT NULL")).rows)
+        .toEqual([{ agent_ids: ["a"] }]);
+      // V14's rule is back: an empty list is refused for a site too.
+      await expect(owner16.query("UPDATE source SET agent_ids = '{}'")).rejects.toThrow(
+        "source_agent_ids_check",
+      );
+    }
+    finally
+    {
+      await owner16.end();
+      await environment16.stop();
+    }
+  },
+  300000,
+);

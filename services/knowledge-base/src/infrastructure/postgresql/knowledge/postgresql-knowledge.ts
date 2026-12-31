@@ -18,6 +18,7 @@ import { CorrectionHasItsOwnAgentsError } from "../../../domain/exceptions/corre
 import { PassageNotInVersionError } from "../../../domain/exceptions/passage-not-in-version-error.ts";
 import { SiteNotKeptError } from "../../../domain/exceptions/site-not-kept-error.ts";
 import { SiteTakenError } from "../../../domain/exceptions/site-taken-error.ts";
+import { SourceNeedsAgentsError } from "../../../domain/exceptions/source-needs-agents-error.ts";
 import type {
   AddedUpload,
   DecidedVersion,
@@ -354,12 +355,46 @@ async function assertReplaceable(
   return found.sourceId;
 }
 
-/** The agents a source answers for; null says every agent. */
-async function agentsOfSource(transaction: Kysely<DB>, sourceId: string): Promise<string[] | null>
+/** Whom a source answers for, as its two columns keep it. */
+interface SourceAgents
 {
-  const source = await transaction.selectFrom("source").select("agentIds").where("id", "=", sourceId)
+  /** Null says every agent. */
+  readonly agentIds: string[] | null;
+  /** The agents that a source for every agent leaves out. */
+  readonly exceptAgentIds: string[];
+}
+
+function agentsOfSource(transaction: Kysely<DB>, sourceId: string): Promise<SourceAgents>
+{
+  return transaction.selectFrom("source").select(["agentIds", "exceptAgentIds"]).where("id", "=", sourceId)
     .executeTakeFirstOrThrow();
-  return source.agentIds;
+}
+
+/**
+ * Gives a source its agents, and the same ones to the notes that correct its passages and to the notes that correct
+ * those: a correction left behind would tell an agent what the source no longer tells it.
+ */
+async function giveAgents(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  sourceId: string,
+  { agentIds, exceptAgentIds }: SourceAgents,
+): Promise<void>
+{
+  await sql`
+    WITH RECURSIVE corrected(id) AS (
+      SELECT ${sourceId}::uuid
+      UNION
+      SELECT note.id FROM source note
+      JOIN corrected ON note.kind = 'NOTE'
+        AND note.platform_id = ${scope.platformId} AND note.tenant_id = ${scope.tenantId}
+        AND note.replaces_key ~ '^d_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
+        AND substr(split_part(note.replaces_key, '/', 1), 3)::uuid
+          IN (SELECT d.id FROM document d WHERE d.source_id = corrected.id)
+    )
+    UPDATE source SET agent_ids = ${agentIds}::text[], except_agent_ids = ${exceptAgentIds}::text[]
+    WHERE id IN (SELECT id FROM corrected)
+      AND platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}`.execute(transaction);
 }
 
 function hitOf(row: PassageRow, limit: number, corrections: readonly CorrectionRow[]): PassageHit
@@ -682,13 +717,14 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         await freeAddress(transaction, holder.id, site.address);
       }
       const given = { address: site.address, language: site.language, siteHasSignIn: site.hasSignIn };
+      const agents = sourceAgentsOf(site.agentIds, site.exceptAgentIds);
       if (existing === undefined)
       {
         await transaction.insertInto("source").values({
           id: site.siteId,
           kind: "SITE",
           ...given,
-          agentIds: agentIdsOf(site.agentIds),
+          ...agents,
           nextCheckAt: null,
         }).execute();
         return;
@@ -703,8 +739,11 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       await transaction.updateTable("source").set({
         ...given,
         removedAt: null,
-        ...(comesBack || site.agentIds !== undefined ? { agentIds: agentIdsOf(site.agentIds) } : {}),
       }).where("id", "=", site.siteId).execute();
+      if (comesBack || site.agentIds !== undefined)
+      {
+        await giveAgents(transaction, scope, site.siteId, agents);
+      }
       if (existing.language === site.language) return;
       // A search looks for a passage in the language it was kept with, and the same text read again is not kept again.
       await transaction.updateTable("passage").set({ language: site.language })
@@ -796,17 +835,21 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       const corrected = note.replaces === undefined
         ? null
         : await assertReplaceable(transaction, scope, note.replaces, null);
-      const agentIds = corrected === null
-        ? note.agentIds
-        : await agentsOfSource(transaction, corrected) ?? undefined;
+      const agents = corrected === null
+        ? sourceAgentsOf(note.agentIds)
+        : await agentsOfSource(transaction, corrected);
       const address = `note:${randomUUID()}`;
-      const sourceId = await insertSource(transaction, {
-        kind: "NOTE",
-        address,
-        language: note.language,
-        ...(note.saidById === undefined ? {} : { saidById: note.saidById }),
-        ...(agentIds === undefined ? {} : { agentIds }),
-      }, note.replaces);
+      const sourceId = await insertSource(
+        transaction,
+        {
+          kind: "NOTE",
+          address,
+          language: note.language,
+          ...(note.saidById === undefined ? {} : { saidById: note.saidById }),
+        },
+        agents,
+        note.replaces,
+      );
       await insertVersion(transaction, noteVersion(sourceId, address, note.text));
       return sourceId;
     });
@@ -832,7 +875,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           .set({
             replacesKey: replaces.key,
             replacesVersion: replaces.version,
-            agentIds: await agentsOfSource(transaction, corrected),
+            ...await agentsOfSource(transaction, corrected),
           })
           .where("id", "=", sourceId).execute();
       }
@@ -905,6 +948,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         scanned: Boolean(row.scanned) && row.removedAt === null,
         ...noteFieldsOf(noteOf.get(row.id)),
         agentIds: row.agentIds,
+        exceptAgentIds: row.exceptAgentIds,
       }));
     });
   }
@@ -913,29 +957,16 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     scope: KnowledgeScope,
     sourceId: string,
     agentIds: readonly string[] | null,
+    exceptAgentIds: readonly string[] = [],
   ): Promise<boolean>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const given = agentIdsOf(agentIds ?? undefined);
-      const result = await transaction.updateTable("source").set({ agentIds: given })
-        .where("id", "=", sourceId).where("removedAt", "is", null).executeTakeFirst();
-      if (result.numUpdatedRows === 0n) return false;
-      // The notes that correct its passages, and the notes that correct those, answer for the same agents.
-      await sql`
-        WITH RECURSIVE corrected(id) AS (
-          SELECT ${sourceId}::uuid
-          UNION
-          SELECT note.id FROM source note
-          JOIN corrected ON note.kind = 'NOTE'
-            AND note.platform_id = ${scope.platformId} AND note.tenant_id = ${scope.tenantId}
-            AND note.replaces_key ~ '^d_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
-            AND substr(split_part(note.replaces_key, '/', 1), 3)::uuid
-              IN (SELECT d.id FROM document d WHERE d.source_id = corrected.id)
-        )
-        UPDATE source SET agent_ids = ${given}::text[]
-        WHERE id IN (SELECT id FROM corrected) AND id <> ${sourceId}::uuid
-          AND platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}`.execute(transaction);
+      const source = await transaction.selectFrom("source").select("kind")
+        .where("id", "=", sourceId).where("removedAt", "is", null).forUpdate().executeTakeFirst();
+      if (source === undefined) return false;
+      if (agentIds?.length === 0 && source.kind !== "SITE") throw new SourceNeedsAgentsError();
+      await giveAgents(transaction, scope, sourceId, sourceAgentsOf(agentIds, exceptAgentIds));
       return true;
     });
   }
@@ -1531,13 +1562,14 @@ function decodedPart(part: string): string
 
 /**
  * The part of a read's query that leaves out a source limited to other agents. The source is `s`. A call with no agent
- * sees every source; with one, a source answers when it has no list or the list has the agent.
+ * sees every source; with one, a source answers when it has no list or the list has the agent, and does not leave it out.
  */
 function answersFor(scope: KnowledgeScope): RawBuilder<boolean>
 {
   return scope.agentId === undefined
     ? sql<boolean>`true`
-    : sql<boolean>`(s.agent_ids IS NULL OR ${scope.agentId}::text = ANY(s.agent_ids))`;
+    : sql<boolean>`((s.agent_ids IS NULL OR ${scope.agentId}::text = ANY(s.agent_ids))
+        AND NOT ${scope.agentId}::text = ANY(s.except_agent_ids))`;
 }
 
 interface SourceToKeep extends SourceToAdd
@@ -1559,7 +1591,7 @@ async function addOrRestore(
   const given = {
     language: source.language,
     uploadLink: source.uploadLink ?? null,
-    agentIds: agentIdsOf(source.agentIds),
+    ...sourceAgentsOf(source.agentIds),
     ...(source.checkIntervalSeconds === undefined
       ? {}
       : { checkIntervalSeconds: source.checkIntervalSeconds }),
@@ -1626,15 +1658,22 @@ async function freeAddress(transaction: Kysely<DB>, sourceId: string, address: s
     .where("id", "=", sourceId).execute();
 }
 
-/** The agents a source answers for as the column keeps them: no list says every agent, and a list is kept once for each id. */
-function agentIdsOf(agentIds: readonly string[] | undefined): string[] | null
+/** The agents a source answers for as the columns keep them: no list says every agent, and each id is kept once. */
+function sourceAgentsOf(
+  agentIds: readonly string[] | null | undefined,
+  exceptAgentIds: readonly string[] = [],
+): SourceAgents
 {
-  return agentIds === undefined ? null : [...new Set(agentIds)];
+  return {
+    agentIds: agentIds === undefined || agentIds === null ? null : [...new Set(agentIds)],
+    exceptAgentIds: [...new Set(exceptAgentIds)],
+  };
 }
 
 async function insertSource(
   transaction: Kysely<DB>,
-  source: SourceToAdd,
+  source: Omit<SourceToAdd, "agentIds">,
+  agents: SourceAgents,
   replaces?: PassageInVersion,
 ): Promise<string>
 {
@@ -1648,7 +1687,7 @@ async function insertSource(
     saidById: source.saidById ?? null,
     replacesKey: replaces?.key ?? null,
     replacesVersion: replaces?.version ?? null,
-    agentIds: agentIdsOf(source.agentIds),
+    ...agents,
   }).returning("id").executeTakeFirstOrThrow();
   return inserted.id;
 }
