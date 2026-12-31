@@ -17,8 +17,8 @@ The rules that all the services share, such as access and tenants, are in
 
 - Reminders come here as they were built in the current Jarvix. Runtime reminds someone
   only when this capability is turned on for it.
-- Routines, such as a summary every Monday, belong to the reminders service, and come after
-  day 0. The daily summary is not one of them, and is ready from day 0.
+- Routines, such as a summary every Monday, belong to the reminders service. The daily
+  summary is not one of them.
 - **Group or private.** What was born in a Group goes to the Group, and what is private stays in
   private. The user decided it on 2026-12-31.
   - A Reminder of a Group with no assignee arrives as one message in the Group. It never insists.
@@ -31,14 +31,14 @@ The rules that all the services share, such as access and tenants, are in
   - A Person can ask to change the place, in both directions. With no assignee, only who created the
     Reminder can ask for it in private.
   - When Jarvix can't write in the Group, the assignee gets one private line that says so.
-    **Not built yet:** with no assignee, who created the Reminder gets that line.
-- **Tasks heard in a Group.** Decided on 2026-12-31, and not built yet. It replaces noting them in
+    With no assignee, who created the Reminder gets it.
+- **Tasks heard in a Group.** Decided on 2026-12-31. It replaces noting them in
   silence, as in "From conversation" below.
   - When people agree on tasks without talking to Jarvix, it waits for the conversation to settle.
     Then it sends one message in the Group with who does what, and asks whether to note them.
   - It saves them only with a yes, and tells nobody in private.
   - Small items, such as "acabou o café", and "já agendei a call" stay automatic, with no question.
-- **Routines.** Decided on 2026-12-31, and not built yet. At a set time, Jarvix does a piece of work
+- **Routines.** Decided on 2026-12-31. At a set time, Jarvix does a piece of work
   by itself and sends the result.
   - A routine is its own record here, on the same schedule as the Reminders. It keeps what to do and
     the last result, which is erased with the Person or the Group.
@@ -54,7 +54,7 @@ The rules that all the services share, such as access and tenants, are in
     the conversation goes on as usual when the Person answers.
   - When it insists, the model picks the next time, from 15 minutes to 7 days ahead, also at night.
     What the Person says about the time wins.
-  - **Not built yet:** Reminders of the same Person, or of the same Group, due at the same minute go in one message.
+  - Reminders of the same Person, or of the same Group, due at the same minute go in one message.
     When "feito" doesn't say which one, Jarvix asks.
 
 ## What the current Jarvix does
