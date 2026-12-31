@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { appAPerson, type Caller, type McpHarness, startHarness, tool } from "./support/mcp-harness.ts";
+import {
+  appAPerson,
+  type Caller,
+  connect,
+  type McpHarness,
+  startHarness,
+  tool,
+} from "./support/mcp-harness.ts";
 
 const SavedSchema = z.object({ saved: z.boolean(), reminder: z.object({ id: z.uuid() }).optional() });
 const CompletedSchema = z.object({ completed: z.boolean() });
@@ -61,6 +68,43 @@ it("refuses a moment that is now or past, and a Reminder with no repetition wait
   finally
   {
     harness.store.moveInsistence = true;
+  }
+});
+
+it("takes a moment from 15 minutes to 7 days ahead, and moves nothing for any other", async () =>
+{
+  const id = await save(appAPerson, "Beber água");
+  // It is 09:00 of 2026-12-24 for the caller.
+  const refused = [
+    ["2026-12-24T08:59", "NOT_IN_THE_FUTURE"],
+    ["2026-12-24T09:03", "TOO_SOON"],
+    ["2026-12-24T09:14", "TOO_SOON"],
+    ["2026-12-31T09:01", "TOO_FAR"],
+    ["2027-01-01T09:00", "TOO_FAR"],
+  ] as const;
+  for (const [at, code] of refused)
+  {
+    expect(await insist(appAPerson, id, at)).toEqual({ status: "REFUSED", code });
+  }
+  const client = await connect(harness, appAPerson);
+  try
+  {
+    for (const at of ["amanhã cedo", "2026-13-45T99:99", "", 15, null])
+    {
+      const result = await client.callTool({ name: "insist_again", arguments: { reminderId: id, at } });
+      expect(result.isError).toBe(true);
+    }
+  }
+  finally
+  {
+    await client.close();
+  }
+  // Nothing was moved, so the repetition the sweep left for the next day stays.
+  expect(harness.store.insisted.has(id)).toBe(false);
+  for (const at of ["2026-12-24T09:15", "2026-12-24T09:20", "2026-12-30T09:00", "2026-12-31T09:00"])
+  {
+    expect(await insist(appAPerson, id, at)).toEqual({ status: "MOVED" });
+    expect(harness.store.insisted.get(id)).toBe(at);
   }
 });
 

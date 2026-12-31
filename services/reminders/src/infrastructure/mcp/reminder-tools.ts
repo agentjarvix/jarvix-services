@@ -13,6 +13,10 @@ import { type ResultLog, sized } from "./tool-result-size.ts";
 /** A query returns at most this many Reminders. */
 const maximumFoundReminders = 50;
 
+/** The soonest and the latest that an insisting Reminder may be repeated, counted from now, in minutes. */
+const soonestRepetitionMinutes = 15;
+const latestRepetitionMinutes = 7 * 24 * 60;
+
 /** What a tool needs besides the caller: the store, the clock, the time zone and where results are logged. */
 export interface ReminderToolDependencies
 {
@@ -293,6 +297,20 @@ export function localMoment(now: Date, timeZone: string): string
   return now.toLocaleString("sv-SE", { timeZone }).replace(" ", "T").slice(0, 16);
 }
 
+/** Why a local moment is not one to repeat a Reminder at, to the minute as people say it, or null when it is. */
+function outsideRepetitionWindow(
+  at: string,
+  now: Date,
+  timeZone: string,
+): "NOT_IN_THE_FUTURE" | "TOO_SOON" | "TOO_FAR" | null
+{
+  const after = (minutes: number): string =>
+    localMoment(new Date(now.getTime() + minutes * 60 * 1000), timeZone);
+  if (at <= after(0)) return "NOT_IN_THE_FUTURE";
+  if (at < after(soonestRepetitionMinutes)) return "TOO_SOON";
+  return at > after(latestRepetitionMinutes) ? "TOO_FAR" : null;
+}
+
 /** The local date and time an alert fires, as YYYY-MM-DDTHH:mm, or null when it has no moment. */
 function localAlertMoment(reminder: Reminder, alert: ReminderAlert): string | null
 {
@@ -486,15 +504,22 @@ const LinkWorkReminderOutputSchema = z.discriminatedUnion("status", [
 export const InsistAgainInputSchema = z.strictObject({
   reminderId: z.uuid().describe("The id of the Reminder whose insisting alert just went off."),
   at: z.iso.datetime({ local: true, precision: -1 }).describe(
-    "The local date and time, in the person's timezone, such as 2026-12-25T09:00, when to remind again. It must still be to come.",
+    "The local date and time, in the person's timezone, such as 2026-12-25T09:00, when to remind again: at least 15 minutes and at most 7 days from now.",
   ),
 });
 const InsistAgainOutputSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("MOVED") }),
   z.strictObject({
     status: z.literal("REFUSED"),
-    code: z.enum(["REMINDER_UNAVAILABLE", "NOT_YOURS", "NOT_IN_THE_FUTURE", "NOTHING_WAITING"]).describe(
-      "REMINDER_UNAVAILABLE: no such open Reminder of the caller. NOT_YOURS: it is for someone else. NOT_IN_THE_FUTURE: at is now or past. NOTHING_WAITING: it has no repetition waiting.",
+    code: z.enum([
+      "REMINDER_UNAVAILABLE",
+      "NOT_YOURS",
+      "NOT_IN_THE_FUTURE",
+      "TOO_SOON",
+      "TOO_FAR",
+      "NOTHING_WAITING",
+    ]).describe(
+      "REMINDER_UNAVAILABLE: no such open Reminder of the caller. NOT_YOURS: it is for someone else. NOT_IN_THE_FUTURE: at is now or past. TOO_SOON: at is less than 15 minutes from now. TOO_FAR: at is more than 7 days from now. NOTHING_WAITING: it has no repetition waiting.",
     ),
   }),
 ]);
@@ -787,7 +812,7 @@ export function registerReminderTools(
 
   server.registerTool("insist_again", {
     description:
-      "Choose when an insisting Reminder is repeated next, when its alert that insists until the person confirms has just gone off. Without this call it repeats at the same time tomorrow. It moves that one waiting repetition and never adds a second. Completing the Reminder stops it.",
+      "Choose when an insisting Reminder is repeated next, when its alert that insists until the person confirms has just gone off. Without this call, or when it is refused, it repeats at the same time tomorrow. It moves that one waiting repetition and never adds a second. Completing the Reminder stops it.",
     inputSchema: InsistAgainInputSchema,
     outputSchema: InsistAgainOutputSchema,
   }, (input) =>
@@ -814,10 +839,8 @@ export function registerReminderTools(
         timeZone,
       );
       const zone = zoneOf(recipients, audience.actorId, timeZone);
-      if (input.at.slice(0, 16) <= localMoment(now(), zone))
-      {
-        return { status: "REFUSED" as const, code: "NOT_IN_THE_FUTURE" as const };
-      }
+      const outside = outsideRepetitionWindow(input.at.slice(0, 16), now(), zone);
+      if (outside !== null) return { status: "REFUSED" as const, code: outside };
       const moved = await reminders.insistAgain(
         audience.scope,
         reminder.id,
