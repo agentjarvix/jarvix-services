@@ -200,6 +200,19 @@ export function registerKnowledgeTools(
       };
     }, (result) => result.found ? 1 : 0));
 
+  registerDocumentReadingTools(server, scope, { knowledge, log });
+}
+
+/**
+ * The two tools that read a document whole: on the model's path for the agent it answers for, and on the platform's
+ * path, which acts for the whole tenant, for every source.
+ */
+export function registerDocumentReadingTools(
+  server: McpServer,
+  scope: KnowledgeScope,
+  { knowledge, log }: KnowledgeToolDependencies,
+): void
+{
   server.registerTool("read_document", {
     description:
       "Read a whole document of the business, page by page in its order: each page has whole passages, and nextCursor gives the next one until it is null. Use it when a passage is not enough, such as a page that must be read in full. When a passage has correctedBy, read those keys too: the owner corrected something it says.",

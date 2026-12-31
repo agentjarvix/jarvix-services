@@ -12,7 +12,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IKnowledgeRepository } from "../../domain/repositories/i-knowledge-repository.ts";
 import { registerKnowledgeManagementTools } from "./knowledge-management-tools.ts";
-import { registerKnowledgeTools } from "./knowledge-tools.ts";
+import { registerDocumentReadingTools, registerKnowledgeTools } from "./knowledge-tools.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
 /** A caller sends the headers of its person and groups: the default 16 KB is too small for them. */
@@ -64,7 +64,12 @@ export function createKnowledgeMcpServer(
   const owner = { platformId: caller.platformId, tenantId: caller.tenantId };
   // The model answers for the agent the Runtime named, and never for the one it says: a source limited to other agents
   // is not there for it. The platform's own path acts for the whole tenant and sees every source.
-  if (surface === "PLATFORM") registerKnowledgeManagementTools(server, owner, dependencies);
+  if (surface === "PLATFORM")
+  {
+    registerKnowledgeManagementTools(server, owner, dependencies);
+    // A study of the tenant reads every source, so it reads the documents through this path as well.
+    registerDocumentReadingTools(server, owner, dependencies);
+  }
   else registerKnowledgeTools(server, { ...owner, agentId: caller.agentId }, dependencies);
   return server;
 }

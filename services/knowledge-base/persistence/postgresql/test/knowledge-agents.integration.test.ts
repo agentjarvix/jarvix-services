@@ -379,3 +379,15 @@ it("moves the corrections of a source, and the corrections of those, when its ag
   expect([widened.get(source), widened.get(first), widened.get(second)]).toEqual([null, null, null]);
   expect((await hitsFor(tenant, "agent-three", "convênio da clínica")).length).toBeGreaterThan(0);
 });
+
+it("lets the owner's path list and read the documents of a source limited to other agents, which the model's path leaves out", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const limited = await note(tenant, "A escala dos médicos da clínica muda às sextas.", ["agent-one"]);
+  const listed = await manage(tenant, "list_documents", { sourceId: limited }, DocumentsSchema);
+  expect(listed.documents).toHaveLength(1);
+  const document = listed.documents[0]?.id ?? "";
+  expect(await manage(tenant, "read_document", { document }, FoundSchema)).toMatchObject({ found: true });
+  // Another agent, on the model's path, finds neither the source's documents nor the document.
+  expect(await seenBy(tenant, "agent-two", limited, "escala dos médicos")).toEqual(nothing);
+});
