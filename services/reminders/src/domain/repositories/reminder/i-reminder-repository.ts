@@ -16,8 +16,10 @@ export interface ReminderOwner
 }
 
 /**
- * Who an alert reaches and in which time zone, as the application says it: the owner of a list, and the person who
- * receives its alerts, which is the owner itself for a person's list and each member for a group's.
+ * Whom an alert may reach and in which time zone, as the application says it: the owner of a list, and who receives its
+ * alerts. For a person's list that is the owner itself. For a group's it is the group, with the zone that counts where
+ * that of the Reminder's creator is not kept, and each member, for a Reminder assigned to them or that they wrote to
+ * someone outside.
  */
 export interface ReminderRecipient
 {
@@ -209,8 +211,9 @@ export interface IReminderRepository
    */
   noteCaller(scope: ReminderScope, facts: ReminderCallerFacts, defaultZone: string): Promise<void>;
   /**
-   * Whom the alerts of the owners' lists reach, each in their own time zone: a person's list its person; a group's, its
-   * kept members, or the actor alone when none are kept; `defaultZone` where a zone is not known.
+   * Whom the alerts of the owners' lists may reach: a person's list its person, in their time zone; a group's, the group
+   * in `defaultZone`, and its kept members, or the actor alone when none are kept, each in their own;
+   * `defaultZone` also where a zone is not known.
    */
   recipients(
     scope: ReminderScope,

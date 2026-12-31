@@ -3,12 +3,17 @@ import { EventEnvelopeSchema } from "@agentjarvix/sdk/webhook";
 import { z } from "zod";
 import { ApplicationIdSchema } from "../../domain/services/reminder/application-id.ts";
 
-/** A reminder's alert has come for one recipient; the key tells the application it is the same alert if it repeats. */
+/**
+ * A reminder's alert has come for one recipient, or for a Group when `recipientId` is null: an unassigned Reminder of a
+ * Group has one alert, which the application tells in the Group. The key tells the application it is the same
+ * alert if it repeats.
+ */
 export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
   event: z.literal("reminder.due"),
   payload: z.strictObject({
     reminderId: z.uuid(),
-    recipientId: ApplicationIdSchema,
+    /** Null for a Group's alert, which then names its Group in `groupId`. */
+    recipientId: ApplicationIdSchema.nullable(),
     title: z.string().min(1),
     dueAt: z.iso.datetime(),
     insistUntilConfirmed: z.boolean(),
@@ -24,7 +29,10 @@ export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
     dueTime: z.iso.time({ precision: -1 }).nullable().optional(),
     /** The Group that owns the Reminder's list; null for a personal list. */
     groupId: ApplicationIdSchema.nullable().optional(),
-  }),
+  }).refine(
+    ({ recipientId, groupId }) => recipientId !== null || (groupId !== undefined && groupId !== null),
+    { error: "A Group's alert names its Group", path: ["groupId"] },
+  ),
 });
 
 /** The sender of an input of a group is offered a pending item, which the application asks them to keep. */

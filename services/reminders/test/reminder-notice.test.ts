@@ -77,6 +77,19 @@ it("reads a notice kept before the list and the due moment were told as one with
   expect(told.event === "reminder.due" && told.payload.groupId).toBeNull();
 });
 
+it("reads a Group's alert, which names its Group and no person, and refuses one that names neither", () =>
+{
+  const forGroup = { ...event.payload, recipientId: null, groupId: "group-1" };
+  expect(ReminderEventSchema.safeParse({ ...event, payload: forGroup }).success).toBe(true);
+  expect(ReminderEventSchema.safeParse({ ...event, payload: { ...forGroup, groupId: null } }).success).toBe(
+    false,
+  );
+  expect(
+    ReminderEventSchema.safeParse({ ...event, payload: { ...event.payload, recipientId: null } }).success,
+  )
+    .toBe(false);
+});
+
 it("reads a daily summary with its Reminders, or one kept before they were told, and refuses more than 50", () =>
 {
   const summary = {

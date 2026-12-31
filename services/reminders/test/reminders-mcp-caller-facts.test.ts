@@ -84,11 +84,12 @@ it("replaces a group's members when told, keeps them when not told and empties t
   expect(harness.store.members.get(keyOf("group-1"))).toEqual([]);
 });
 
-it("works an alert out for every member of the group in their own zone, and for the actor alone when none are kept", async () =>
+it("names the group and every member in their own zone as whom an alert may reach, and the actor alone when none are kept", async () =>
 {
   harness.store.savedFor.length = 0;
   await save(withHeaders(appAGroup, { "x-jarvix-group-members": "" }), "Sem membros");
   expect(harness.store.savedFor.at(-1)).toEqual([
+    { ownerId: "group-1", recipientId: "group-1", timeZone: "America/Sao_Paulo" },
     { ownerId: "group-1", recipientId: "person-1", timeZone: "America/Recife" },
   ]);
   await tool(
@@ -103,6 +104,7 @@ it("works an alert out for every member of the group in their own zone, and for 
   );
   await save(appAGroup, "Com membros");
   expect(harness.store.savedFor.at(-1)).toEqual([
+    { ownerId: "group-1", recipientId: "group-1", timeZone: "America/Sao_Paulo" },
     { ownerId: "group-1", recipientId: "person-1", timeZone: "Europe/Lisbon" },
     { ownerId: "group-1", recipientId: "person-2", timeZone: "America/Sao_Paulo" },
   ]);

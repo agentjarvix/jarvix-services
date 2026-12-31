@@ -495,7 +495,8 @@ export class PostgreSqlReminders implements IReminderRepository
         }
         if (removed.length > 0 || added.length > 0)
         {
-          // A member who joined has no alerts yet on the group's Reminders and one who left must have none.
+          // A member who left must have no alert, and one who came back has theirs again. The group's own alert stays as it
+          // is, whoever joins or leaves.
           const recipients = await this.recipientsIn(
             transaction,
             [{ id: facts.groupId, kind: "GROUP" }],
@@ -505,9 +506,11 @@ export class PostgreSqlReminders implements IReminderRepository
           const open = await sql<ReminderIdRow>`SELECT reminder.id FROM reminder
             JOIN reminder_list list ON list.id = reminder.list_id
             WHERE list.owner_kind = 'GROUP' AND list.owner_id = ${facts.groupId}
-              AND reminder.completed_at IS NULL AND jsonb_array_length(reminder.alerts) > 0`.execute(
-            transaction,
-          );
+              AND reminder.completed_at IS NULL AND jsonb_array_length(reminder.alerts) > 0
+              AND (reminder.assignee_id IS NOT NULL OR reminder.recipient IS NOT NULL OR reminder.daily_summary)`
+            .execute(
+              transaction,
+            );
           for (const row of open.rows)
           {
             await sql`SELECT reminder_reschedule_alerts(${row.id}, ${JSON.stringify(recipients)}::jsonb)`
@@ -558,11 +561,14 @@ export class PostgreSqlReminders implements IReminderRepository
         return [{ ownerId: owner.id, recipientId: owner.id, timeZone: zoneOf(owner.id) }];
       }
       const people = members.filter((row) => row.groupId === owner.id).map((row) => row.personId);
-      return (people.length === 0 ? [actorId] : people).map((personId) => ({
-        ownerId: owner.id,
-        recipientId: personId,
-        timeZone: zoneOf(personId),
-      }));
+      return [
+        { ownerId: owner.id, recipientId: owner.id, timeZone: defaultZone },
+        ...(people.length === 0 ? [actorId] : people).map((personId) => ({
+          ownerId: owner.id,
+          recipientId: personId,
+          timeZone: zoneOf(personId),
+        })),
+      ];
     });
   }
 

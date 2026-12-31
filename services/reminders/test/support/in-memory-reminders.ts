@@ -308,11 +308,14 @@ export class InMemoryReminders implements IReminderRepository
         return [{ ownerId: owner.id, recipientId: owner.id, timeZone: zoneOf(owner.id) }];
       }
       const people = this.members.get(JSON.stringify([key, owner.id])) ?? [];
-      return (people.length === 0 ? [actorId] : people).map((personId) => ({
-        ownerId: owner.id,
-        recipientId: personId,
-        timeZone: zoneOf(personId),
-      }));
+      return [
+        { ownerId: owner.id, recipientId: owner.id, timeZone: defaultZone },
+        ...(people.length === 0 ? [actorId] : people).map((personId) => ({
+          ownerId: owner.id,
+          recipientId: personId,
+          timeZone: zoneOf(personId),
+        })),
+      ];
     }));
   }
 
