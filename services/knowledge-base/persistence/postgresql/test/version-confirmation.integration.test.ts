@@ -11,7 +11,6 @@ import type {
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import {
   PostgreSqlKnowledge,
-  waitingExcerptLimit,
 } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
@@ -86,9 +85,20 @@ async function answers(scope: KnowledgeScope): Promise<readonly string[]>
   return (await store.search(scope, "secretaria abre", 5)).map(({ text }) => text);
 }
 
-async function waiting(scope: KnowledgeScope): Promise<readonly string[]>
+async function waiting(scope: KnowledgeScope, sourceId: string): Promise<readonly string[]>
 {
-  return (await store.listWaiting(scope, 10)).map(({ excerpt }) => excerpt);
+  return (await store.listWaiting(scope, sourceId)).map(({ text }) => text);
+}
+
+/** How many of these are confirmed after the person says so. */
+async function confirm(
+  scope: KnowledgeScope,
+  versionIds: readonly string[],
+  personId: string,
+): Promise<number>
+{
+  const decided = await store.decideVersions(scope, versionIds, "CONFIRMED", personId);
+  return decided.filter(({ superseded }) => !superseded).length;
 }
 
 it("answers with a page only after a person confirms it, and says who and when", async () =>
@@ -102,23 +112,28 @@ it("answers with a page only after a person confirms it, and says who and when",
   expect(await store.readDocument(scope, document, null)).toBeNull();
   expect((await store.listDocuments(scope, sourceId, null)).documents).toEqual([]);
   expect(await store.listSources(scope)).toMatchObject([{ hasText: false }]);
-  expect(await store.listWaiting(scope, 10)).toMatchObject([{
+  expect(await store.listWaiting(scope, sourceId)).toMatchObject([{
     versionId: saved.versionId,
-    sourceId,
     address,
-    excerpt: "A secretaria abre às oito.",
+    title: "A secretaria abre às oito.",
+    text: "A secretaria abre às oito.",
+    confirmedText: null,
   }]);
 
-  expect(await store.confirmVersions(scope, [saved.versionId], "person-a")).toBe(1);
+  expect(await confirm(scope, [saved.versionId], "person-a")).toBe(1);
   expect(await answers(scope)).toEqual(["A secretaria abre às oito."]);
-  expect(await waiting(scope)).toEqual([]);
+  expect(await waiting(scope, sourceId)).toEqual([]);
   const { rows } = await owner.query(
     `SELECT confirmed_by, confirmed_at > fetched_at AS later, guidance_digest FROM document_version WHERE id = $1`,
     [saved.versionId],
   );
   expect(rows).toEqual([{ confirmed_by: "person-a", later: true, guidance_digest: null }]);
-  // Confirmed again, nothing changes, nor who did it.
-  expect(await store.confirmVersions(scope, [saved.versionId], "person-b")).toBe(0);
+  // Confirmed again, it is as the person says, and who did it stays.
+  expect(await confirm(scope, [saved.versionId], "person-b")).toBe(1);
+  expect(
+    (await owner.query("SELECT confirmed_by FROM document_version WHERE id = $1", [saved.versionId])).rows,
+  )
+    .toEqual([{ confirmed_by: "person-a" }]);
 });
 
 it("goes on answering with what was confirmed while a new reading waits, and only the newest one waits", async () =>
@@ -126,7 +141,7 @@ it("goes on answering with what was confirmed while a new reading waits, and onl
   const scope = newScope();
   const sourceId = await siteOf(scope);
   const first = await read(scope, sourceId, "A secretaria abre às oito.", waits);
-  await store.confirmVersions(scope, [first.versionId], "person-a");
+  await confirm(scope, [first.versionId], "person-a");
   const second = await read(scope, sourceId, "A secretaria abre às nove.", waits);
   expect(await answers(scope)).toEqual(["A secretaria abre às oito."]);
   expect((await store.listDocuments(scope, sourceId, null)).documents).toMatchObject([
@@ -138,10 +153,10 @@ it("goes on answering with what was confirmed while a new reading waits, and onl
     changed: false,
   });
   const third = await read(scope, sourceId, "A secretaria abre às dez.", waits);
-  expect(await waiting(scope)).toEqual(["A secretaria abre às dez."]);
+  expect(await waiting(scope, sourceId)).toEqual(["A secretaria abre às dez."]);
   // The list that a person has open may name one that is gone.
-  expect(await store.confirmVersions(scope, [second.versionId], "person-a")).toBe(0);
-  expect(await store.confirmVersions(scope, [second.versionId, third.versionId], "person-a")).toBe(1);
+  expect(await confirm(scope, [second.versionId], "person-a")).toBe(0);
+  expect(await confirm(scope, [second.versionId, third.versionId], "person-a")).toBe(1);
   expect(await answers(scope)).toEqual(["A secretaria abre às dez."]);
 });
 
@@ -150,13 +165,13 @@ it("asks nobody any more when the page says again what was confirmed", async () 
   const scope = newScope();
   const sourceId = await siteOf(scope);
   const first = await read(scope, sourceId, "A secretaria abre às oito.", waits);
-  await store.confirmVersions(scope, [first.versionId], "person-a");
+  await confirm(scope, [first.versionId], "person-a");
   await read(scope, sourceId, "A secretaria abre às nove.", waits);
   expect(await read(scope, sourceId, "A secretaria abre às oito.", waits)).toMatchObject({
     versionId: first.versionId,
     changed: false,
   });
-  expect(await waiting(scope)).toEqual([]);
+  expect(await waiting(scope, sourceId)).toEqual([]);
   expect(await answers(scope)).toEqual(["A secretaria abre às oito."]);
 });
 
@@ -167,7 +182,7 @@ it("answers at once with what the guidance allowed, by the digest of it, and wit
   await read(scope, sourceId, "A secretaria abre às oito.", waits);
   await read(scope, sourceId, "A secretaria abre às nove.", { kind: "GUIDANCE", digest });
   expect(await answers(scope)).toEqual(["A secretaria abre às nove."]);
-  expect(await waiting(scope)).toEqual([]);
+  expect(await waiting(scope, sourceId)).toEqual([]);
   await read(scope, sourceId, "A secretaria abre às dez.");
   const { rows } = await owner.query(
     `SELECT v.text_hash, v.guidance_digest, v.confirmed_by, v.confirmed_at IS NOT NULL AS has_date
@@ -193,7 +208,7 @@ it("never takes a reading that waits for an earlier version", async () =>
   const cursor = Buffer.from(JSON.stringify({ version: saved.versionId, ordinal: 0 })).toString("base64url");
   expect(await store.readDocument(scope, document, cursor)).toBeNull();
 
-  await store.confirmVersions(scope, [saved.versionId], "person-a");
+  await confirm(scope, [saved.versionId], "person-a");
   await store.addNote(scope, { text: "Abre às sete.", language: "portuguese", replaces: passage });
   expect(await store.recordUse(scope, "turn-1", [passage])).toBe(1);
   expect((await store.readDocument(scope, document, cursor))?.passages).toMatchObject([
@@ -207,14 +222,14 @@ it("shows and confirms only what is of the tenant, and of a source that was not 
   const sourceId = await siteOf(scope);
   const saved = await read(scope, sourceId, "A secretaria abre às oito.", waits);
   const other = newScope();
-  expect(await waiting(other)).toEqual([]);
-  expect(await store.confirmVersions(other, [saved.versionId], "person-a")).toBe(0);
+  expect(await waiting(other, sourceId)).toEqual([]);
+  expect(await confirm(other, [saved.versionId], "person-a")).toBe(0);
   await store.removeSource(scope, sourceId);
-  expect(await waiting(scope)).toEqual([]);
-  expect(await store.confirmVersions(scope, [saved.versionId], "person-a")).toBe(0);
+  expect(await waiting(scope, sourceId)).toEqual([]);
+  expect(await confirm(scope, [saved.versionId], "person-a")).toBe(0);
   // Added again, it answers and asks only with what is read from now on.
   await siteOf(scope);
-  expect(await waiting(scope)).toEqual([]);
+  expect(await waiting(scope, sourceId)).toEqual([]);
   expect(await answers(scope)).toEqual([]);
 });
 
@@ -222,7 +237,7 @@ it("takes the name of an erased person from what they confirmed, which goes on a
 {
   const scope = newScope();
   const saved = await read(scope, await siteOf(scope), "A secretaria abre às oito.", waits);
-  await store.confirmVersions(scope, [saved.versionId], "person-a");
+  await confirm(scope, [saved.versionId], "person-a");
   expect(await store.erasePerson(scope, "person-b")).toBe(0);
   expect(await store.erasePerson(scope, "person-a")).toBe(1);
   expect(await store.erasePerson(scope, "person-a")).toBe(0);
@@ -234,19 +249,33 @@ it("takes the name of an erased person from what they confirmed, which goes on a
   expect(rows).toEqual([{ confirmed_by: null, has_date: true }]);
 });
 
-it("shows the beginning of a long reading, and as many as were asked, the oldest first", async () =>
+it("shows the whole of a long reading and of what answers meanwhile, the oldest first, of one source", async () =>
 {
   const scope = newScope();
-  for (const [index, page] of ["a", "b"].entries())
-  {
-    const sourceId = await store.addSource(scope, {
-      kind: "SITE",
-      address: `https://sistema.exemplo.test/${page}`,
-      language: "portuguese",
-    });
-    await read(scope, sourceId, String(index).repeat(waitingExcerptLimit + 1), waits);
-  }
-  expect(await store.listWaiting(scope, 1)).toMatchObject([{ excerpt: "0".repeat(waitingExcerptLimit) }]);
+  const sourceId = await siteOf(scope);
+  const long = `${"a".repeat(2000)}\n${"b".repeat(2000)}`;
+  const first = await read(scope, sourceId, long, waits);
+  await confirm(scope, [first.versionId], "person-a");
+  await read(scope, sourceId, `${long}\nmais`, waits);
+  await store.saveVersion(scope, {
+    sourceId,
+    address: `${address}#outra`,
+    title: null,
+    textHash: "outra",
+    scanned: false,
+    passages: [{ path: "p-1", parentPath: null, heading: null, text: "outra", scanned: false }],
+    confirmation: waits,
+  });
+  expect(await store.listWaiting(scope, sourceId)).toMatchObject([
+    { address, text: `${long}\nmais`, confirmedText: long },
+    { address: `${address}#outra`, title: null, text: "outra", confirmedText: null },
+  ]);
+  const other = await store.addSource(scope, {
+    kind: "SITE",
+    address: "https://outro.exemplo.test/",
+    language: "portuguese",
+  });
+  expect(await waiting(scope, other)).toEqual([]);
 });
 
 it("refuses in the database a reading that waits and answers, and one with two reasons to answer", async () =>

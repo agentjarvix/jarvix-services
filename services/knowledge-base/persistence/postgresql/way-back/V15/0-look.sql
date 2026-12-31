@@ -1,0 +1,11 @@
+-- Counts what going back from V15 would change. It only reads, and runs before and after 1-columns.sql: at the end all
+-- are 0. The counts of rows are asked through the row as JSON, so that they also work once the columns are gone.
+SELECT
+  (SELECT count(*) FROM services_knowledge.document_version AS version
+    WHERE to_jsonb(version) ->> 'refused_at' IS NOT NULL) AS versions_a_person_refused,
+  (SELECT count(*) FROM services_knowledge.source AS site
+    WHERE to_jsonb(site) ->> 'site_has_sign_in' IS NOT NULL) AS sites_the_platform_reads,
+  (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'services_knowledge'
+    AND ((table_name = 'document_version' AND column_name IN ('refused_at', 'refused_by'))
+      OR (table_name = 'source' AND column_name = 'site_has_sign_in'))) AS columns_to_drop,
+  (SELECT count(*) FROM services_knowledge.flyway_schema_history WHERE version = '15') AS migrations_to_forget;

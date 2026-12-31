@@ -44,6 +44,19 @@ export interface SourceToAdd
   readonly agentIds?: readonly string[];
 }
 
+/** A site that the platform reads and this service never does: its pages come one by one. */
+export interface SiteToKeep
+{
+  /** The platform's own id of the site, which the source takes. */
+  readonly siteId: string;
+  readonly address: string;
+  readonly language: SourceLanguage;
+  /** What is read behind a sign-in waits for a person to confirm it. */
+  readonly hasSignIn: boolean;
+  /** The agents the site answers for. Left out, a new site answers for every agent and one that is there keeps its own. */
+  readonly agentIds?: readonly string[];
+}
+
 /** A file the person sent: it is read once from a link the platform gave, and kept under its name. */
 export interface UploadToAdd
 {
@@ -118,15 +131,43 @@ export interface SavedVersion
   readonly changed: boolean;
 }
 
+/** A page of a site that the platform read. */
+export type SitePageToSave = Omit<VersionToSave, "confirmation" | "original" | "sourceId">;
+
+/** What became of a page that was read: it answers, it waits for a person, or a person refused that same text before. */
+export const pageStates = ["ANSWERS", "WAITS", "REFUSED"] as const;
+export type PageState = typeof pageStates[number];
+
+export interface SavedSitePage
+{
+  readonly versionId: string;
+  readonly state: PageState;
+  /** False when the same text was kept already, so nothing was written. */
+  readonly changed: boolean;
+}
+
 /** A reading that waits for somebody to confirm it. */
 export interface WaitingVersion
 {
   readonly versionId: string;
-  readonly sourceId: string;
   readonly address: string;
-  /** The beginning of what it says. */
-  readonly excerpt: string;
+  readonly title: string | null;
+  /** All that it says. */
+  readonly text: string;
   readonly readAt: string;
+  /** All that the version that answers meanwhile says; null when none does. */
+  readonly confirmedText: string | null;
+}
+
+/** What a person says about a reading that waits. */
+export const pageDecisions = ["CONFIRMED", "REFUSED"] as const;
+export type PageDecision = typeof pageDecisions[number];
+
+export interface DecidedVersion
+{
+  readonly versionId: string;
+  /** True when it no longer waited, as when a newer reading took its place, so nothing changed. */
+  readonly superseded: boolean;
 }
 
 /** A source as the customer sees it. */
@@ -266,6 +307,23 @@ export interface IKnowledgeRepository
    */
   addSource(scope: KnowledgeScope, source: SourceToAdd): Promise<string>;
   /**
+   * Keeps a site that the platform reads, under the platform's id. Again for the same id, it changes the address, the
+   * language and whether there is a sign-in, and brings back a site that was removed with nothing of what it said.
+   * Throws SiteTakenError when another source in use has the address, or the id.
+   */
+  keepSite(scope: KnowledgeScope, site: SiteToKeep): Promise<void>;
+  /**
+   * Keeps a page of a site that `keepSite` added. It answers at once when the site has no sign-in, or by the digest of
+   * the guidance that allows it, and otherwise waits. A text that a person refused before stays refused. Throws
+   * SiteNotKeptError when there is no such site.
+   */
+  keepSitePage(
+    scope: KnowledgeScope,
+    siteId: string,
+    page: SitePageToSave,
+    guidanceDigest: string | null,
+  ): Promise<SavedSitePage>;
+  /**
    * Keeps a file the person sent as a source named by its name, to be downloaded once from its link. The name of a
    * removed file may be used again, and nothing of the removed one answers.
    */
@@ -307,24 +365,31 @@ export interface IKnowledgeRepository
   recordUnanswered(scope: KnowledgeScope, entry: UnansweredToRecord): Promise<void>;
   /** Runtime says which passages a turn quoted; a key or a version that is not kept is left out, and the same use told twice is kept once. */
   recordUse(scope: KnowledgeScope, turnRef: string, passages: readonly UsedPassage[]): Promise<number>;
-  /** The readings of the sources that are not removed that wait for somebody, the oldest first, at most `limit`. */
-  listWaiting(scope: KnowledgeScope, limit: number): Promise<readonly WaitingVersion[]>;
+  /** The readings of a source that wait for somebody, the oldest first; none for a source that was removed. */
+  listWaiting(scope: KnowledgeScope, sourceId: string): Promise<readonly WaitingVersion[]>;
   /**
-   * The person confirms these readings: each one answers from now on, in place of the one that did. One that no longer
-   * waits is left out, such as one that a newer reading replaced. Returns how many were confirmed.
+   * The person decides about these readings. One that is confirmed answers from now on, in place of the one that did;
+   * one that is refused never answers, and the one that did goes on. The same decision again changes nothing, nor who
+   * took it. Says of each one, in the order given, whether it no longer waited.
    */
-  confirmVersions(scope: KnowledgeScope, versionIds: readonly string[], personId: string): Promise<number>;
+  decideVersions(
+    scope: KnowledgeScope,
+    versionIds: readonly string[],
+    decision: PageDecision,
+    personId: string,
+  ): Promise<readonly DecidedVersion[]>;
   /**
    * Erases a person: their unanswered questions go, the notes they said stay as facts of the business with no author,
-   * and what they confirmed goes on answering with no name. Asking again changes nothing. Returns how many questions
-   * went, and notes and confirmations lost their name.
+   * and what they confirmed or refused stays so with no name. Asking again changes nothing. Returns how many questions
+   * went, and notes and decisions lost their name.
    */
   erasePerson(scope: KnowledgeScope, personId: string): Promise<number>;
   /** Erases everything of the tenant: sources, versions, originals, passages and lists. Asking again changes nothing. */
   eraseTenant(scope: KnowledgeScope): Promise<number>;
   /**
    * Keeps a reading as the version in force, closing the one it replaces. One that waits leaves the version in force as
-   * it is. Either way it takes the place of the one that waited before, which never answered.
+   * it is. Either way it takes the place of the one that waited before, which never answered. A text of the document that
+   * a person refused is not kept again.
    */
   saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>;
 }

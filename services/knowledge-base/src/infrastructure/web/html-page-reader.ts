@@ -87,7 +87,8 @@ export function readPage(html: string, language: SourceLanguage): ReadPage
   return { title: title === "" ? null : title, passages, footer, hrefs: hrefsOf(document) };
 }
 
-function hashOf(passages: readonly PassageToSave[]): string
+/** What tells one text from another: the same passages always give the same hash. */
+export function hashOf(passages: readonly PassageToSave[]): string
 {
   const hash = createHash("sha256");
   for (const passage of passages) hash.update(`${passage.path}\u0000${passage.text}\u0001`);

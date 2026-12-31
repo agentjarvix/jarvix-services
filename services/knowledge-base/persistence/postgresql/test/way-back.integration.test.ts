@@ -131,3 +131,59 @@ it(
   },
   300000,
 );
+
+it(
+  "goes back from V15: what answers and what waits stay, what was refused goes, once and for all",
+  async () =>
+  {
+    const lookAt15 = scriptOf("V15", "0-look.sql");
+    const backFrom15 = scriptOf("V15", "1-columns.sql");
+    const environment15 = await startDatabaseEnvironment("15");
+    const owner15 = new pg.Client({ connectionString: environment15.connectionUrl("knowledge_owner") });
+    await owner15.connect();
+    try
+    {
+      await owner15.query(
+        `WITH site AS (INSERT INTO source (platform_id, tenant_id, kind, address, language, next_check_at, site_has_sign_in)
+         VALUES ('app', 'one', 'SITE', 'https://exemplo.test/', 'portuguese', NULL, true) RETURNING id),
+       page AS (INSERT INTO document (platform_id, tenant_id, source_id, address)
+         SELECT 'app', 'one', id, 'https://exemplo.test/' FROM site RETURNING id)
+       INSERT INTO document_version (platform_id, tenant_id, document_id, number, text_hash, closed_at, confirmed_at,
+         refused_at, refused_by)
+       SELECT 'app', 'one', id, number, text_hash, closed_at, confirmed_at, refused_at, refused_by FROM page,
+         (VALUES (1, 'answers', NULL, now(), NULL, NULL), (2, 'refused', now(), NULL, now(), 'person-a'),
+           (3, 'refused too', now(), NULL, now(), NULL), (4, 'waits', now(), NULL, NULL, NULL))
+           AS made (number, text_hash, closed_at, confirmed_at, refused_at, refused_by)`,
+      );
+      expect((await owner15.query(lookAt15)).rows).toEqual([{
+        versions_a_person_refused: "2",
+        sites_the_platform_reads: "1",
+        columns_to_drop: "3",
+        migrations_to_forget: "1",
+      }]);
+      for (const time of ["first", "second"])
+      {
+        await owner15.query(backFrom15);
+        expect((await owner15.query(lookAt15)).rows, time).toEqual([{
+          versions_a_person_refused: "0",
+          sites_the_platform_reads: "0",
+          columns_to_drop: "0",
+          migrations_to_forget: "0",
+        }]);
+        expect((await owner15.query("SELECT text_hash FROM document_version ORDER BY number")).rows, time)
+          .toEqual([{ text_hash: "answers" }, { text_hash: "waits" }]);
+      }
+      // One waits at a time again, by the index as V12 made it.
+      await expect(owner15.query(
+        `INSERT INTO document_version (platform_id, tenant_id, document_id, number, text_hash, closed_at, confirmed_at)
+       SELECT 'app', 'one', id, 5, 'waits too', now(), NULL FROM document`,
+      )).rejects.toThrow("document_version_waits_idx");
+    }
+    finally
+    {
+      await owner15.end();
+      await environment15.stop();
+    }
+  },
+  300000,
+);

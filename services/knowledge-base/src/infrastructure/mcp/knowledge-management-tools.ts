@@ -4,12 +4,15 @@ import { sourceLanguages } from "../../domain/entities/passage.ts";
 import {
   type IKnowledgeRepository,
   type KnowledgeScope,
+  pageDecisions,
+  pageStates,
   unansweredKinds,
   type UnansweredToRecord,
 } from "../../domain/repositories/i-knowledge-repository.ts";
 import { ExternalIdSchema } from "../../domain/services/external-id.ts";
 import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
 import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
+import { sitePage } from "../web/site-page.ts";
 import { isFromUploadHost } from "../web/upload-fetch.ts";
 import { ReplacedPassageSchema } from "./knowledge-tools.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
@@ -111,6 +114,82 @@ const AddSourceInputSchema = z.strictObject({
   language: LanguageSchema,
   checkIntervalSeconds: IntervalSecondsSchema.optional().describe("One day when not given."),
   agentIds: AgentIdsSchema.optional(),
+  siteId: z.uuid().optional().describe(
+    "For a site that the platform reads itself: the platform's id of it, which the source takes. Its pages come only by keep_site_page, and it is never checked here.",
+  ),
+  hasSignIn: z.boolean().optional().describe(
+    "With siteId, and only then: whether the site is behind a sign-in, so that its pages wait for a person to confirm them.",
+  ),
+}).check((context) =>
+{
+  const { siteId, hasSignIn, kind, checkIntervalSeconds } = context.value;
+  if (siteId === undefined && hasSignIn === undefined) return;
+  if (
+    siteId !== undefined && hasSignIn !== undefined && kind === "SITE" && checkIntervalSeconds === undefined
+  ) return;
+  context.issues.push({
+    code: "custom",
+    message: "siteId and hasSignIn come together, for a SITE, and with no checkIntervalSeconds",
+    input: context.value,
+    path: ["siteId"],
+  });
+});
+
+const KeepSitePageInputSchema = z.strictObject({
+  siteId: z.uuid(),
+  url: WebAddressSchema.describe("The page's own address: the same one is the same page, read again."),
+  title: z.string().trim().min(1).max(500),
+  text: z.string().trim().min(1).describe("What a person reads on the page, a paragraph to a line."),
+  useNow: z.boolean().describe(
+    "The owner's guidance says that the page may be used right away. Changes nothing for a site with no sign-in, whose pages always are.",
+  ),
+  guidanceDigest: z.string().regex(/^[0-9a-f]{64}$/u).optional().describe(
+    "With useNow: the SHA-256 of that guidance, in lower-case hexadecimal.",
+  ),
+}).check((context) =>
+{
+  if (context.value.useNow === (context.value.guidanceDigest !== undefined)) return;
+  context.issues.push({
+    code: "custom",
+    message: "useNow comes with the digest of the guidance that allows it, and the digest only with useNow",
+    input: context.value,
+    path: ["guidanceDigest"],
+  });
+});
+const KeepSitePageOutputSchema = z.strictObject({
+  versionId: z.string(),
+  state: z.enum(pageStates).describe(
+    "ANSWERS: it is used from now on. WAITS: a person has to confirm it. REFUSED: a person refused this same text before, so it is not used and nobody is asked again.",
+  ),
+  changed: z.boolean().describe("False when the same text was kept already."),
+});
+
+const ListWaitingPagesInputSchema = z.strictObject({ siteId: z.uuid() });
+const ListWaitingPagesOutputSchema = z.strictObject({
+  pages: z.array(z.strictObject({
+    versionId: z.string(),
+    address: z.string(),
+    title: z.string().nullable(),
+    text: z.string().describe("All that the page says now."),
+    readAt: z.string(),
+    confirmedText: z.string().nullable().describe(
+      "All that is used meanwhile, from the reading confirmed before; null when there is none.",
+    ),
+  })),
+});
+
+const DecidePagesInputSchema = z.strictObject({
+  versionIds: z.array(z.uuid()).min(1).max(500),
+  decision: z.enum(pageDecisions),
+  decidedBy: z.string().min(1).max(200).describe("The person who decided, as the platform knows them."),
+});
+const DecidePagesOutputSchema = z.strictObject({
+  pages: z.array(z.strictObject({
+    versionId: z.string(),
+    superseded: z.boolean().describe(
+      "True when the page no longer waited, as when it was read again with another text: nothing changed.",
+    ),
+  })),
 });
 const SetSourceAgentsInputSchema = z.strictObject({
   sourceId: z.uuid(),
@@ -241,20 +320,60 @@ export function registerKnowledgeManagementTools(
 {
   server.registerTool("add_source", {
     description:
-      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent.",
+      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent. With siteId and hasSignIn, it is a site that the platform reads: it is not read here, and calling again for the same siteId changes the address, the language and hasSignIn. It is refused when another source in use has the address.",
     inputSchema: AddSourceInputSchema,
     outputSchema: SourceIdOutputSchema,
   }, (input) =>
-    sized(log, "add_source", async () => ({
-      sourceId: await knowledge.addSource(scope, {
-        kind: input.kind,
-        address: input.address,
-        language: input.language,
-        ...(input.checkIntervalSeconds === undefined
-          ? {}
-          : { checkIntervalSeconds: input.checkIntervalSeconds }),
-        ...(input.agentIds === undefined ? {} : { agentIds: input.agentIds }),
-      }),
+    sized(log, "add_source", async () =>
+    {
+      const { address, language, siteId, hasSignIn } = input;
+      const agents = input.agentIds === undefined ? {} : { agentIds: input.agentIds };
+      if (siteId !== undefined && hasSignIn !== undefined)
+      {
+        await knowledge.keepSite(scope, { siteId, address, language, hasSignIn, ...agents });
+        return { sourceId: siteId };
+      }
+      return {
+        sourceId: await knowledge.addSource(scope, {
+          kind: input.kind,
+          address,
+          language,
+          ...(input.checkIntervalSeconds === undefined
+            ? {}
+            : { checkIntervalSeconds: input.checkIntervalSeconds }),
+          ...agents,
+        }),
+      };
+    }));
+
+  server.registerTool("keep_site_page", {
+    description:
+      "Keep what the platform read on a page of a site that add_source got with a siteId. It answers at once when the site has no sign-in or with useNow, and otherwise waits for a person, while the reading confirmed before goes on answering. A newer reading takes the place of the one that waits. Refused for a site that is not there or was removed.",
+    inputSchema: KeepSitePageInputSchema,
+    outputSchema: KeepSitePageOutputSchema,
+  }, (input) =>
+    sized(log, "keep_site_page", async () => ({
+      ...await knowledge.keepSitePage(scope, input.siteId, sitePage(input), input.guidanceDigest ?? null),
+    })));
+
+  server.registerTool("list_waiting_pages", {
+    description: "The pages of a site that wait for a person to confirm or refuse them, the oldest first.",
+    inputSchema: ListWaitingPagesInputSchema,
+    outputSchema: ListWaitingPagesOutputSchema,
+    annotations: { readOnlyHint: true },
+  }, (input) =>
+    sized(log, "list_waiting_pages", async () => ({
+      pages: [...await knowledge.listWaiting(scope, input.siteId)],
+    })));
+
+  server.registerTool("decide_pages", {
+    description:
+      "Say what a person decided about pages that wait. CONFIRMED: each one is used from now on, in place of the reading before. REFUSED: it is never used, the reading before goes on, and the person is asked again only when the page changes. Asking the same again changes nothing.",
+    inputSchema: DecidePagesInputSchema,
+    outputSchema: DecidePagesOutputSchema,
+  }, (input) =>
+    sized(log, "decide_pages", async () => ({
+      pages: [...await knowledge.decideVersions(scope, input.versionIds, input.decision, input.decidedBy)],
     })));
 
   server.registerTool("add_upload", {
@@ -414,7 +533,7 @@ export function registerKnowledgeManagementTools(
     "erase_person",
     {
       description:
-        "Erase a person: the questions they asked leave, and the notes they said stay as facts of the business with no author. Asking again changes nothing. The platform repeats it until it is done.",
+        "Erase a person: the questions they asked leave, and the notes they said stay as facts of the business with no author, and the pages they confirmed or refused stay so with no name. Asking again changes nothing. The platform repeats it until it is done.",
       inputSchema: ErasePersonInputSchema,
       outputSchema: ErasedOutputSchema,
     },

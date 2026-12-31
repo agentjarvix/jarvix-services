@@ -532,11 +532,11 @@ it("never hands over the original of a reading that waits to be confirmed, only 
       },
     });
   expect((await get()).status).toBe(404);
-  await store.confirmVersions(scope, [first.versionId], "person-a");
+  await store.decideVersions(scope, [first.versionId], "CONFIRMED", "person-a");
   expect(await (await get()).text()).toBe("primeira");
   const second = await waits("segunda");
   expect(await (await get()).text()).toBe("primeira");
-  await store.confirmVersions(scope, [second.versionId], "person-a");
+  await store.decideVersions(scope, [second.versionId], "CONFIRMED", "person-a");
   expect(await (await get()).text()).toBe("segunda");
 });
 

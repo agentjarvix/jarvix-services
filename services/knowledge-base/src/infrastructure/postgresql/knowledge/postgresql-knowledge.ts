@@ -16,14 +16,21 @@ import type {
 import { replacedStates, type SourceLanguage, sourceLanguages } from "../../../domain/entities/passage.ts";
 import { CorrectionHasItsOwnAgentsError } from "../../../domain/exceptions/correction-has-its-own-agents-error.ts";
 import { PassageNotInVersionError } from "../../../domain/exceptions/passage-not-in-version-error.ts";
+import { SiteNotKeptError } from "../../../domain/exceptions/site-not-kept-error.ts";
+import { SiteTakenError } from "../../../domain/exceptions/site-taken-error.ts";
 import type {
   AddedUpload,
+  DecidedVersion,
   IKnowledgeRepository,
   KnowledgeScope,
   NoteToAdd,
   Original,
+  PageDecision,
+  SavedSitePage,
   SavedVersion,
   SeenPassage,
+  SitePageToSave,
+  SiteToKeep,
   SourceProblemSummary,
   SourceSummary,
   SourceToAdd,
@@ -48,8 +55,6 @@ import { inScope } from "../tenant-transaction.ts";
 
 /** The most a passage's text carries in a search: the rest is read by its key. */
 export const searchTextLimit = 900;
-/** The most of a reading that waits is shown to whoever confirms it. */
-export const waitingExcerptLimit = 400;
 /** The most a passage's text carries beside the passage that was read. */
 export const neighbourTextLimit = 2400;
 /** The most a passage's text carries when it is read by its key. */
@@ -62,6 +67,8 @@ export const documentPageCharacters = 12000;
 export const documentListPageSize = 100;
 /** How many headings above a passage a read follows. */
 const maximumParentDepth = 12;
+/** The most the address of a source may have, by the check of its column. */
+const longestAddress = 2000;
 /** How many different words of a question a search weighs. */
 const maximumQuestionWords = 24;
 
@@ -128,10 +135,11 @@ interface DocumentPassageRow
 interface WaitingRow
 {
   readonly versionId: string;
-  readonly sourceId: string;
   readonly address: string;
+  readonly title: string | null;
   readonly fetchedAt: Date | string;
-  readonly excerpt: string | null;
+  readonly text: string | null;
+  readonly confirmedText: string | null;
 }
 
 interface FirstLoadRow
@@ -651,6 +659,91 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     );
   }
 
+  public keepSite(scope: KnowledgeScope, site: SiteToKeep): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const existing = await transaction.selectFrom("source").select([
+        "language",
+        "removedAt",
+        "siteHasSignIn",
+      ])
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+        .where("id", "=", site.siteId).forUpdate().executeTakeFirst();
+      if (existing !== undefined && existing.siteHasSignIn === null) throw new SiteTakenError("id");
+      const holder = await transaction.selectFrom("source").select(["id", "removedAt"])
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+        .where("kind", "=", "SITE").where("address", "=", site.address).where("id", "!=", site.siteId)
+        .forUpdate().executeTakeFirst();
+      if (holder !== undefined)
+      {
+        if (holder.removedAt === null) throw new SiteTakenError("address");
+        await freeAddress(transaction, holder.id, site.address);
+      }
+      const given = { address: site.address, language: site.language, siteHasSignIn: site.hasSignIn };
+      if (existing === undefined)
+      {
+        await transaction.insertInto("source").values({
+          id: site.siteId,
+          kind: "SITE",
+          ...given,
+          agentIds: agentIdsOf(site.agentIds),
+          nextCheckAt: null,
+        }).execute();
+        return;
+      }
+      const comesBack = existing.removedAt !== null;
+      if (comesBack) await forgetVersions(transaction, site.siteId);
+      await transaction.updateTable("source").set({
+        ...given,
+        removedAt: null,
+        ...(comesBack || site.agentIds !== undefined ? { agentIds: agentIdsOf(site.agentIds) } : {}),
+      }).where("id", "=", site.siteId).execute();
+      if (existing.language === site.language) return;
+      // A search looks for a passage in the language it was kept with, and the same text read again is not kept again.
+      await transaction.updateTable("passage").set({ language: site.language })
+        .where(
+          "documentId",
+          "in",
+          transaction.selectFrom("document").select("id").where("sourceId", "=", site.siteId),
+        )
+        .execute();
+    });
+  }
+
+  public keepSitePage(
+    scope: KnowledgeScope,
+    siteId: string,
+    page: SitePageToSave,
+    guidanceDigest: string | null,
+  ): Promise<SavedSitePage>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      // The site is held until the page is kept, so that a page never comes into a site that is being removed.
+      const site = await transaction.selectFrom("source").select("siteHasSignIn")
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+        .where("id", "=", siteId).where("removedAt", "is", null).where("siteHasSignIn", "is not", null)
+        .forUpdate().executeTakeFirst();
+      if (site === undefined) throw new SiteNotKeptError();
+      const allowed: Pick<VersionToSave, "confirmation"> = site.siteHasSignIn !== true
+        ? {}
+        : {
+          confirmation: guidanceDigest === null
+            ? { kind: "WAITS" }
+            : { kind: "GUIDANCE", digest: guidanceDigest },
+        };
+      const saved = await insertVersion(transaction, { ...page, sourceId: siteId, ...allowed });
+      const version = await transaction.selectFrom("documentVersion").select(["confirmedAt", "refusedAt"])
+        .where("id", "=", saved.versionId).executeTakeFirstOrThrow();
+      return {
+        versionId: saved.versionId,
+        state: version.refusedAt !== null ? "REFUSED" : version.confirmedAt === null ? "WAITS" : "ANSWERS",
+        changed: saved.changed,
+      };
+    });
+  }
+
   public saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>
   {
     return inScope(this.database, scope, (transaction) => insertVersion(transaction, version));
@@ -876,66 +969,87 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
-  public listWaiting(scope: KnowledgeScope, limit: number): Promise<readonly WaitingVersion[]>
+  public listWaiting(scope: KnowledgeScope, sourceId: string): Promise<readonly WaitingVersion[]>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
       const { rows } = await sql<WaitingRow>`
-        SELECT v.id AS version_id, d.source_id, d.address, v.fetched_at,
-          left((SELECT string_agg(p.text, E'\\n' ORDER BY p.ordinal) FROM passage p WHERE p.version_id = v.id),
-            ${waitingExcerptLimit}) AS excerpt
+        SELECT v.id AS version_id, d.address, d.title, v.fetched_at,
+          (SELECT string_agg(p.text, E'\\n' ORDER BY p.ordinal) FROM passage p WHERE p.version_id = v.id) AS text,
+          (SELECT string_agg(p.text, E'\\n' ORDER BY p.ordinal) FROM passage p
+            JOIN document_version answering ON answering.id = p.version_id AND answering.closed_at IS NULL
+            WHERE answering.document_id = d.id) AS confirmed_text
         FROM document_version v
         JOIN document d ON d.id = v.document_id AND d.removed_at IS NULL
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
-        WHERE v.platform_id = ${scope.platformId} AND v.tenant_id = ${scope.tenantId}
-          AND v.confirmed_at IS NULL
-        ORDER BY v.fetched_at, v.id LIMIT ${limit}`.execute(transaction);
+        WHERE v.platform_id = ${scope.platformId} AND v.tenant_id = ${scope.tenantId} AND s.id = ${sourceId}
+          AND v.confirmed_at IS NULL AND v.refused_at IS NULL
+        ORDER BY v.fetched_at, v.id`.execute(transaction);
       return rows.map((row): WaitingVersion => ({
         versionId: row.versionId,
-        sourceId: row.sourceId,
         address: row.address,
-        excerpt: row.excerpt ?? "",
+        title: row.title,
+        text: row.text ?? "",
         readAt: new Date(row.fetchedAt).toISOString(),
+        confirmedText: row.confirmedText,
       }));
     });
   }
 
-  public confirmVersions(
+  public decideVersions(
     scope: KnowledgeScope,
     versionIds: readonly string[],
+    decision: PageDecision,
     personId: string,
-  ): Promise<number>
+  ): Promise<readonly DecidedVersion[]>
   {
-    if (versionIds.length === 0) return Promise.resolve(0);
+    if (versionIds.length === 0) return Promise.resolve([]);
     return inScope(this.database, scope, async (transaction) =>
     {
-      // A reading that is being saved holds its document, so what waits is asked again once the documents are held.
-      const documents = await transaction.selectFrom("document").innerJoin(
-        "source",
-        "source.id",
-        "document.sourceId",
-      )
+      // A reading that is being saved holds its document, so the versions are read once the documents are held.
+      const documents = await transaction.selectFrom("document")
+        .innerJoin("source", "source.id", "document.sourceId")
         .innerJoin("documentVersion", "documentVersion.documentId", "document.id").select("document.id")
-        .where("document.platformId", "=", scope.platformId).where(
-          "document.tenantId",
-          "=",
-          scope.tenantId,
-        )
-        .where("documentVersion.id", "in", versionIds).where("documentVersion.confirmedAt", "is", null)
+        .where("document.platformId", "=", scope.platformId).where("document.tenantId", "=", scope.tenantId)
+        .where("documentVersion.id", "in", versionIds)
         .where("document.removedAt", "is", null).where("source.removedAt", "is", null)
         .orderBy("document.id").forUpdate("document").execute();
-      if (documents.length === 0) return 0;
-      const waiting = await transaction.selectFrom("documentVersion").select(["id", "documentId"])
-        .where("documentId", "in", documents.map(({ id }) => id)).where("id", "in", versionIds)
-        .where("confirmedAt", "is", null).execute();
-      if (waiting.length === 0) return 0;
-      await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` })
-        .where("documentId", "in", waiting.map(({ documentId }) => documentId)).where("closedAt", "is", null)
-        .execute();
-      await transaction.updateTable("documentVersion")
-        .set({ closedAt: null, confirmedAt: sql`now()`, confirmedBy: personId })
-        .where("id", "in", waiting.map(({ id }) => id)).execute();
-      return waiting.length;
+      const versions = documents.length === 0 ? [] : await transaction.selectFrom("documentVersion")
+        .select(["id", "documentId", "closedAt", "confirmedAt", "refusedAt"])
+        .where("documentId", "in", documents.map(({ id }) => id)).where("id", "in", versionIds).execute();
+      const waiting = versions.filter(({ confirmedAt, refusedAt }) =>
+        confirmedAt === null && refusedAt === null
+      );
+      if (waiting.length > 0 && decision === "CONFIRMED")
+      {
+        await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` })
+          .where("documentId", "in", waiting.map(({ documentId }) => documentId)).where(
+            "closedAt",
+            "is",
+            null,
+          )
+          .execute();
+      }
+      if (waiting.length > 0)
+      {
+        await transaction.updateTable("documentVersion")
+          .set(
+            decision === "CONFIRMED"
+              ? { closedAt: null, confirmedAt: sql`now()`, confirmedBy: personId }
+              : { refusedAt: sql`now()`, refusedBy: personId },
+          )
+          .where("id", "in", waiting.map(({ id }) => id)).execute();
+      }
+      // An answer that was lost makes the platform ask again: what is as the person decided is not superseded.
+      const decided = new Set([
+        ...waiting,
+        ...versions.filter((version) =>
+          decision === "CONFIRMED"
+            ? version.confirmedAt !== null && version.closedAt === null
+            : version.refusedAt !== null
+        ),
+      ].map(({ id }) => id));
+      return versionIds.map((versionId) => ({ versionId, superseded: !decided.has(versionId) }));
     });
   }
 
@@ -1036,7 +1150,16 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         .where("tenantId", "=", scope.tenantId)
         .where("confirmedBy", "=", personId)
         .executeTakeFirst();
-      return Number(notes.numUpdatedRows + questions.numDeletedRows + confirmations.numUpdatedRows);
+      const refusals = await transaction.updateTable("documentVersion")
+        .set({ refusedBy: null })
+        .where("platformId", "=", scope.platformId)
+        .where("tenantId", "=", scope.tenantId)
+        .where("refusedBy", "=", personId)
+        .executeTakeFirst();
+      return Number(
+        notes.numUpdatedRows + questions.numDeletedRows + confirmations.numUpdatedRows
+          + refusals.numUpdatedRows,
+      );
     });
   }
 
@@ -1405,7 +1528,8 @@ interface SourceToKeep extends SourceToAdd
 
 /**
  * Adds a site or a file. The address is the source's within its tenant, so one that is there already is given back as it
- * is, and one that was removed starts again: its versions are closed, so that nothing it said before answers.
+ * is, and one that was removed starts again: its versions are closed, so that nothing it said before answers. A site of the
+ * platform that was removed keeps the platform's id for itself, so the address goes to a new source.
  */
 async function addOrRestore(
   transaction: Kysely<DB>,
@@ -1421,31 +1545,23 @@ async function addOrRestore(
       ? {}
       : { checkIntervalSeconds: source.checkIntervalSeconds }),
   };
-  const inserted = await transaction.insertInto("source")
+  const insert = transaction.insertInto("source")
     .values({ kind: source.kind, address: source.address, ...given })
     .onConflict((conflict) => conflict.columns(["platformId", "tenantId", "kind", "address"]).doNothing())
-    .returning("id").executeTakeFirst();
+    .returning("id");
+  const inserted = await insert.executeTakeFirst();
   if (inserted !== undefined) return { sourceId: inserted.id, added: true };
-  const existing = await transaction.selectFrom("source").select(["id", "removedAt"])
+  const existing = await transaction.selectFrom("source").select(["id", "removedAt", "siteHasSignIn"])
     .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
     .where("kind", "=", source.kind).where("address", "=", source.address)
     .forUpdate().executeTakeFirstOrThrow();
   if (existing.removedAt === null) return { sourceId: existing.id, added: false };
-  await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where("closedAt", "is", null)
-    .where(
-      "documentId",
-      "in",
-      transaction.selectFrom("document").select("id").where("sourceId", "=", existing.id),
-    )
-    .execute();
-  // What waited was read before it was removed, so nobody is asked about it any more.
-  await transaction.deleteFrom("documentVersion").where("confirmedAt", "is", null)
-    .where(
-      "documentId",
-      "in",
-      transaction.selectFrom("document").select("id").where("sourceId", "=", existing.id),
-    )
-    .execute();
+  if (existing.siteHasSignIn !== null)
+  {
+    await freeAddress(transaction, existing.id, source.address);
+    return { sourceId: (await insert.executeTakeFirstOrThrow()).id, added: true };
+  }
+  await forgetVersions(transaction, existing.id);
   await transaction.updateTable("source").set({
     ...given,
     removedAt: null,
@@ -1454,6 +1570,26 @@ async function addOrRestore(
     nextCheckAt: sql`now()`,
   }).where("id", "=", existing.id).execute();
   return { sourceId: existing.id, added: true };
+}
+
+/** Closes what a source that comes back said, and deletes what never answered, so that nobody is asked about it any more. */
+async function forgetVersions(transaction: Kysely<DB>, sourceId: string): Promise<void>
+{
+  const documents = transaction.selectFrom("document").select("id").where("sourceId", "=", sourceId);
+  await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where("closedAt", "is", null)
+    .where("documentId", "in", documents).execute();
+  await transaction.deleteFrom("documentVersion").where("confirmedAt", "is", null)
+    .where("documentId", "in", documents).execute();
+}
+
+/** Takes the address from a source that was removed, for another one to have it: an address is of one source at a time. */
+async function freeAddress(transaction: Kysely<DB>, sourceId: string, address: string): Promise<void>
+{
+  const mark = `#removed-${sourceId}`;
+  await transaction.updateTable("source").set({
+    address: address.slice(0, longestAddress - mark.length) + mark,
+  })
+    .where("id", "=", sourceId).execute();
 }
 
 /** The agents a source answers for as the column keeps them: no list says every agent, and a list is kept once for each id. */
@@ -1495,14 +1631,18 @@ async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): P
     title: version.title,
   }).returning("id").executeTakeFirstOrThrow()).id;
   const waits = version.confirmation?.kind === "WAITS";
+  const refused = await transaction.selectFrom("documentVersion").select(["id", "number"])
+    .where("documentId", "=", documentId).where("refusedAt", "is not", null)
+    .where("textHash", "=", version.textHash).executeTakeFirst();
   // The title goes with what answers: the one of a reading that waits is not shown beside a text that was confirmed.
   await transaction.updateTable("document").set({
     removedAt: null,
-    ...(waits ? {} : { title: version.title }),
+    ...(waits || refused !== undefined ? {} : { title: version.title }),
   })
     .where("id", "=", documentId).execute();
   const waiting = await transaction.selectFrom("documentVersion").select(["id", "number", "textHash"])
-    .where("documentId", "=", documentId).where("confirmedAt", "is", null).executeTakeFirst();
+    .where("documentId", "=", documentId).where("confirmedAt", "is", null).where("refusedAt", "is", null)
+    .executeTakeFirst();
   if (waits && waiting?.textHash === version.textHash)
   {
     return { documentId, versionId: waiting.id, version: waiting.number, changed: false };
@@ -1516,6 +1656,11 @@ async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): P
   if (open?.textHash === version.textHash)
   {
     return { documentId, versionId: open.id, version: open.number, changed: false };
+  }
+  // The person was asked about this text and said no: it does not answer, and nobody is asked again.
+  if (refused !== undefined)
+  {
+    return { documentId, versionId: refused.id, version: refused.number, changed: false };
   }
   if (open !== undefined && !waits)
   {

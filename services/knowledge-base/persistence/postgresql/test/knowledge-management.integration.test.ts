@@ -1085,3 +1085,98 @@ it("keeps two tenants apart in the statements of the answer and of the check, as
     await bypassing.destroy();
   }
 });
+
+const KeptPageSchema = z.strictObject({ versionId: z.uuid(), state: z.string(), changed: z.boolean() });
+const WaitingPagesSchema = z.strictObject({
+  pages: z.array(z.strictObject({
+    versionId: z.uuid(),
+    address: z.string(),
+    title: z.string().nullable(),
+    text: z.string(),
+    readAt: z.iso.datetime(),
+    confirmedText: z.string().nullable(),
+  })),
+});
+const DecidedPagesSchema = z.strictObject({
+  pages: z.array(z.strictObject({ versionId: z.uuid(), superseded: z.boolean() })),
+});
+
+it("keeps the pages of a site that the platform reads, and a person confirms or refuses them", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const siteId = randomUUID();
+  const site = {
+    kind: "SITE",
+    address: "https://sistema.exemplo.test/",
+    language: "portuguese",
+    siteId,
+    hasSignIn: true,
+  };
+  expect(await manage(tenant, "add_source", site, SourceIdSchema)).toEqual({ sourceId: siteId });
+  expect(await manage(tenant, "add_source", site, SourceIdSchema)).toEqual({ sourceId: siteId });
+  expect(await manage(tenant, "check_source_now", { sourceId: siteId }, DoneSchema)).toEqual({ done: false });
+
+  const page = { siteId, url: "https://sistema.exemplo.test/notas?aluno=1", title: "Notas", useNow: false };
+  const first = await manage(
+    tenant,
+    "keep_site_page",
+    { ...page, text: "A prova vale dez." },
+    KeptPageSchema,
+  );
+  expect(first).toMatchObject({ state: "WAITS", changed: true });
+  expect((await search(tenant, "prova")).passages).toEqual([]);
+  expect(
+    await manage(tenant, "decide_pages", {
+      versionIds: [first.versionId],
+      decision: "CONFIRMED",
+      decidedBy: "person-a",
+    }, DecidedPagesSchema),
+  ).toEqual({ pages: [{ versionId: first.versionId, superseded: false }] });
+  expect((await search(tenant, "prova")).passages).toMatchObject([{ text: "A prova vale dez." }]);
+
+  const second = await manage(
+    tenant,
+    "keep_site_page",
+    { ...page, text: "A prova vale oito." },
+    KeptPageSchema,
+  );
+  expect(await manage(tenant, "list_waiting_pages", { siteId }, WaitingPagesSchema)).toMatchObject({
+    pages: [{
+      versionId: second.versionId,
+      address: page.url,
+      title: "Notas",
+      text: "A prova vale oito.",
+      confirmedText: "A prova vale dez.",
+    }],
+  });
+  const refuse = {
+    versionIds: [second.versionId, first.versionId],
+    decision: "REFUSED",
+    decidedBy: "person-a",
+  };
+  expect(await manage(tenant, "decide_pages", refuse, DecidedPagesSchema)).toEqual({
+    pages: [
+      { versionId: second.versionId, superseded: false },
+      { versionId: first.versionId, superseded: true },
+    ],
+  });
+  expect((await search(tenant, "prova")).passages).toMatchObject([{ text: "A prova vale dez." }]);
+  expect(await manage(tenant, "list_waiting_pages", { siteId }, WaitingPagesSchema)).toEqual({ pages: [] });
+
+  const allowed = { ...page, text: "A prova vale nove.", useNow: true };
+  await expect(manage(tenant, "keep_site_page", allowed, KeptPageSchema)).rejects.toThrow("digest");
+  expect(
+    await manage(tenant, "keep_site_page", { ...allowed, guidanceDigest: "c".repeat(64) }, KeptPageSchema),
+  ).toMatchObject({ state: "ANSWERS" });
+  await expect(
+    manage(tenant, "keep_site_page", { ...page, siteId: randomUUID(), text: "Nada." }, KeptPageSchema),
+  )
+    .rejects.toThrow("There is no such site");
+  // The site's id and its sign-in come together, for a site and with no interval.
+  const { siteId: _, ...noId } = site;
+  const { hasSignIn: __, ...noSignIn } = site;
+  for (const wrong of [noId, noSignIn, { ...site, kind: "FILE" }, { ...site, checkIntervalSeconds: 60 }])
+  {
+    await expect(manage(tenant, "add_source", wrong, SourceIdSchema)).rejects.toThrow("come together");
+  }
+});

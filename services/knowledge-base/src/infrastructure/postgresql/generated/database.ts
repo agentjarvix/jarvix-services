@@ -51,6 +51,8 @@ export interface DocumentVersion {
   id: Generated<string>;
   number: number;
   platformId: Generated<string>;
+  refusedAt: Timestamp | null;
+  refusedBy: string | null;
   scanned: Generated<boolean>;
   tenantId: Generated<string>;
   textHash: string;
@@ -90,6 +92,7 @@ export interface Source {
   replacesKey: string | null;
   replacesVersion: number | null;
   saidById: string | null;
+  siteHasSignIn: boolean | null;
   tenantId: Generated<string>;
   uploadLink: string | null;
 }
