@@ -441,6 +441,13 @@ export interface IKnowledgeRepository
    * went, and notes and decisions lost their name.
    */
   erasePerson(scope: KnowledgeScope, personId: string): Promise<number>;
+  /**
+   * Erases an agent: it leaves the list of every source that names it. A source that answered for that agent alone is
+   * erased, with its versions, originals and passages: kept, no agent could ever read it. A list is never set to null,
+   * because null means every agent. The lists are read at the moment of the erasure, so an agent added to a source
+   * before it keeps that source. Asking again changes nothing. Returns how many sources were erased or lost the agent.
+   */
+  eraseAgent(scope: KnowledgeScope, agentId: string): Promise<number>;
   /** Erases everything of the tenant: sources, versions, originals, passages and lists. Asking again changes nothing. */
   eraseTenant(scope: KnowledgeScope): Promise<number>;
   /**

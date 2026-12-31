@@ -19,6 +19,7 @@ const SearchSchema = z.looseObject({
 });
 const KeptSchema = z.looseObject({ state: z.string() });
 const ProblemsSchema = z.looseObject({ problems: z.array(z.looseObject({ address: z.string() })) });
+const ErasedSchema = z.looseObject({ erased: z.number() });
 const FoundSchema = z.looseObject({ found: z.boolean() });
 const DocumentsSchema = z.looseObject({ documents: z.array(z.looseObject({ document: z.string() })) });
 const SourcesSchema = z.looseObject({
@@ -109,6 +110,27 @@ async function manage<Schema extends z.ZodType>(
   try
   {
     const result = await client.callTool({ name, arguments: input });
+    if (result.isError === true) throw new Error(JSON.stringify(result.content));
+    return schema.parse(result.structuredContent);
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+/** The owner's path, with the call naming the agent, as the platform does when an agent was erased. */
+async function manageAs<Schema extends z.ZodType>(
+  tenant: string,
+  agent: string,
+  name: string,
+  schema: Schema,
+): Promise<z.infer<Schema>>
+{
+  const client = await connect(tenant, agent, "/mcp/platform");
+  try
+  {
+    const result = await client.callTool({ name, arguments: {} });
     if (result.isError === true) throw new Error(JSON.stringify(result.content));
     return schema.parse(result.structuredContent);
   }
@@ -477,4 +499,135 @@ it("reads a page that the platform sends: its text only, the footer of the site,
   expect((await problems()).problems).toEqual([]);
   expect(await manage(tenant, "forget_site_page", { siteId, url: `${empty}&token=outro` }, DoneSchema))
     .toEqual({ done: true });
+});
+
+interface RowsOfSources
+{
+  readonly sources: string;
+  readonly documents: string;
+  readonly passages: string;
+  readonly nulls: string;
+}
+
+/** How many rows of the tenant's sources, documents and passages exist, and how many sources answer for every agent. */
+async function rowsOf(tenant: string): Promise<RowsOfSources>
+{
+  const { rows } = await owner.query<RowsOfSources>(
+    `SELECT (SELECT count(*) FROM source WHERE tenant_id = $1) AS sources,
+            (SELECT count(*) FROM document WHERE tenant_id = $1) AS documents,
+            (SELECT count(*) FROM passage WHERE tenant_id = $1) AS passages,
+            (SELECT count(*) FROM source WHERE tenant_id = $1 AND agent_ids IS NULL) AS nulls`,
+    [tenant],
+  );
+  const row = rows[0];
+  if (row === undefined) throw new Error("No count");
+  return row;
+}
+
+it("erases an agent: it leaves every list that names it, a source for it alone goes with its rows, and the others stay", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const neighbour = `tenant-${randomUUID()}`;
+  const alone = await note(tenant, "O cofre da clínica fica no segundo andar.", ["agent-one"]);
+  const shared = await note(tenant, "O estacionamento da clínica é gratuito.", ["agent-one", "agent-two"]);
+  const everyone = await note(tenant, "A recepção da clínica abre às oito horas.");
+  const other = await note(tenant, "A diretoria da clínica recebe às quartas.", ["agent-two"]);
+  const elsewhere = await note(neighbour, "O cofre do vizinho fica no térreo.", ["agent-one"]);
+  const before = await rowsOf(tenant);
+  expect(before.sources).toBe("4");
+
+  expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 2 });
+
+  const lists = await agentsOfSources(tenant);
+  expect(lists.has(alone)).toBe(false);
+  expect(lists.get(shared)).toEqual(["agent-two"]);
+  expect(lists.get(everyone)).toBeNull();
+  expect(lists.get(other)).toEqual(["agent-two"]);
+  // The source for that agent alone left with its document and passages; and a list never became null: the only
+  // source with no list is the one that had none.
+  const after = await rowsOf(tenant);
+  expect(after).toEqual({ sources: "3", documents: "3", passages: "3", nulls: "1" });
+  // The agent that was erased sees none of what is left of its lists, and the other still sees what it did.
+  expect(await seenBy(tenant, "agent-one", shared, "estacionamento da clínica")).toEqual(nothing);
+  expect(await seenBy(tenant, "agent-two", shared, "estacionamento da clínica")).toEqual(everything);
+  // Another tenant with the same agent id in a list is not touched.
+  expect((await agentsOfSources(neighbour)).get(elsewhere)).toEqual(["agent-one"]);
+
+  // Asking again finds nothing and changes nothing.
+  expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 0 });
+  expect(await rowsOf(tenant)).toEqual(after);
+  expect((await agentsOfSources(neighbour)).get(elsewhere)).toEqual(["agent-one"]);
+});
+
+it("keeps a source that another agent was added to before the erasure, and erases the corrections of a source that goes", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const added = await note(tenant, "A farmácia da clínica fecha ao meio-dia.", ["agent-one"]);
+  // The list is read at the moment of the erasure: the agent added to it keeps the source.
+  expect(
+    await manage(
+      tenant,
+      "set_source_agents",
+      { sourceId: added, agentIds: ["agent-one", "agent-two"] },
+      DoneSchema,
+    ),
+  )
+    .toEqual({ done: true });
+  const gone = await note(tenant, "A mensalidade da clínica é cem reais.", ["agent-one"]);
+  const key = await keyOf(tenant, "agent-one", "mensalidade da clínica", "cem reais");
+  const correction = await manage(tenant, "add_note", {
+    text: "A mensalidade agora é cento e vinte reais.",
+    language: "portuguese",
+    replaces: { key, version: 1 },
+  }, SourceIdSchema);
+  expect((await agentsOfSources(tenant)).get(correction.sourceId)).toEqual(["agent-one"]);
+
+  expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 3 });
+
+  const lists = await agentsOfSources(tenant);
+  expect(lists.get(added)).toEqual(["agent-two"]);
+  // The source for that agent alone goes, and so does the correction that answered for the same agents.
+  expect(lists.has(gone)).toBe(false);
+  expect(lists.has(correction.sourceId)).toBe(false);
+  expect(await seenBy(tenant, "agent-two", added, "farmácia da clínica")).toEqual(everything);
+});
+
+it("takes the erased agent off the exceptions of a source, which stays for everybody else", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const siteId = randomUUID();
+  await manage(tenant, "add_source", {
+    kind: "SITE",
+    address: `https://clinica-${randomUUID()}.example.test/`,
+    language: "portuguese",
+    siteId,
+    hasSignIn: false,
+    agentIds: null,
+    exceptAgentIds: ["agent-one", "agent-two"],
+  }, SourceIdSchema);
+  const listed = async (): Promise<unknown> =>
+    (await manage(tenant, "list_sources", {}, SourcesSchema)).sources;
+
+  expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 1 });
+
+  expect(await listed()).toMatchObject([{ agentIds: null, exceptAgentIds: ["agent-two"] }]);
+  expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 0 });
+});
+
+it("refuses to erase an agent when the call names none, and says a group holds nothing here", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  await note(tenant, "A sala de espera da clínica tem café.", ["agent-one"]);
+  const client = await connect(tenant, undefined, "/mcp/platform");
+  try
+  {
+    expect((await client.callTool({ name: "erase_agent", arguments: {} })).isError).toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  expect((await rowsOf(tenant)).sources).toBe("1");
+  expect(await manage(tenant, "erase_group", { groupId: "group-1" }, ErasedSchema)).toEqual({ erased: 0 });
+  expect((await rowsOf(tenant)).sources).toBe("1");
 });

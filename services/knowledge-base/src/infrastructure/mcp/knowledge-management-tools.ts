@@ -77,6 +77,9 @@ const NoteTextSchema = z.string().trim().min(1).max(8000);
 const IntervalSecondsSchema = z.int().min(60).max(31_536_000);
 
 const NoInputSchema = z.strictObject({});
+const EraseGroupInputSchema = z.strictObject({
+  groupId: z.string().min(1).max(200).describe("The group that was erased."),
+});
 const SourceIdInputSchema = z.strictObject({ sourceId: z.uuid() });
 const DoneOutputSchema = z.strictObject({ done: z.boolean() });
 const SourceIdOutputSchema = z.strictObject({ sourceId: z.string() });
@@ -657,6 +660,25 @@ export function registerKnowledgeManagementTools(
         erased: await knowledge.erasePerson(scope, input.personId),
       })),
   );
+
+  server.registerTool("erase_group", {
+    description:
+      "A group was erased. The knowledge base keeps nothing per group, so there is nothing to erase and it answers erased: 0. Asking again changes nothing.",
+    inputSchema: EraseGroupInputSchema,
+    outputSchema: ErasedOutputSchema,
+  }, () => sized(log, "erase_group", () => Promise.resolve({ erased: 0 })));
+
+  server.registerTool("erase_agent", {
+    description:
+      "Erase an agent, the one the call names: it leaves every source that names it. A source that was for that agent alone is erased with its versions, originals and passages. Sources for every agent, and for other agents too, stay. Asking again changes nothing. The platform repeats it until it is done.",
+    inputSchema: NoInputSchema,
+    outputSchema: ErasedOutputSchema,
+  }, () =>
+    sized(log, "erase_agent", async () =>
+    {
+      if (scope.agentId === undefined) throw new Error("The call must name the agent to erase");
+      return { erased: await knowledge.eraseAgent(scope, scope.agentId) };
+    }));
 
   server.registerTool("erase_tenant", {
     description:

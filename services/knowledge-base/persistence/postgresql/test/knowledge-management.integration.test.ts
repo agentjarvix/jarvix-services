@@ -194,6 +194,8 @@ it("offers the model only the two tools that read, and the platform the tools th
     const platformTools = (await platform.listTools()).tools.map((tool) => tool.name);
     expect(modelTools).toEqual(["list_documents", "read", "read_document", "search"]);
     expect(platformTools).toContain("erase_tenant");
+    expect(platformTools).toContain("erase_agent");
+    expect(platformTools).toContain("erase_group");
     expect(platformTools).toContain("record_use");
     expect(platformTools).not.toContain("search");
   }

@@ -1764,6 +1764,33 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
+  public eraseAgent(scope: KnowledgeScope, agentId: string): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      // A list that holds the agent alone has nothing left after it, and a list is never empty: that source goes, with
+      // everything below it. Any other list that names the agent only loses it, so it never becomes null, which would
+      // mean every agent. Each statement names the tenant itself, as eraseTenant does.
+      const erased = await sql`
+        DELETE FROM source
+        WHERE platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}
+          AND agent_ids IS NOT NULL AND ${agentId}::text = ANY(agent_ids)
+          AND cardinality(array_remove(agent_ids, ${agentId}::text)) = 0`.execute(transaction);
+      const shared = await sql`
+        UPDATE source SET agent_ids = array_remove(agent_ids, ${agentId}::text)
+        WHERE platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}
+          AND agent_ids IS NOT NULL AND ${agentId}::text = ANY(agent_ids)
+          AND cardinality(array_remove(agent_ids, ${agentId}::text)) >= 1`.execute(transaction);
+      // A source for everybody but some agents only forgets the erased one among the exceptions: it stays for the rest.
+      const excepted = await sql`
+        UPDATE source SET except_agent_ids = array_remove(except_agent_ids, ${agentId}::text)
+        WHERE platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}
+          AND ${agentId}::text = ANY(except_agent_ids)`.execute(transaction);
+      return Number(erased.numAffectedRows ?? 0n) + Number(shared.numAffectedRows ?? 0n)
+        + Number(excepted.numAffectedRows ?? 0n);
+    });
+  }
+
   public eraseTenant(scope: KnowledgeScope): Promise<number>
   {
     return inScope(this.database, scope, async (transaction) =>
