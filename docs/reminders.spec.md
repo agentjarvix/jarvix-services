@@ -19,6 +19,21 @@ The rules that all the services share, such as access and tenants, are in
   only when this capability is turned on for it.
 - Routines, such as a summary every Monday, belong to the reminders service, and come after
   day 0. The daily summary is not one of them, and is ready from day 0.
+- **Group or private.** What was born in a Group goes to the Group, and what is private stays in
+  private. The user decided it on 2026-12-31.
+  - A Reminder of a Group with no assignee arrives as one message in the Group. It never insists.
+  - What the Group reads is a fixed line with the title and the notes, so both are written for the
+    Group to read, and never as an instruction to Jarvix.
+  - **Decided, and not built yet:** when Jarvix can't write in the Group, it tells only who created
+    the Reminder, in private. An assigned Reminder, the notice of being assigned, and the
+    question about an image without words go to the Group too. Someone who is not in the Group gets
+    theirs in private. A Person can ask to change the place, in both directions. Until it is built,
+    the rules below hold for these.
+- **One alert, one message.** Decided on 2026-12-31, and not built yet.
+  - The alert is a fixed line with the title and the notes, for a Person too. No model writes it, and
+    the conversation goes on as usual when the Person answers.
+  - Reminders of the same Person, or of the same Group, due at the same minute go in one message.
+    When "feito" doesn't say which one, Jarvix asks.
 
 ## What the current Jarvix does
 
@@ -59,11 +74,11 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
   (a day, or a day and time), alerts and a recurrence.
 - **Alerts:** one or more, at a time or relative to the due date ("1 dia antes").
   Each alert is a requested [Follow-up](https://github.com/agentjarvix/jarvix-capabilities/blob/main/docs/follow-up.spec.md). An alert fires in the
-  timezone of the Person it reaches, so a Group Reminder fires in each member's
-  timezone. An alert relative to a due date with no time fires at 9:00 on the
+  timezone of the Person it reaches. The one of an unassigned Group Reminder fires in the
+  timezone of the Person who created it. An alert relative to a due date with no time fires at 9:00 on the
   computed day, unless the Person asks for another time.
-  - An alert of a Group list reaches only who is in the Group at that moment. Whoever left gets
-    nothing more from it, and whoever came back gets its alerts again. Who is in the Group is asked
+  - An alert of a Group list that goes to one Person reaches them only while they are in the Group.
+    Whoever left gets nothing more from it, and whoever came back gets its alerts again. Who is in the Group is asked
     of the application at that moment, because what the service knows of it may be old.
   - **Until they confirm:** when the Person asks Jarvix to insist, the alert repeats until the
     Reminder is completed. Jarvix chooses the next moment from what suits them. When it chooses
@@ -86,7 +101,7 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
   recurring Reminder.
 - **Assignee:** a Reminder can be assigned to another member of the list's Group,
   and that member is notified. The alerts of an assigned Reminder reach only the
-  assignee; those of an unassigned Group Reminder reach every member. A Reminder
+  assignee; those of an unassigned Group Reminder arrive in the Group, as one message. A Reminder
   for someone outside the Group, as in "lembra o Heitor de mandar o contrato
   sexta", stays on the requester's list, and at its time Jarvix writes to that
   person on the requester's behalf, as a
@@ -106,8 +121,9 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
 - **Daily summary:** a summary of the day is a recurring Reminder the Person asks
   for, at the time they choose. Jarvix may offer it once, as an unrequested
   Follow-up.
-  - It has what is due up to that day and what has no date, from the Person's lists and from the
-    Groups that they are in at that moment. A Reminder that is being solved is shown as in progress.
+  - It has what is due up to that day and what has no date, from the Person's lists, and what is
+    assigned to them in the Groups that they are in at that moment. A summary kept on a Group's list
+    goes only to who created it. A Reminder that is being solved is shown as in progress.
   - It is sent every day, also when nothing is due, and then it says so. When it could not be put
     together, it says that, and never that nothing is due.
   - It has at most 50 Reminders, and says how many more there are.
