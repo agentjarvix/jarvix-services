@@ -12,6 +12,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import type { IRoutineRepository } from "../../domain/repositories/routine/i-routine-repository.ts";
+import { reportError } from "../sentry/error-reports.ts";
 import { registerReminderResources } from "./reminder-resources.ts";
 import { registerApplicationReminderTools, registerReminderTools } from "./reminder-tools.ts";
 import { reminderApplicationAudience, reminderAudience } from "./reminders-audience.ts";
@@ -158,8 +159,9 @@ export function remindersMcpHttpServer(dependencies: RemindersMcpDependencies): 
       response.writeHead(404).end();
       return;
     }
-    answer(request, response, dependencies, surface).catch(() =>
+    answer(request, response, dependencies, surface).catch((error: unknown) =>
     {
+      reportError(error, { door: surface });
       if (!response.headersSent) response.writeHead(500);
       response.end();
     });

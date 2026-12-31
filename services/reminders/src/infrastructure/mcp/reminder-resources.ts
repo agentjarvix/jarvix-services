@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import { reporting } from "../sentry/error-reports.ts";
 import type { ReminderToolDependencies } from "./reminder-tools.ts";
 import type { ReminderAudience } from "./reminders-audience.ts";
 
@@ -39,14 +40,15 @@ export function registerReminderResources(
     description: "The open reminders of this person or group, each with its id and title.",
     mimeType: "application/json",
     _meta: runs,
-  }, async (uri) =>
-  {
-    const found = audience === null
-      ? []
-      : await reminders.find(audience.scope, audience.owners, { status: "OPEN" }, maximumOpenItems);
-    const items = found.map((entry) => ({ id: entry.reminder.id, title: entry.reminder.title }));
-    return { contents: [{ uri: uri.href, mimeType: "application/json", text: fitted("items", items) }] };
-  });
+  }, (uri) =>
+    reporting({ resource: "open_items" }, async () =>
+    {
+      const found = audience === null
+        ? []
+        : await reminders.find(audience.scope, audience.owners, { status: "OPEN" }, maximumOpenItems);
+      const items = found.map((entry) => ({ id: entry.reminder.id, title: entry.reminder.title }));
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: fitted("items", items) }] };
+    }));
 
   server.registerResource("proposed_items", "reminders://proposed_items", {
     title: "Proposed reminders",
@@ -54,28 +56,30 @@ export function registerReminderResources(
       "The tasks heard in this group that wait for its yes, each with its id and title, and whether the group was already asked about it.",
     mimeType: "application/json",
     _meta: runs,
-  }, async (uri) =>
-  {
-    const found = audience === null
-      ? []
-      : await reminders.find(audience.scope, audience.owners, { status: "PROPOSED" }, maximumOpenItems);
-    const items = found.map((entry) => ({
-      id: entry.reminder.id,
-      title: entry.reminder.title,
-      asked: entry.reminder.proposalAskedAt !== null,
+  }, (uri) =>
+    reporting({ resource: "proposed_items" }, async () =>
+    {
+      const found = audience === null
+        ? []
+        : await reminders.find(audience.scope, audience.owners, { status: "PROPOSED" }, maximumOpenItems);
+      const items = found.map((entry) => ({
+        id: entry.reminder.id,
+        title: entry.reminder.title,
+        asked: entry.reminder.proposalAskedAt !== null,
+      }));
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: fitted("items", items) }] };
     }));
-    return { contents: [{ uri: uri.href, mimeType: "application/json", text: fitted("items", items) }] };
-  });
 
   server.registerResource("lists", "reminders://lists", {
     title: "Reminder lists",
     description: "The reminder lists of this person or group, each with its id and name.",
     mimeType: "application/json",
     _meta: runs,
-  }, async (uri) =>
-  {
-    const found = audience === null ? [] : await reminders.lists(audience.scope, audience.owners);
-    const lists = found.map((list) => ({ id: list.id, name: list.name }));
-    return { contents: [{ uri: uri.href, mimeType: "application/json", text: fitted("lists", lists) }] };
-  });
+  }, (uri) =>
+    reporting({ resource: "lists" }, async () =>
+    {
+      const found = audience === null ? [] : await reminders.lists(audience.scope, audience.owners);
+      const lists = found.map((list) => ({ id: list.id, name: list.name }));
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: fitted("lists", lists) }] };
+    }));
 }

@@ -7,6 +7,7 @@ import { remindersMcpHttpServer } from "../../infrastructure/mcp/reminders-mcp-s
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlReminders } from "../../infrastructure/postgresql/reminder/postgresql-reminders.ts";
 import { PostgreSqlRoutines } from "../../infrastructure/postgresql/routine/postgresql-routines.ts";
+import { reportError, startErrorReports } from "../../infrastructure/sentry/error-reports.ts";
 import {
   readReminderNoticeTargets,
   readWebhookInternalUrls,
@@ -58,6 +59,7 @@ function reminderStore(): ReminderStore
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>
 {
+  startErrorReports("reminders-serve");
   const logger = pino({ name: "reminders-mcp", level: optionalVariable("LOG_LEVEL") ?? "info" });
   const { store, routines, pool } = reminderStore();
   const server = remindersMcpHttpServer({
@@ -90,6 +92,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
  */
 export async function runSweep(shutdown: AbortSignal): Promise<void>
 {
+  startErrorReports("reminders-sweep");
   const logger = pino({ name: "reminders-sweep", level: optionalVariable("LOG_LEVEL") ?? "info" });
   const { store, pool } = reminderStore();
   const targets = await readReminderNoticeTargets(requiredVariable("REMINDERS_NOTICE_TARGETS_FILE"));
@@ -107,7 +110,13 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
       limit,
       optionalVariable("REMINDERS_TIME_ZONE") ?? "America/Sao_Paulo",
       (scope, error) =>
-        logger.error({ applicationId: scope.applicationId, tenantId: scope.tenantId, error }, "sweep failed"),
+      {
+        const report = reportError(error, { operation: "sweep" });
+        logger.error(
+          { applicationId: scope.applicationId, tenantId: scope.tenantId, report, error },
+          "sweep failed",
+        );
+      },
       (scope) =>
       {
         if (reported.has(scope.applicationId)) return;

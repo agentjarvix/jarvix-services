@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { reporting } from "../sentry/error-reports.ts";
 
 /** One tool result's size, logged for each call; `limited` when a query's result was cut at its limit. */
 export interface ToolResultSize
@@ -23,7 +24,7 @@ export async function sized<T extends Record<string, unknown>>(
   completed: () => readonly string[] | undefined = () => undefined,
 ): Promise<CallToolResult>
 {
-  const result = await run();
+  const result = await reporting({ tool }, run);
   const text = JSON.stringify(result);
   const cutAt = limited();
   const completedIds = completed();
