@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { openPage, type OpenPageDependencies, type PageLogLine } from "../src/application/open-page.ts";
 import {
   type IPageRenderer,
@@ -6,7 +6,7 @@ import {
   PageRefusedError,
   type RenderedPage,
 } from "../src/domain/page-renderer.ts";
-import { Lane } from "../src/domain/services/lane.ts";
+import { MemoryBrowserLine, ownerOf, podOf } from "./memory-browser-line.ts";
 
 const drawn: RenderedPage = {
   finalAddress: "https://example.test/horarios",
@@ -27,6 +27,7 @@ interface Setup
 {
   readonly renderer: FakeRenderer;
   readonly lines: PageLogLine[];
+  readonly line: MemoryBrowserLine;
   readonly dependencies: OpenPageDependencies;
 }
 
@@ -55,15 +56,17 @@ function setup(): Setup
 {
   const renderer = new FakeRenderer();
   const lines: PageLogLine[] = [];
+  const line = new MemoryBrowserLine();
   let time = 1000;
   return {
     renderer,
     lines,
+    line,
     dependencies: {
-      lanes: { CONVERSATION: new Lane(3), SITE: new Lane(1) },
+      places: podOf(line),
       renderer,
       settings: { conversationMs: 8000, siteMs: 20000, maxBytes: 5 * 1024 * 1024 },
-      log: (line) => lines.push(line),
+      log: (logged) => lines.push(logged),
       now: () =>
       {
         time += 25;
@@ -74,6 +77,7 @@ function setup(): Setup
 }
 
 const never = new AbortController().signal;
+const knowledgeBase = ownerOf("knowledge-base");
 const address = "https://example.test/horarios";
 
 describe("Opening a page", () =>
@@ -81,16 +85,17 @@ describe("Opening a page", () =>
   it("gives the page, with the time of its lane, and logs who asked and how long, never the address", async () =>
   {
     const { renderer, lines, dependencies } = setup();
-    expect(await openPage(dependencies, "knowledge-base", "SITE", address, never)).toEqual({
+    expect(await openPage(dependencies, knowledgeBase, "SITE", address, never)).toEqual({
       status: "OPENED",
       page: drawn,
     });
     expect(renderer.asked[0]?.limits).toEqual({ timeoutMs: 20000, maxBytes: 5 * 1024 * 1024 });
-    await openPage(dependencies, "knowledge-base", "CONVERSATION", address, never);
-    expect(renderer.asked[1]?.limits.timeoutMs).toBe(8000);
+    await openPage(dependencies, knowledgeBase, "CONVERSATION", address, never);
+    expect(renderer.asked[1]?.limits.timeoutMs).toBe(7975);
+    const times = { milliseconds: 50, waitedMilliseconds: 25, machineSeconds: 7 };
     expect(lines).toEqual([
-      { caller: "knowledge-base", lane: "SITE", outcome: "OPENED", milliseconds: 25 },
-      { caller: "knowledge-base", lane: "CONVERSATION", outcome: "OPENED", milliseconds: 25 },
+      { caller: "knowledge-base", lane: "SITE", outcome: "OPENED", ...times },
+      { caller: "knowledge-base", lane: "CONVERSATION", outcome: "OPENED", ...times },
     ]);
     expect(JSON.stringify(lines)).not.toContain("example");
   });
@@ -98,27 +103,27 @@ describe("Opening a page", () =>
   it("gives a page less time when whoever asks wants less, and never more than its lane", async () =>
   {
     const { renderer, dependencies } = setup();
-    await openPage(dependencies, "knowledge-base", "SITE", address, never, 5);
-    await openPage(dependencies, "knowledge-base", "CONVERSATION", address, never, 30);
-    expect(renderer.asked.map((asked) => asked.limits.timeoutMs)).toEqual([5000, 8000]);
+    await openPage(dependencies, knowledgeBase, "SITE", address, never, 5);
+    await openPage(dependencies, knowledgeBase, "CONVERSATION", address, never, 30);
+    expect(renderer.asked.map((asked) => asked.limits.timeoutMs)).toEqual([5000, 7975]);
   });
 
   it("refuses an address that is not public before it takes a place or opens anything", async () =>
   {
-    const { renderer, lines, dependencies } = setup();
+    const { renderer, lines, line, dependencies } = setup();
     for (const bad of ["http://10.0.0.5/", "file:///etc/passwd", "http://localhost/", "nonsense"])
     {
-      expect(await openPage(dependencies, "knowledge-base", "SITE", bad, never)).toMatchObject({
+      expect(await openPage(dependencies, knowledgeBase, "SITE", bad, never)).toMatchObject({
         status: "REFUSED",
         code: "NOT_PUBLIC",
       });
     }
     expect(renderer.asked).toEqual([]);
-    expect(dependencies.lanes.SITE.inUse).toBe(0);
-    expect(lines.every((line) => line.outcome === "NOT_PUBLIC")).toBe(true);
+    expect(line.requests).toEqual([]);
+    expect(lines.every((logged) => logged.outcome === "NOT_PUBLIC")).toBe(true);
   });
 
-  it("says busy at once when a lane has no free place, and keeps the lanes apart", async () =>
+  it("waits in the line for a place, says busy when its time passes, and keeps the lanes apart", async () =>
   {
     const { renderer, lines, dependencies } = setup();
     let open: () => void = () => undefined;
@@ -126,61 +131,60 @@ describe("Opening a page", () =>
     {
       open = resolve;
     });
-    const first = openPage(dependencies, "knowledge-base", "SITE", address, never);
-    await Promise.resolve();
-    expect(dependencies.lanes.SITE.inUse).toBe(1);
-    // The reading of a site has one place and it is taken: busy, at once, with no queue and no page opened.
-    expect(await openPage(dependencies, "knowledge-base", "SITE", address, never)).toMatchObject({
+    const first = openPage(dependencies, knowledgeBase, "SITE", address, never);
+    await vi.waitFor(() => expect(renderer.asked).toHaveLength(1));
+    // The reading of a site has one place and it is taken: this one has no turn within its second.
+    expect(await openPage(dependencies, knowledgeBase, "SITE", address, never, 1)).toMatchObject({
       status: "REFUSED",
       code: "BUSY",
     });
     expect(renderer.asked).toHaveLength(1);
     // A conversation still has its own places.
-    const conversation = openPage(dependencies, "knowledge-base", "CONVERSATION", address, never);
-    await Promise.resolve();
-    expect(dependencies.lanes.CONVERSATION.inUse).toBe(1);
+    const conversation = openPage(dependencies, knowledgeBase, "CONVERSATION", address, never);
+    await vi.waitFor(() => expect(renderer.asked).toHaveLength(2));
+    // And this one waits, and gets the place when the first page is done, with its whole time.
+    const waiting = openPage(dependencies, knowledgeBase, "SITE", address, never);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(renderer.asked).toHaveLength(2);
     open();
-    expect((await first).status).toBe("OPENED");
-    expect((await conversation).status).toBe("OPENED");
-    expect(lines.map((line) => line.outcome).toSorted()).toEqual(["BUSY", "OPENED", "OPENED"]);
-    expect(dependencies.lanes.SITE.inUse).toBe(0);
+    for (const page of [first, conversation, waiting]) expect((await page).status).toBe("OPENED");
+    expect(renderer.asked[2]?.limits.timeoutMs).toBe(20000);
+    expect(lines.map((line) => line.outcome).toSorted()).toEqual(["BUSY", "OPENED", "OPENED", "OPENED"]);
+    expect(dependencies.places.open).toBe(0);
   });
 
-  it("answers a conversation busy when its own three places are taken, even when the site lane is free", async () =>
+  it("opens nothing when whoever asked went away while it waited, or when the line cannot be reached", async () =>
   {
-    const { renderer, dependencies } = setup();
-    let open: () => void = () => undefined;
-    renderer.hold = new Promise<void>((resolve) =>
-    {
-      open = resolve;
-    });
-    const held = [1, 2, 3].map(() =>
-      openPage(dependencies, "knowledge-base", "CONVERSATION", address, never)
-    );
-    await Promise.resolve();
-    expect(await openPage(dependencies, "knowledge-base", "CONVERSATION", address, never)).toMatchObject({
+    const { renderer, line, dependencies } = setup();
+    const gone = new AbortController();
+    gone.abort();
+    expect(await openPage(dependencies, knowledgeBase, "SITE", address, gone.signal)).toMatchObject({
       code: "BUSY",
     });
-    open();
-    await Promise.all(held);
+    line.down = true;
+    expect(await openPage(dependencies, knowledgeBase, "SITE", address, never)).toMatchObject({
+      code: "BUSY",
+    });
+    expect(renderer.asked).toEqual([]);
+    expect(dependencies.places.open).toBe(0);
   });
 
   it("gives the place back when the page is refused or the engine fails, and tells the reason that is fit to tell", async () =>
   {
     const { renderer, lines, dependencies } = setup();
     renderer.outcome = new PageRefusedError("TOO_LARGE", "The page is too large to be read");
-    expect(await openPage(dependencies, "knowledge-base", "SITE", address, never)).toEqual({
+    expect(await openPage(dependencies, knowledgeBase, "SITE", address, never)).toEqual({
       status: "REFUSED",
       code: "TOO_LARGE",
       message: "The page is too large to be read",
     });
     renderer.outcome = new Error("net::ERR_NAME_NOT_RESOLVED at https://example.test/horarios");
-    expect(await openPage(dependencies, "knowledge-base", "SITE", address, never)).toEqual({
+    expect(await openPage(dependencies, knowledgeBase, "SITE", address, never)).toEqual({
       status: "REFUSED",
       code: "CANNOT_OPEN",
       message: "The page could not be opened",
     });
-    expect(dependencies.lanes.SITE.inUse).toBe(0);
+    expect(dependencies.places.open).toBe(0);
     expect(lines.map((line) => line.outcome)).toEqual(["TOO_LARGE", "FAILED"]);
   });
 });

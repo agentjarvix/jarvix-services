@@ -1,12 +1,25 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import type { BrowserSessions, SessionRefusalCode } from "../../application/browser-sessions.ts";
+import type {
+  BrowserSessions,
+  SessionRefusalCode,
+  SessionRefused,
+} from "../../application/browser-sessions.ts";
 import type { SessionAction } from "../../domain/browser-session.ts";
+import type { MachineUse, PlaceOwner } from "../../domain/repositories/i-browser-line.ts";
 
 /** A call carries an address, credentials or a form: a few kilobytes, never more. */
 const maxBodyBytes = 64 * 1024;
 
+/** What asks for a place: nothing of the site or of its sign-in, which come only once there is a place. */
 const OpenBodySchema = z.strictObject({
+  /** The most sessions the tenant may have at once; the service's own setting when it is not said. */
+  tenantMost: z.int().min(1).max(1000).optional(),
+  /** The same for the person in the header, when the session is for one. */
+  personMost: z.int().min(1).max(1000).optional(),
+});
+
+const SignInBodySchema = z.strictObject({
   siteUrl: z.string().trim().min(1).max(2048),
   username: z.string().min(1).max(500),
   password: z.string().min(1).max(500),
@@ -47,7 +60,7 @@ const statusOf: Readonly<Record<SessionRefusalCode, number>> = {
   MAY_HAVE_BEEN_SENT: 502,
 };
 
-function send(response: ServerResponse, status: number, body?: unknown): void
+export function send(response: ServerResponse, status: number, body?: unknown): void
 {
   if (body === undefined)
   {
@@ -55,6 +68,19 @@ function send(response: ServerResponse, status: number, body?: unknown): void
     return;
   }
   response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+}
+
+/** A refusal as its body: the code, and what else it says. */
+function refuse(response: ServerResponse, refused: SessionRefused): void
+{
+  const { status: _status, ...body } = refused;
+  send(response, statusOf[refused.code], body);
+}
+
+function sendUse(response: ServerResponse, use: MachineUse | null): void
+{
+  if (use === null) send(response, 404, { code: "UNKNOWN_SESSION" });
+  else send(response, 200, use);
 }
 
 /** The JSON body of a call, or null when it is too big or is not JSON. */
@@ -80,20 +106,25 @@ async function readJson(request: IncomingMessage): Promise<unknown>
   }
 }
 
+type SessionStep = "sign-in" | "actions" | "use";
+
+const SessionStepSchema = z.enum(["sign-in", "actions", "use"]);
+
 /** The pieces of a path under /sessions. */
 interface SessionPathParts
 {
   readonly id: string | null;
-  readonly actions: boolean;
+  readonly step: SessionStep | null;
 }
 
-/** The pieces of a path under /sessions, or null when it is none of the three. */
+/** The pieces of a path under /sessions, or null when it is none of them. */
 function sessionPath(pathname: string): SessionPathParts | null
 {
-  if (pathname === "/sessions") return { id: null, actions: false };
-  const match = /^\/sessions\/([A-Za-z0-9_-]{1,64})(\/actions)?$/u.exec(pathname);
+  if (pathname === "/sessions") return { id: null, step: null };
+  const match = /^\/sessions\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/(sign-in|actions|use))?$/u
+    .exec(pathname);
   if (match === null) return null;
-  return { id: match[1] ?? null, actions: match[2] !== undefined };
+  return { id: match[1] ?? null, step: SessionStepSchema.safeParse(match[2]).data ?? null };
 }
 
 /** Whether a path is one of the session calls, so that the door can tell who may make them. */
@@ -103,12 +134,12 @@ export function isSessionPath(pathname: string): boolean
 }
 
 /**
- * The session calls, for a caller already known: open and sign in, one action, and end. Nothing here logs a body: the
- * sign-in carries a password and a code, and they are not stored.
+ * The session calls, for a caller already known: wait for a place, sign in, one action, end, and ask how long one was
+ * held. Nothing here logs a body: the sign-in carries a password and a code, and they are not stored.
  */
 export async function answerSessionCall(
   sessions: BrowserSessions,
-  caller: string,
+  owner: PlaceOwner,
   request: IncomingMessage,
   response: ServerResponse,
   pathname: string,
@@ -122,6 +153,7 @@ export async function answerSessionCall(
     return;
   }
   const method = request.method ?? "GET";
+  const caller = owner.clientId;
   if (path.id === null && method === "POST")
   {
     const parsed = OpenBodySchema.safeParse(await readJson(request));
@@ -130,16 +162,38 @@ export async function answerSessionCall(
       send(response, 400, { code: "INVALID_REQUEST" });
       return;
     }
-    const opened = await sessions.open(caller, parsed.data, signal);
+    const opened = await sessions.open(owner, parsed.data, signal);
     if (opened.status === "REFUSED")
     {
-      send(response, statusOf[opened.code], { code: opened.code });
+      refuse(response, opened);
       return;
     }
-    send(response, 200, { sessionId: opened.sessionId, pod: opened.pod, page: opened.page });
+    send(response, 200, { sessionId: opened.sessionId, pod: opened.pod });
     return;
   }
-  if (path.id !== null && path.actions && method === "POST")
+  if (path.id !== null && path.step === "sign-in" && method === "POST")
+  {
+    const parsed = SignInBodySchema.safeParse(await readJson(request));
+    if (!parsed.success)
+    {
+      send(response, 400, { code: "INVALID_REQUEST" });
+      return;
+    }
+    const signedIn = await sessions.signIn(caller, path.id, parsed.data, signal);
+    if (signedIn.status === "REFUSED")
+    {
+      refuse(response, signedIn);
+      return;
+    }
+    send(response, 200, { page: signedIn.page });
+    return;
+  }
+  if (path.id !== null && path.step === "use" && method === "GET")
+  {
+    sendUse(response, await sessions.useOf(caller, path.id));
+    return;
+  }
+  if (path.id !== null && path.step === "actions" && method === "POST")
   {
     const parsed = ActionBodySchema.safeParse(await readJson(request));
     if (!parsed.success)
@@ -151,22 +205,15 @@ export async function answerSessionCall(
     const done = await sessions.act(caller, path.id, action, signal);
     if (done.status === "REFUSED")
     {
-      send(
-        response,
-        statusOf[done.code],
-        done.reason === undefined
-          ? { code: done.code }
-          : { code: done.code, reason: done.reason },
-      );
+      refuse(response, done);
       return;
     }
     send(response, 200, done.sent ? { page: done.page, sent: true } : { page: done.page });
     return;
   }
-  if (path.id !== null && !path.actions && method === "DELETE")
+  if (path.id !== null && path.step === null && method === "DELETE")
   {
-    await sessions.close(caller, path.id);
-    send(response, 204);
+    sendUse(response, await sessions.close(caller, path.id));
     return;
   }
   send(response, 405);

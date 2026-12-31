@@ -10,8 +10,8 @@ import {
   PageRefusedError,
   type RenderedPage,
 } from "../src/domain/page-renderer.ts";
-import { Lane } from "../src/domain/services/lane.ts";
 import { webBrowserHttpServer } from "../src/infrastructure/mcp/web-browser-mcp-server.ts";
+import { MemoryBrowserLine, podOf } from "./memory-browser-line.ts";
 
 /** A renderer that gives what the test sets, and waits while the test holds it. */
 class FakeRenderer implements IPageRenderer
@@ -44,6 +44,7 @@ const PageSchema = z.strictObject({
 
 const renderer = new FakeRenderer();
 const lines: PageLogLine[] = [];
+const line = new MemoryBrowserLine();
 let server: Server;
 let url: URL;
 
@@ -61,10 +62,10 @@ beforeAll(async () =>
     verify,
     trustedClients: new Set(["knowledge-base"]),
     pages: {
-      lanes: { CONVERSATION: new Lane(3), SITE: new Lane(1) },
+      places: podOf(line),
       renderer,
       settings: { conversationMs: 8000, siteMs: 20000, maxBytes: 5 * 1024 * 1024 },
-      log: (line) => lines.push(line),
+      log: (logged) => lines.push(logged),
       now: () => Date.now(),
     },
   });
@@ -80,12 +81,12 @@ afterAll(async () =>
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-async function connect(access = "access-of-knowledge-base"): Promise<Client>
+async function connect(headers: Readonly<Record<string, string>> = {}): Promise<Client>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL("/mcp", url), {
-      requestInit: { headers: { authorization: `Bearer ${access}` } },
+      requestInit: { headers: { authorization: "Bearer access-of-knowledge-base", ...headers } },
     }),
   );
   return client;
@@ -145,6 +146,23 @@ describe("The door of the Web Browser", () =>
     }
   });
 
+  it("counts a page for the application and the tenant that the caller names, and for the caller itself when it names none", async () =>
+  {
+    const arguments_ = { address: "https://example.test/horarios", lane: "SITE" };
+    for (const headers of [{}, { "x-jarvix-application": "app", "x-jarvix-tenant": "tenant%20a" }])
+    {
+      const client = await connect(headers);
+      await client.callTool({ name: "open_page", arguments: arguments_ });
+      await client.close();
+    }
+    expect(line.requests.slice(-2).map(({ request }) => [request.applicationId, request.tenantId])).toEqual([
+      ["knowledge-base", "knowledge-base"],
+      ["app", "tenant a"],
+    ]);
+    const invalid = { authorization: "Bearer access-of-knowledge-base", "x-jarvix-tenant": "%E0%A4%A" };
+    expect((await post("/mcp", invalid)).status).toBe(400);
+  });
+
   it("carries a page of several MB whole", async () =>
   {
     renderer.html = `<html><body>${"a".repeat(4 * 1024 * 1024)}</body></html>`;
@@ -166,7 +184,7 @@ describe("The door of the Web Browser", () =>
     }
   });
 
-  it("answers BUSY at once for a lane with no place, and TOO_LARGE or NOT_PUBLIC as errors with a code", async () =>
+  it("answers BUSY for a lane with no place in its time, and TOO_LARGE or NOT_PUBLIC as errors with a code", async () =>
   {
     const client = await connect();
     let open: () => void = () => undefined;
@@ -186,7 +204,7 @@ describe("The door of the Web Browser", () =>
       {
         const busy = await second.callTool({
           name: "open_page",
-          arguments: { address: "https://example.test/b", lane: "SITE" },
+          arguments: { address: "https://example.test/b", lane: "SITE", seconds: 1 },
         });
         expect(busy.isError).toBe(true);
         expect(JSON.stringify(busy.content)).toContain("BUSY");

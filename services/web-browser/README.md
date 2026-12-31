@@ -2,7 +2,8 @@
 
 Opens a public web page in a real browser and gives it as it looks after its scripts ran, for the services and
 capabilities that ask for pages, such as the Knowledge Base. It is one piece for everyone, so that no other service
-carries a browser. It keeps nothing: no page, no address, no data of a customer, and it has no database.
+carries a browser. It keeps nothing of a page: no text, no address, no password. Its only data is the line of who waits
+for a place, with ids, times and kinds.
 
 ## What it does
 
@@ -12,13 +13,40 @@ carries a browser. It keeps nothing: no page, no address, no data of a customer,
 - When it cannot give the page it answers an error with a code: `BUSY`, `TOO_LARGE`, `NOT_PUBLIC` (blocked), `TIMEOUT`,
   `NOT_A_PAGE` (a PDF or a download) or `CANNOT_OPEN`.
 - Two lanes, each with places of its own: `CONVERSATION` (3 places, 8 s) for a person who waits, and `SITE` (1 place,
-  20 s) for a site read ahead of time. A lane with no free place answers `BUSY` at once: there is no queue inside, because
-  a line in one pod would wait while another pod is free. More pages at once come from more pods, by hand for now.
+  20 s) for a site read ahead of time. With no free place the page waits in the line, and answers `BUSY` when its time
+  passes. More pages at once come from more pods.
 - Each page opens in a context of its own: no cookie, no sign-in, nothing from the page before. Downloads are refused,
   dialogs dismissed, popups closed, and images, fonts and media never load.
 - Only the clients named in `WEB_BROWSER_TRUSTED_CLIENTS` get in, whatever their signature: no agent's access does. The
   log has one line per page with who asked, the lane, how long and how it ended; never an address or any content.
 - Nobody outside the service names the engine (Playwright, with Chromium's headless shell).
+
+## The line
+
+One line for all the pods, in the schema `services_web_browser` (`persistence/postgresql`), decides who gets each place.
+
+- **Turns:** the tenant that was served longest ago goes first. A tenant, or a person of it, at its most waits while
+  others go in. Each kind of place (`CONVERSATION`, `SITE`, `SESSION`) is counted apart.
+- **Where:** a page is opened by the pod that was asked for it. A session goes to any pod with a free place.
+- **A pod that dies** is noticed after 30 s without a sign of life: what it held ends at that last sign, and its places
+  are free.
+- **The time of the machine** is counted by the database's clock, from when a place is given until it is free.
+  `GET /usage?from=&to=` lists it for each request that ended, of the
+  application in `x-jarvix-application`.
+- When the database cannot be reached nobody gets a place, and whoever asked is told `BUSY`.
+
+## Sessions
+
+Plain JSON over HTTP, for a client that is trusted, with `x-jarvix-application` and `x-jarvix-tenant`, and
+`x-jarvix-person` when it is for a person. They are on only when `POD_IP` is set.
+
+| Call | What it does |
+| --- | --- |
+| `POST /sessions` | Waits for a place: `{sessionId, pod}`. Every other call goes to that `pod`. |
+| `POST /sessions/:id/sign-in` | The site and its sign-in, only now that there is a place: `{page}`. Once per session. |
+| `POST /sessions/:id/actions` | One action on the page. |
+| `DELETE /sessions/:id` | Ends it: `{machineSeconds}`. |
+| `GET /sessions/:id/use` | From any pod, also after its pod died: `{machineSeconds}`, null while it is open. |
 
 ## What keeps it safe
 
@@ -26,8 +54,8 @@ It opens any address that a customer types. The service refuses what is not an `
 443, an address with a sign-in, and a host that is a private IP or an internal name, and every request the page makes
 goes through the same rule, before anything connects: each hop of a redirect, and what a script, a worker or a frame asks
 for. This is only the first line: what holds when a name points inside is a rule of the network on the pods of this service, which refuses the internal ranges, the public address of the server and
-IPv6 (see the manifests). It has no secret, no database and no access to Kubernetes, and it writes only to `/tmp` and
-`/dev/shm`.
+IPv6 (see the manifests). Its only secret opens the line, with a login that sees nothing else. It has no access to
+Kubernetes, and it writes only to `/tmp` and `/dev/shm`.
 
 **Chromium's own sandbox** needs user namespaces, which a non-root pod with no capabilities and the default seccomp
 profile does not have: with `WEB_BROWSER_SANDBOX` unset Chromium fails to start there ("No usable sandbox"), measured on
@@ -50,6 +78,6 @@ The variables are the `Web Browser` block of [`.env.example`](../../.env.example
 ## Test
 
 `pnpm exec vitest run --config config/typescript/vitest.config.ts --project web-browser-unit` at the root runs what needs
-no browser. The tests that need Chromium run in the image's `test` stage on a devbox, never on this machine:
+no browser and no database. `--project web-browser` runs the line against PostgreSQL, through `devbox-run.sh`. The tests that need Chromium run in the image's `test` stage on a devbox, never on this machine:
 `services/web-browser/test/chromium/run-on-devbox.sh [off]` (it builds the stage on fraga and runs it through
 `devbox-run.sh`; the argument turns Chromium's sandbox off, which a container needs).

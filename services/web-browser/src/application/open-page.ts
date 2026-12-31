@@ -4,8 +4,9 @@ import {
   PageRefusedError,
   type RenderedPage,
 } from "../domain/page-renderer.ts";
-import type { Lane } from "../domain/services/lane.ts";
+import type { PlaceOwner } from "../domain/repositories/i-browser-line.ts";
 import { isOpenableAddress } from "../domain/services/request-address.ts";
+import type { PlacesInLine } from "./places-in-line.ts";
 
 /** How long a page of each kind may take, and the size a page may have. */
 export interface OpenPageSettings
@@ -40,11 +41,15 @@ export interface PageLogLine
   readonly lane: LaneName;
   readonly outcome: "OPENED" | PageRefusedError["code"] | "FAILED";
   readonly milliseconds: number;
+  /** How much of that was in the line. */
+  readonly waitedMilliseconds: number;
+  /** How long the place was held, by the clock of the database. */
+  readonly machineSeconds?: number;
 }
 
 export interface OpenPageDependencies
 {
-  readonly lanes: Readonly<Record<LaneName, Lane>>;
+  readonly places: PlacesInLine;
   readonly renderer: IPageRenderer;
   readonly settings: OpenPageSettings;
   readonly log: (line: PageLogLine) => void;
@@ -52,12 +57,14 @@ export interface OpenPageDependencies
 }
 
 /**
- * Opens a public page for one caller in one lane. A lane without a free place says "busy" at once. Nothing is kept: not
- * the page, not its address, and nothing of the caller beyond the line of the log.
+ * Opens a public page for one caller in one lane. With no free place it waits in the line, no longer than the time of its
+ * lane, and says "busy" when that passes. A conversation has one time for waiting and opening together, as a person is
+ * waiting; the reading of a site has its whole time from its turn on, so that a slow line is never told as a slow page.
+ * Nothing is kept of the page or its address.
  */
 export async function openPage(
   dependencies: OpenPageDependencies,
-  caller: string,
+  owner: PlaceOwner,
   lane: LaneName,
   address: string,
   signal: AbortSignal,
@@ -65,45 +72,54 @@ export async function openPage(
 ): Promise<OpenPageOutcome>
 {
   const started = dependencies.now();
-  const finish = (outcome: PageLogLine["outcome"]): void =>
-    dependencies.log({ caller, lane, outcome, milliseconds: dependencies.now() - started });
+  let waited = 0;
+  const finish = (outcome: PageLogLine["outcome"], machineSeconds: number | null = null): void =>
+    dependencies.log({
+      caller: owner.clientId,
+      lane,
+      outcome,
+      milliseconds: dependencies.now() - started,
+      waitedMilliseconds: waited,
+      ...(machineSeconds === null ? {} : { machineSeconds }),
+    });
   if (!isOpenableAddress(address))
   {
     finish("NOT_PUBLIC");
     return { status: "REFUSED", code: "NOT_PUBLIC", message: "The address is not a public web address" };
   }
-  const release = dependencies.lanes[lane].tryTake();
-  if (release === null)
+  const laneMs = lane === "CONVERSATION"
+    ? dependencies.settings.conversationMs
+    : dependencies.settings.siteMs;
+  // Whoever asks may give a page less time than its lane, never more.
+  const pageMs = requestedSeconds === undefined ? laneMs : Math.min(laneMs, requestedSeconds * 1000);
+  const place = await dependencies.places.ask({ kind: lane, owner, waitMs: pageMs }, signal);
+  waited = dependencies.now() - started;
+  if (place === null)
   {
     finish("BUSY");
-    return { status: "REFUSED", code: "BUSY", message: "There is no place for this page now" };
+    return { status: "REFUSED", code: "BUSY", message: "There was no place for this page in its time" };
   }
+  let outcome: PageLogLine["outcome"] = "OPENED";
   try
   {
-    const laneMs = lane === "CONVERSATION"
-      ? dependencies.settings.conversationMs
-      : dependencies.settings.siteMs;
-    // Whoever asks may give a page less time than its lane, never more.
-    const timeoutMs = requestedSeconds === undefined ? laneMs : Math.min(laneMs, requestedSeconds * 1000);
     const page = await dependencies.renderer.render(address, {
-      timeoutMs,
+      timeoutMs: lane === "CONVERSATION" ? Math.max(1, pageMs - waited) : pageMs,
       maxBytes: dependencies.settings.maxBytes,
     }, signal);
-    finish("OPENED");
     return { status: "OPENED", page };
   }
   catch (error)
   {
     if (error instanceof PageRefusedError)
     {
-      finish(error.code);
+      outcome = error.code;
       return { status: "REFUSED", code: error.code, message: error.message };
     }
-    finish("FAILED");
+    outcome = "FAILED";
     return { status: "REFUSED", code: "CANNOT_OPEN", message: "The page could not be opened" };
   }
   finally
   {
-    release();
+    finish(outcome, await dependencies.places.free(place.id));
   }
 }

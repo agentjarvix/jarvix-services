@@ -2,9 +2,8 @@
 export type Release = () => void;
 
 /**
- * The places of one kind of reading, such as a conversation's. A place is taken at once or not at all: there is no
- * queue inside, so whoever asks is told "busy" immediately and decides what to do, and a pod never holds more pages
- * open than it was sized for.
+ * The places that one pod has of one kind, such as a conversation's, so that it never holds more open than it was sized
+ * for. A place is taken at once or not at all: who gets it is decided by the line that all the pods share.
  */
 export class Lane
 {

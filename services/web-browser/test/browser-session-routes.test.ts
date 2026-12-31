@@ -12,9 +12,9 @@ import {
   SessionFailure,
   type SignInCredentials,
 } from "../src/domain/browser-session.ts";
-import { Lane } from "../src/domain/services/lane.ts";
 import { addressRules } from "../src/domain/services/request-address.ts";
 import { webBrowserHttpServer } from "../src/infrastructure/mcp/web-browser-mcp-server.ts";
+import { MemoryBrowserLine, podOf } from "./memory-browser-line.ts";
 
 class FakeSession implements IBrowserSession
 {
@@ -41,7 +41,6 @@ class FakeSession implements IBrowserSession
 
 const engine: ISessionEngine = { start: () => Promise.resolve(new FakeSession()) };
 const lines: SessionLogLine[] = [];
-let counter = 0;
 let sessions: BrowserSessions;
 let server: Server;
 let url: URL;
@@ -56,20 +55,20 @@ const verify: AccessVerifier = (access) =>
 
 beforeAll(async () =>
 {
+  const places = podOf(new MemoryBrowserLine(), { session: 1 });
   sessions = new BrowserSessions({
     engine,
-    places: new Lane(1),
-    settings: { pod: "10.0.0.7:3000", totalMs: 300_000, idleMs: 60_000, actionMs: 5000 },
+    places,
+    settings: { totalMs: 300_000, idleMs: 60_000, actionMs: 5000, waitMs: 50 },
     log: (line) => lines.push(line),
     now: () => Date.now(),
-    newId: () => `s${String(++counter)}`,
     isSiteAllowed: addressRules(undefined).isSiteAllowed,
   });
   server = webBrowserHttpServer({
     verify,
     trustedClients: new Set(["runtime"]),
     pages: {
-      lanes: { CONVERSATION: new Lane(1), SITE: new Lane(1) },
+      places,
       renderer: { render: () => Promise.reject(new Error("not used")), close: () => Promise.resolve() },
       settings: { conversationMs: 8000, siteMs: 20000, maxBytes: 1024 },
       log: () => undefined,
@@ -89,18 +88,41 @@ afterAll(async () =>
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-function call(method: string, path: string, body?: unknown, access = "runtime"): Promise<Response>
+const forTenant: Readonly<Record<string, string>> = {
+  "x-jarvix-application": "app",
+  "x-jarvix-tenant": "tenant-a",
+};
+
+function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  access = "runtime",
+  headers = forTenant,
+): Promise<Response>
 {
   return fetch(new URL(path, url), {
     method,
-    headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${access}`, "content-type": "application/json", ...headers },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }
 
-const OpenedSchema = z.object({ sessionId: z.string(), pod: z.string(), page: z.string() });
+const OpenedSchema = z.strictObject({ sessionId: z.string(), pod: z.string() });
 
 const signIn = { siteUrl: "https://system.example.com/", username: "ana", password: "s3cret-pass" };
+
+const UsageSchema = z.strictObject({ items: z.array(z.unknown()) });
+
+/** Gets a place and signs in; the id of the session. */
+async function openSession(): Promise<string>
+{
+  const { sessionId } = OpenedSchema.parse(await (await call("POST", "/sessions", {})).json());
+  expect((await call("POST", `/sessions/${sessionId}/sign-in`, signIn)).status).toBe(200);
+  return sessionId;
+}
+
+const unknownSession = "/sessions/00000000-0000-4000-8000-000000000000";
 
 describe("The calls of the sessions", () =>
 {
@@ -108,36 +130,51 @@ describe("The calls of the sessions", () =>
   {
     const bare = await fetch(new URL("/sessions", url), { method: "POST", body: "{}" });
     expect(bare.status).toBe(401);
-    expect((await call("POST", "/sessions", signIn, "forged")).status).toBe(401);
-    expect((await call("POST", "/sessions", signIn, "keys-down")).status).toBe(503);
-    expect((await call("POST", "/sessions", signIn, "stranger")).status).toBe(403);
+    expect((await call("POST", "/sessions", {}, "forged")).status).toBe(401);
+    expect((await call("POST", "/sessions", {}, "keys-down")).status).toBe(503);
+    expect((await call("POST", "/sessions", {}, "stranger")).status).toBe(403);
   });
 
-  it("opens a session and answers its id, the pod's address and the first page, then acts, and ends it", async () =>
+  it("needs the application and the tenant that the session is for", async () =>
   {
-    const opened = await call("POST", "/sessions", signIn);
+    expect((await call("POST", "/sessions", {}, "runtime", {})).status).toBe(400);
+    expect((await call("POST", "/sessions", {}, "runtime", { "x-jarvix-tenant": "tenant-a" })).status).toBe(
+      400,
+    );
+  });
+
+  it("gives a place, signs in, acts, and answers the end with how long the place was held", async () =>
+  {
+    const opened = await call("POST", "/sessions", { tenantMost: 2 });
     expect(opened.status).toBe(200);
-    const body = OpenedSchema.parse(await opened.json());
-    expect(body.pod).toBe("10.0.0.7:3000");
-    expect(body.page).toContain("for ana");
-    expect(body.page).not.toContain("s3cret-pass");
-    const acted = await call("POST", `/sessions/${body.sessionId}/actions`, { action: "read" });
+    const { sessionId, pod } = OpenedSchema.parse(await opened.json());
+    expect(pod).toBe("10.0.0.7:3000");
+    const signedIn = await call("POST", `/sessions/${sessionId}/sign-in`, signIn);
+    expect(signedIn.status).toBe(200);
+    expect(await signedIn.json()).toEqual({ page: "Page: Home, for ana with [hidden]" });
+    const acted = await call("POST", `/sessions/${sessionId}/actions`, { action: "read" });
     expect(acted.status).toBe(200);
     expect(await acted.json()).toEqual({ page: "Page: Home" });
-    expect((await call("DELETE", `/sessions/${body.sessionId}`)).status).toBe(204);
-    // Ending it again, or one that never existed, is not an error.
-    expect((await call("DELETE", `/sessions/${body.sessionId}`)).status).toBe(204);
-    expect((await call("DELETE", "/sessions/unknown")).status).toBe(204);
-    const gone = await call("POST", `/sessions/${body.sessionId}/actions`, { action: "read" });
+    expect(await (await call("GET", `/sessions/${sessionId}/use`)).json()).toEqual({ machineSeconds: null });
+    // Ending it again gives the same time.
+    for (const method of ["DELETE", "DELETE"])
+    {
+      const ended = await call(method, `/sessions/${sessionId}`);
+      expect(ended.status).toBe(200);
+      expect(await ended.json()).toEqual({ machineSeconds: 7 });
+    }
+    expect(await (await call("GET", `/sessions/${sessionId}/use`)).json()).toEqual({ machineSeconds: 7 });
+    const gone = await call("POST", `/sessions/${sessionId}/actions`, { action: "read" });
     expect(gone.status).toBe(404);
     expect(await gone.json()).toEqual({ code: "UNKNOWN_SESSION" });
+    expect((await call("DELETE", unknownSession)).status).toBe(404);
+    expect((await call("GET", `${unknownSession}/use`)).status).toBe(404);
   });
 
-  it("answers BUSY with 503 when the places are full", async () =>
+  it("answers BUSY with 503 when no place came in the time of the line", async () =>
   {
-    const first = await call("POST", "/sessions", signIn);
-    const { sessionId } = OpenedSchema.parse(await first.json());
-    const second = await call("POST", "/sessions", signIn);
+    const sessionId = await openSession();
+    const second = await call("POST", "/sessions", {});
     expect(second.status).toBe(503);
     expect(await second.json()).toEqual({ code: "BUSY" });
     await call("DELETE", `/sessions/${sessionId}`);
@@ -146,9 +183,11 @@ describe("The calls of the sessions", () =>
   it("answers a body that is not what the call takes with INVALID_REQUEST", async () =>
   {
     const cases: [string, unknown][] = [
-      ["/sessions", { siteUrl: "https://x.example.com/" }],
-      ["/sessions", { ...signIn, extra: true }],
-      ["/sessions", { ...signIn, siteUrl: "" }],
+      ["/sessions", signIn],
+      ["/sessions", { tenantMost: 0 }],
+      [`${unknownSession}/sign-in`, { siteUrl: "https://x.example.com/" }],
+      [`${unknownSession}/sign-in`, { ...signIn, extra: true }],
+      [`${unknownSession}/sign-in`, { ...signIn, siteUrl: "" }],
     ];
     for (const [path, body] of cases)
     {
@@ -158,18 +197,17 @@ describe("The calls of the sessions", () =>
     }
     const raw = await fetch(new URL("/sessions", url), {
       method: "POST",
-      headers: { authorization: "Bearer runtime" },
+      headers: { authorization: "Bearer runtime", ...forTenant },
       body: "not json",
     });
     expect(raw.status).toBe(400);
-    const big = await call("POST", "/sessions", { ...signIn, username: "a".repeat(100_000) });
+    const big = await call("POST", `${unknownSession}/sign-in`, { ...signIn, username: "a".repeat(100_000) });
     expect(big.status).toBe(400);
   });
 
   it("answers an action that is not one of the six, or has the wrong fields, with INVALID_REQUEST", async () =>
   {
-    const first = await call("POST", "/sessions", signIn);
-    const { sessionId } = OpenedSchema.parse(await first.json());
+    const sessionId = await openSession();
     for (const body of [
       { action: "scroll" },
       { action: "follow" },
@@ -185,17 +223,17 @@ describe("The calls of the sessions", () =>
   it("tells a sign-in that failed by its code, and keeps no session", async () =>
   {
     FakeSession.signInFailure = new SessionFailure("CODE_NEEDED", "code");
-    const refused = await call("POST", "/sessions", signIn);
+    const { sessionId } = OpenedSchema.parse(await (await call("POST", "/sessions", {})).json());
+    const refused = await call("POST", `/sessions/${sessionId}/sign-in`, signIn);
     expect(refused.status).toBe(422);
-    expect(await refused.json()).toEqual({ code: "CODE_NEEDED" });
+    expect(await refused.json()).toEqual({ code: "CODE_NEEDED", machineSeconds: 7 });
     FakeSession.signInFailure = null;
     expect(sessions.count).toBe(0);
   });
 
   it("tells a form that was not sent with its reason, and one that was sent with sent: true", async () =>
   {
-    const first = await call("POST", "/sessions", signIn);
-    const { sessionId } = OpenedSchema.parse(await first.json());
+    const sessionId = await openSession();
     const submit = { action: "submit", fields: [{ ref: 1, value: "x" }], button: { ref: 2 } };
     FakeSession.nextAction = () => Promise.reject(new NotSentError("MISSING_BUTTON"));
     const notSent = await call("POST", `/sessions/${sessionId}/actions`, submit);
@@ -209,6 +247,34 @@ describe("The calls of the sessions", () =>
     await call("DELETE", `/sessions/${sessionId}`);
   });
 
+  it("gives the time of every request that ended in a period, and refuses a period that is not one", async () =>
+  {
+    const sessionId = await openSession();
+    await call("DELETE", `/sessions/${sessionId}`);
+    const application = { "x-jarvix-application": "app" };
+    const period = "from=2026-12-31T00:00:00Z&to=2027-01-01T00:00:00-03:00";
+    const usage = UsageSchema.parse(
+      await (await call("GET", `/usage?${period}`, undefined, "runtime", application)).json(),
+    );
+
+    expect(usage.items.at(-1)).toEqual({
+      requestId: sessionId,
+      tenantId: "tenant-a",
+      kind: "browser",
+      machineSeconds: 7,
+      finishedAt: "2026-12-31T00:00:00.000Z",
+    });
+    const after = await call("GET", `/usage?${period}&after=${sessionId}`);
+    expect(await after.json()).toEqual({ items: [] });
+    const other = { "x-jarvix-application": "other" };
+    expect(await (await call("GET", `/usage?${period}`, undefined, "runtime", other)).json()).toEqual({
+      items: [],
+    });
+    expect((await call("GET", `/usage?${period}`, undefined, "runtime", {})).status).toBe(400);
+    expect((await call("GET", "/usage?from=yesterday&to=today")).status).toBe(400);
+    expect((await call("GET", `/usage?${period}`, undefined, "stranger")).status).toBe(403);
+  });
+
   it("never writes a password in a log line", () =>
   {
     expect(JSON.stringify(lines)).not.toContain("s3cret-pass");
@@ -220,7 +286,7 @@ describe("The calls of the sessions", () =>
     expect(ready.status).toBe(200);
     sessions.leave();
     expect((await fetch(new URL("/ready", url))).status).toBe(503);
-    const leaving = await call("POST", "/sessions", signIn);
+    const leaving = await call("POST", "/sessions", {});
     expect(leaving.status).toBe(503);
     expect(await leaving.json()).toEqual({ code: "LEAVING" });
   });

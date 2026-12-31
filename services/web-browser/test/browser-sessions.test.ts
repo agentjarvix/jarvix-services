@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { BrowserSessions, type SessionLogLine, withoutSecrets } from "../src/application/browser-sessions.ts";
+import { describe, expect, it, vi } from "vitest";
+import {
+  BrowserSessions,
+  type SessionLogLine,
+  type SessionRefused,
+  type SessionSignedIn,
+  withoutSecrets,
+} from "../src/application/browser-sessions.ts";
 import {
   type ActionResult,
   type IBrowserSession,
@@ -10,8 +16,8 @@ import {
   SessionFailure,
   type SignInCredentials,
 } from "../src/domain/browser-session.ts";
-import { Lane } from "../src/domain/services/lane.ts";
 import { isOpenableAddress } from "../src/domain/services/request-address.ts";
+import { MemoryBrowserLine, ownerOf, podOf } from "./memory-browser-line.ts";
 
 /** A browser that does what the test sets. */
 class FakeSession implements IBrowserSession
@@ -56,6 +62,7 @@ class FakeEngine implements ISessionEngine
 interface SetupSettings
 {
   readonly actionMs?: number;
+  readonly waitMs?: number;
 }
 
 function setup(places = 2, settings: SetupSettings = {})
@@ -64,17 +71,25 @@ function setup(places = 2, settings: SetupSettings = {})
   let counter = 0;
   const engine = new FakeEngine();
   const lines: SessionLogLine[] = [];
+  const line = new MemoryBrowserLine();
+  const inLine = podOf(line, { session: places, newId: () => `session-${String(++counter)}` });
   const sessions = new BrowserSessions({
     engine,
-    places: new Lane(places),
-    settings: { pod: "10.0.0.7:3000", totalMs: 300_000, idleMs: 60_000, actionMs: settings.actionMs ?? 5000 },
+    places: inLine,
+    settings: {
+      totalMs: 300_000,
+      idleMs: 60_000,
+      actionMs: settings.actionMs ?? 5000,
+      waitMs: settings.waitMs ?? 20,
+    },
     log: (line) => lines.push(line),
     now: () => moment,
-    newId: () => `session-${String(++counter)}`,
     isSiteAllowed: isOpenableAddress,
   });
   return {
     engine,
+    line,
+    inLine,
     lines,
     sessions,
     advance: (milliseconds: number): void =>
@@ -92,17 +107,89 @@ const person = {
   code: "482913",
 };
 
+/** Waits for a place and signs in, as the Runtime does; what refused, or the first page. */
+async function open(
+  sessions: BrowserSessions,
+  credentials: SignInCredentials = person,
+): Promise<SessionSignedIn | SessionRefused>
+{
+  const opened = await sessions.open(ownerOf("runtime"), {}, never);
+  if (opened.status === "REFUSED") return opened;
+  return sessions.signIn("runtime", opened.sessionId, credentials, never);
+}
+
 describe("The sessions of a pod", () =>
 {
-  it("opens a session in its own browser and gives its id, the pod's address and the first page without the secrets", async () =>
+  it("gives a place with the pod's address, starts no browser before the sign-in, and then gives the first page without the secrets", async () =>
   {
     const { sessions, engine } = setup();
-    const opened = await sessions.open("runtime", person, never);
-    expect(opened).toMatchObject({ status: "OPENED", sessionId: "session-1", pod: "10.0.0.7:3000" });
-    if (opened.status !== "OPENED") throw new Error("not opened");
-    expect(opened.page).toContain("Welcome ana");
-    expect(opened.page).not.toContain("s3cret-pass");
+    const opened = await sessions.open(ownerOf("runtime"), {}, never);
+    expect(opened).toEqual({ status: "OPENED", sessionId: "session-1", pod: "10.0.0.7:3000" });
+    expect(engine.started).toHaveLength(0);
+    const signedIn = await sessions.signIn("runtime", "session-1", person, never);
+    if (signedIn.status !== "SIGNED_IN") throw new Error("not signed in");
+    expect(signedIn.page).toContain("Welcome ana");
+    expect(signedIn.page).not.toContain("s3cret-pass");
     expect(engine.started).toHaveLength(1);
+  });
+
+  it("takes no action before the sign-in and no second sign-in, and gives a session only to whoever asked for it", async () =>
+  {
+    const { sessions } = setup();
+    await sessions.open(ownerOf("runtime"), {}, never);
+    const refused = { status: "REFUSED", code: "INVALID_REQUEST" };
+    expect(await sessions.act("runtime", "session-1", { action: "read" }, never)).toEqual(refused);
+    expect(await sessions.signIn("other", "session-1", person, never)).toMatchObject({
+      code: "UNKNOWN_SESSION",
+    });
+    expect(await sessions.signIn("runtime", "session-1", person, never)).toMatchObject({
+      status: "SIGNED_IN",
+    });
+    expect(await sessions.signIn("runtime", "session-1", person, never)).toEqual(refused);
+  });
+
+  it("gives the seconds the place was held when a session ends, and the same again after", async () =>
+  {
+    const { sessions } = setup();
+    await open(sessions);
+    expect(await sessions.useOf("runtime", "session-1")).toEqual({ machineSeconds: null });
+    expect(await sessions.close("runtime", "session-1")).toEqual({ machineSeconds: 7 });
+    expect(await sessions.close("runtime", "session-1")).toEqual({ machineSeconds: 7 });
+    expect(await sessions.useOf("runtime", "session-1")).toEqual({ machineSeconds: 7 });
+    expect(await sessions.useOf("other", "session-1")).toBeNull();
+    expect(await sessions.close("runtime", "never-was")).toBeNull();
+  });
+
+  it("ends a session whose place the line took away, and closes its browser", async () =>
+  {
+    const { sessions, engine, line, inLine } = setup();
+    await open(sessions);
+    await line.end("session-1");
+    await inLine.keepAlive();
+    await vi.waitFor(() => expect(engine.started[0]?.closed).toBe(1));
+    expect(sessions.count).toBe(0);
+    expect(inLine.open).toBe(0);
+  });
+
+  it("closes a browser that was still starting when its session ended", async () =>
+  {
+    const { sessions, engine } = setup();
+    let started: () => void = () => undefined;
+    const start = engine.start.bind(engine);
+    engine.start = async () =>
+    {
+      await new Promise<void>((resolve) =>
+      {
+        started = resolve;
+      });
+      return start();
+    };
+    await sessions.open(ownerOf("runtime"), {}, never);
+    const signingIn = sessions.signIn("runtime", "session-1", person, never);
+    await sessions.close("runtime", "session-1");
+    started();
+    expect(await signingIn).toEqual({ status: "REFUSED", code: "SITE_ERROR", machineSeconds: 7 });
+    expect(engine.started[0]?.closed).toBe(1);
   });
 
   it("cuts every occurrence of a secret out of a text and leaves the rest", () =>
@@ -119,28 +206,28 @@ describe("The sessions of a pod", () =>
     {
       session.act_ = () => Promise.resolve({ page: "You typed s3cret-pass and 482913", sent: false });
     };
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     const done = await sessions.act("runtime", "session-1", { action: "read" }, never);
     expect(done).toEqual({ status: "DONE", page: "You typed [hidden] and [hidden]", sent: false });
   });
 
-  it("refuses a site that is not a public address, without taking a place", async () =>
+  it("refuses a site that is not a public address, with no browser, and gives its place back", async () =>
   {
     const { sessions, engine } = setup(1);
-    const refused = await sessions.open("runtime", { ...person, siteUrl: "http://10.0.0.5/" }, never);
-    expect(refused).toEqual({ status: "REFUSED", code: "OFF_SITE" });
+    const refused = await open(sessions, { ...person, siteUrl: "http://10.0.0.5/" });
+    expect(refused).toEqual({ status: "REFUSED", code: "OFF_SITE", machineSeconds: 7 });
     expect(engine.started).toHaveLength(0);
-    expect(await sessions.open("runtime", person, never)).toMatchObject({ status: "OPENED" });
+    expect(await open(sessions)).toMatchObject({ status: "SIGNED_IN" });
   });
 
-  it("says BUSY when every place is taken, and gives the place back when a session ends", async () =>
+  it("says BUSY when no place came in its time, and gives the place back when a session ends", async () =>
   {
     const { sessions } = setup(2);
-    expect(await sessions.open("runtime", person, never)).toMatchObject({ status: "OPENED" });
-    expect(await sessions.open("runtime", person, never)).toMatchObject({ status: "OPENED" });
-    expect(await sessions.open("runtime", person, never)).toEqual({ status: "REFUSED", code: "BUSY" });
+    expect(await open(sessions)).toMatchObject({ status: "SIGNED_IN" });
+    expect(await open(sessions)).toMatchObject({ status: "SIGNED_IN" });
+    expect(await open(sessions)).toEqual({ status: "REFUSED", code: "BUSY" });
     await sessions.close("runtime", "session-1");
-    expect(await sessions.open("runtime", person, never)).toMatchObject({ status: "OPENED" });
+    expect(await open(sessions)).toMatchObject({ status: "SIGNED_IN" });
   });
 
   it("keeps no session for a sign-in that failed: the browser is closed and the place is free", async () =>
@@ -150,14 +237,15 @@ describe("The sessions of a pod", () =>
     {
       session.signIn_ = () => Promise.reject(new SessionFailure("WRONG_CREDENTIALS", "no"));
     };
-    expect(await sessions.open("runtime", person, never)).toEqual({
+    expect(await open(sessions)).toEqual({
       status: "REFUSED",
       code: "WRONG_CREDENTIALS",
+      machineSeconds: 7,
     });
     expect(engine.started[0]?.closed).toBe(1);
     expect(sessions.count).toBe(0);
     engine.prepare = () => undefined;
-    expect(await sessions.open("runtime", person, never)).toMatchObject({ status: "OPENED" });
+    expect(await open(sessions)).toMatchObject({ status: "SIGNED_IN" });
   });
 
   it("tells an unexpected failure of the sign-in as a site error, never with the failure's own text", async () =>
@@ -167,13 +255,17 @@ describe("The sessions of a pod", () =>
     {
       session.signIn_ = () => Promise.reject(new Error("net::ERR s3cret-pass"));
     };
-    expect(await sessions.open("runtime", person, never)).toEqual({ status: "REFUSED", code: "SITE_ERROR" });
+    expect(await open(sessions)).toEqual({
+      status: "REFUSED",
+      code: "SITE_ERROR",
+      machineSeconds: 7,
+    });
   });
 
   it("answers UNKNOWN_SESSION for a session that does not exist, one that ended and one of another caller", async () =>
   {
     const { sessions } = setup();
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     expect(await sessions.act("runtime", "nope", { action: "read" }, never)).toEqual({
       status: "REFUSED",
       code: "UNKNOWN_SESSION",
@@ -203,7 +295,7 @@ describe("The sessions of a pod", () =>
           finish = () => resolve({ page: "done", sent: false });
         });
     };
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     const first = sessions.act("runtime", "session-1", { action: "read" }, never);
     expect(await sessions.act("runtime", "session-1", { action: "read" }, never)).toEqual({
       status: "REFUSED",
@@ -216,7 +308,7 @@ describe("The sessions of a pod", () =>
   it("ends a session that was idle for a minute, and one that passed five minutes even when it is busy", async () =>
   {
     const { sessions, engine, advance } = setup();
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     advance(59_000);
     await sessions.sweep();
     expect(sessions.count).toBe(1);
@@ -225,7 +317,7 @@ describe("The sessions of a pod", () =>
     expect(sessions.count).toBe(0);
     expect(engine.started[0]?.closed).toBe(1);
 
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     for (let step = 0; step < 6; step += 1)
     {
       advance(50_000);
@@ -242,10 +334,10 @@ describe("The sessions of a pod", () =>
   it("takes no new session once it is leaving, and lets the ones it holds go on", async () =>
   {
     const { sessions } = setup();
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     sessions.leave();
     expect(sessions.isLeaving).toBe(true);
-    expect(await sessions.open("runtime", person, never)).toEqual({ status: "REFUSED", code: "LEAVING" });
+    expect(await open(sessions)).toEqual({ status: "REFUSED", code: "LEAVING" });
     expect(await sessions.act("runtime", "session-1", { action: "read" }, never)).toMatchObject({
       status: "DONE",
     });
@@ -259,7 +351,7 @@ describe("The sessions of a pod", () =>
     {
       session.act_ = () => Promise.reject(new NotSentError("MISMATCH"));
     };
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     expect(await sessions.act("runtime", "session-1", submit, never)).toEqual({
       status: "REFUSED",
       code: "NOT_SENT",
@@ -281,11 +373,12 @@ describe("The sessions of a pod", () =>
     {
       session.act_ = () => new Promise<ActionResult>(() => undefined);
     };
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     const submit: SessionAction = { action: "submit", fields: [], button: { ref: 1 } };
     expect(await sessions.act("runtime", "session-1", submit, never)).toEqual({
       status: "REFUSED",
       code: "MAY_HAVE_BEEN_SENT",
+      machineSeconds: 7,
     });
     expect(sessions.count).toBe(0);
     expect(engine.started[0]?.closed).toBe(1);
@@ -298,21 +391,23 @@ describe("The sessions of a pod", () =>
     {
       session.act_ = () => new Promise<ActionResult>(() => undefined);
     };
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     expect(await sessions.act("runtime", "session-1", { action: "read" }, never)).toEqual({
       status: "REFUSED",
       code: "SITE_ERROR",
+      machineSeconds: 7,
     });
   });
 
   it("logs the event and the outcome of each call and never an address, a name, a password or a page", async () =>
   {
     const { sessions, lines } = setup();
-    await sessions.open("runtime", person, never);
+    await open(sessions);
     await sessions.act("runtime", "session-1", { action: "read" }, never);
     await sessions.close("runtime", "session-1");
     const text = JSON.stringify(lines);
-    expect(lines.map((line) => line.event)).toEqual(["OPENED", "ACTION", "CLOSED"]);
+    expect(lines.at(-1)?.machineSeconds).toBe(7);
+    expect(lines.map((line) => line.event)).toEqual(["OPENED", "SIGNED_IN", "ACTION", "CLOSED"]);
     for (const secret of ["s3cret-pass", "482913", "ana", "system.example.com"])
     {
       expect(text).not.toContain(secret);

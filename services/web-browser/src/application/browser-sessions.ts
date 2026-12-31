@@ -9,7 +9,8 @@ import {
   type SessionFailureCode,
   type SignInCredentials,
 } from "../domain/browser-session.ts";
-import type { Lane, Release } from "../domain/services/lane.ts";
+import type { GivenRequest, MachineUse, PlaceOwner } from "../domain/repositories/i-browser-line.ts";
+import type { PlacesInLine, SessionHolder } from "./places-in-line.ts";
 
 /** Every code a call about a session can be refused with. */
 export type SessionRefusalCode =
@@ -28,14 +29,22 @@ export interface SessionRefused
   readonly status: "REFUSED";
   readonly code: SessionRefusalCode;
   readonly reason?: NotSentReason;
+  /** How long the place was held, when the session ended with this call. */
+  readonly machineSeconds?: number;
 }
 
-/** A session that opened: its id, the address of the pod that holds it, and its first page. */
+/** A place for a session: its id and the address of the pod that holds it, where the sign-in and the actions go. */
 export interface SessionOpened
 {
   readonly status: "OPENED";
   readonly sessionId: string;
   readonly pod: string;
+}
+
+/** A session that signed in, with its first page. */
+export interface SessionSignedIn
+{
+  readonly status: "SIGNED_IN";
   readonly page: string;
 }
 
@@ -47,33 +56,42 @@ export interface SessionActed
   readonly sent: boolean;
 }
 
+/** The most sessions at once that whoever asks gives the tenant and the person; the settings when it says none. */
+export interface SessionMosts
+{
+  readonly tenantMost?: number | undefined;
+  readonly personMost?: number | undefined;
+}
+
 export interface SessionSettings
 {
-  /** The address of this pod, as the Runtime reaches it: IP and port. */
-  readonly pod: string;
   readonly totalMs: number;
   readonly idleMs: number;
   /** The longest one action or the sign-in may take. */
   readonly actionMs: number;
+  /** The longest a session may wait in the line for a place. */
+  readonly waitMs: number;
 }
 
 /** One line for each session event, without the site's address, the credentials or a page. */
 export interface SessionLogLine
 {
   readonly caller: string;
-  readonly event: "OPENED" | "ACTION" | "CLOSED" | "EXPIRED";
+  readonly event: "OPENED" | "SIGNED_IN" | "ACTION" | "CLOSED" | "EXPIRED";
   readonly outcome: string;
+  /** How long the call took; for OPENED, the time in the line. */
   readonly milliseconds: number;
+  /** For an end, how long the place was held, by the clock of the database. */
+  readonly machineSeconds?: number;
 }
 
 export interface BrowserSessionDependencies
 {
   readonly engine: ISessionEngine;
-  readonly places: Lane;
+  readonly places: PlacesInLine;
   readonly settings: SessionSettings;
   readonly log: (line: SessionLogLine) => void;
   readonly now: () => number;
-  readonly newId: () => string;
   /** Whether a site may be opened: the rule of public addresses, with a test's one exception. */
   readonly isSiteAllowed: (address: string) => boolean;
 }
@@ -82,11 +100,14 @@ interface Held
 {
   readonly id: string;
   readonly caller: string;
-  readonly session: IBrowserSession;
-  readonly release: Release;
-  readonly secrets: readonly string[];
   readonly startedAt: number;
   readonly working: AbortController;
+  /** The browser, from the sign-in on: a place that nobody used never starts one. */
+  session: IBrowserSession | null;
+  secrets: readonly string[];
+  signedIn: boolean;
+  /** Its end, once it began: the seconds its place was held. */
+  ending: Promise<number | null> | null;
   idleSince: number;
   acting: boolean;
 }
@@ -104,18 +125,32 @@ export function withoutSecrets(text: string, secrets: readonly string[]): string
   return result;
 }
 
+/** What a refusal that ended the session adds: how long its place was held, when the line could say. */
+interface HeldTime
+{
+  readonly machineSeconds?: number;
+}
+
+function heldTime(machineSeconds: number | null): HeldTime
+{
+  return machineSeconds === null ? {} : { machineSeconds };
+}
+
 /**
- * The sessions this pod holds, each in a place of its own apart from the public pages. A session lives only in the pod that
- * opened it and ends at its total time, when it has been idle too long, when it is closed, or when the pod stops. A pod
- * that is leaving takes no new session and lets the ones it holds finish.
+ * The sessions this pod holds, each in a place of its own apart from the public pages. Whoever asks waits in the line
+ * that every pod shares, and signs in only once there is a place, in the pod that has it. A session lives only in that
+ * pod and ends at its total time, when it has been idle too long, when it is closed, or when the pod stops. A pod that
+ * is leaving takes no new session and lets the ones it holds finish.
  */
-export class BrowserSessions
+export class BrowserSessions implements SessionHolder
 {
   private readonly held = new Map<string, Held>();
   private leaving = false;
 
   public constructor(private readonly dependencies: BrowserSessionDependencies)
-  {}
+  {
+    dependencies.places.takeSessions(this);
+  }
 
   public get isLeaving(): boolean
   {
@@ -131,6 +166,32 @@ export class BrowserSessions
   public leave(): void
   {
     this.leaving = true;
+    this.dependencies.places.leave();
+  }
+
+  /** The line gave this pod a session, asked for here or in another pod. Its time counts from now. */
+  public given(request: GivenRequest): void
+  {
+    const now = this.dependencies.now();
+    this.held.set(request.id, {
+      id: request.id,
+      caller: request.clientId,
+      session: null,
+      secrets: [],
+      startedAt: now,
+      working: new AbortController(),
+      idleSince: now,
+      acting: false,
+      signedIn: false,
+      ending: null,
+    });
+  }
+
+  /** The line ended this session: nobody waits for it any more, or this pod was taken for dead. */
+  public lost(id: string): void
+  {
+    const entry = this.held.get(id);
+    if (entry !== undefined) void this.end(entry, "CLOSED");
   }
 
   private line(caller: string, event: SessionLogLine["event"], outcome: string, since: number): void
@@ -143,75 +204,90 @@ export class BrowserSessions
     });
   }
 
+  /** Waits in the line for a place. Nothing of the site is said yet: the sign-in comes after, in the pod of the place. */
   public async open(
-    caller: string,
-    credentials: SignInCredentials,
+    owner: PlaceOwner,
+    mosts: SessionMosts,
     signal: AbortSignal,
   ): Promise<SessionOpened | SessionRefused>
   {
     const started = this.dependencies.now();
     if (this.leaving)
     {
-      this.line(caller, "OPENED", "LEAVING", started);
+      this.line(owner.clientId, "OPENED", "LEAVING", started);
       return { status: "REFUSED", code: "LEAVING" };
     }
-    if (!this.dependencies.isSiteAllowed(credentials.siteUrl))
+    const place = await this.dependencies.places.ask({
+      kind: "SESSION",
+      owner,
+      tenantMost: mosts.tenantMost,
+      personMost: mosts.personMost,
+      waitMs: this.dependencies.settings.waitMs,
+    }, signal);
+    this.line(owner.clientId, "OPENED", place === null ? "BUSY" : "OPENED", started);
+    return place === null
+      ? { status: "REFUSED", code: "BUSY" }
+      : { status: "OPENED", sessionId: place.id, pod: place.pod };
+  }
+
+  /** Signs in, once: a sign-in that fails ends the session, so a wrong password is never tried again in it. */
+  public async signIn(
+    caller: string,
+    id: string,
+    credentials: SignInCredentials,
+    signal: AbortSignal,
+  ): Promise<SessionSignedIn | SessionRefused>
+  {
+    const started = this.dependencies.now();
+    const entry = this.held.get(id);
+    if (entry === undefined || entry.caller !== caller)
     {
-      this.line(caller, "OPENED", "OFF_SITE", started);
-      return { status: "REFUSED", code: "OFF_SITE" };
+      return { status: "REFUSED", code: "UNKNOWN_SESSION" };
     }
-    const release = this.dependencies.places.tryTake();
-    if (release === null)
-    {
-      this.line(caller, "OPENED", "BUSY", started);
-      return { status: "REFUSED", code: "BUSY" };
-    }
-    const secrets = [credentials.password, credentials.code ?? ""];
-    const working = new AbortController();
-    const stop = (): void => working.abort();
+    if (entry.acting) return { status: "REFUSED", code: "SESSION_BUSY" };
+    if (entry.signedIn) return { status: "REFUSED", code: "INVALID_REQUEST" };
+    entry.acting = true;
+    entry.secrets = [credentials.password, credentials.code ?? ""];
+    const stop = (): void => entry.working.abort();
     signal.addEventListener("abort", stop, { once: true });
-    let session: IBrowserSession | null = null;
     try
     {
-      session = await this.dependencies.engine.start();
+      if (!this.dependencies.isSiteAllowed(credentials.siteUrl))
+      {
+        throw new SessionFailure("OFF_SITE", "The address is not public");
+      }
+      const session = await this.dependencies.engine.start();
+      entry.session = session;
+      // Ended while the browser started: what ended it had no browser to close.
+      if (entry.ending !== null)
+      {
+        await session.close();
+        throw new SessionFailure("SITE_ERROR", "The session ended");
+      }
       const page = await this.within(
-        session.signIn(credentials, working.signal),
-        working,
+        session.signIn(credentials, entry.working.signal),
+        entry.working,
         this.dependencies.settings.actionMs,
         () => new SessionFailure("SITE_ERROR", "The site took too long"),
       );
-      const id = this.dependencies.newId();
-      this.held.set(id, {
-        id,
-        caller,
-        session,
-        release,
-        secrets,
-        startedAt: started,
-        working: new AbortController(),
-        idleSince: this.dependencies.now(),
-        acting: false,
-      });
-      this.line(caller, "OPENED", "OPENED", started);
-      return {
-        status: "OPENED",
-        sessionId: id,
-        pod: this.dependencies.settings.pod,
-        page: withoutSecrets(page, secrets),
-      };
+      if (entry.working.signal.aborted) throw new SessionFailure("SITE_ERROR", "The session ended");
+      entry.signedIn = true;
+      this.line(caller, "SIGNED_IN", "SIGNED_IN", started);
+      return { status: "SIGNED_IN", page: withoutSecrets(page, entry.secrets) };
     }
     catch (error)
     {
       // No session is kept for a sign-in that did not finish: its process and folder go now.
-      await session?.close().catch(() => undefined);
-      release();
+      const machineSeconds = await this.end(entry, "CLOSED");
       const code: SessionFailureCode = error instanceof SessionFailure ? error.code : "SITE_ERROR";
-      this.line(caller, "OPENED", code, started);
-      return { status: "REFUSED", code };
+      this.line(caller, "SIGNED_IN", code, started);
+      return { status: "REFUSED", code, ...heldTime(machineSeconds) };
     }
     finally
     {
       signal.removeEventListener("abort", stop);
+      entry.acting = false;
+      entry.idleSince = this.dependencies.now();
     }
   }
 
@@ -229,13 +305,27 @@ export class BrowserSessions
       return { status: "REFUSED", code: "UNKNOWN_SESSION" };
     }
     if (entry.acting) return { status: "REFUSED", code: "SESSION_BUSY" };
+    const { session } = entry;
+    if (session === null || !entry.signedIn) return { status: "REFUSED", code: "INVALID_REQUEST" };
     entry.acting = true;
+    const refused = async (code: SessionRefusalCode, reason?: NotSentReason): Promise<SessionRefused> =>
+    {
+      this.line(caller, "ACTION", code, started);
+      // A call that ran out of time or was stopped leaves a browser in an unknown state: the session ends with it.
+      const machineSeconds = entry.working.signal.aborted ? await this.end(entry, "CLOSED") : null;
+      return {
+        status: "REFUSED",
+        code,
+        ...(reason === undefined ? {} : { reason }),
+        ...heldTime(machineSeconds),
+      };
+    };
     const stop = (): void => entry.working.abort();
     signal.addEventListener("abort", stop, { once: true });
     try
     {
       const result = await this.within(
-        entry.session.act(action, entry.working.signal),
+        session.act(action, entry.working.signal),
         entry.working,
         this.dependencies.settings.actionMs,
         // A form that ran out of time may have been sent, and is never told as not sent.
@@ -249,36 +339,36 @@ export class BrowserSessions
     }
     catch (error)
     {
-      if (error instanceof NotSentError)
-      {
-        this.line(caller, "ACTION", "NOT_SENT", started);
-        return { status: "REFUSED", code: "NOT_SENT", reason: error.reason };
-      }
-      if (error instanceof MayHaveBeenSentError)
-      {
-        this.line(caller, "ACTION", "MAY_HAVE_BEEN_SENT", started);
-        return { status: "REFUSED", code: "MAY_HAVE_BEEN_SENT" };
-      }
-      const code: SessionFailureCode = error instanceof SessionFailure ? error.code : "SITE_ERROR";
-      this.line(caller, "ACTION", code, started);
-      return { status: "REFUSED", code };
+      if (error instanceof NotSentError) return await refused("NOT_SENT", error.reason);
+      if (error instanceof MayHaveBeenSentError) return await refused("MAY_HAVE_BEEN_SENT");
+      return await refused(error instanceof SessionFailure ? error.code : "SITE_ERROR");
     }
     finally
     {
       signal.removeEventListener("abort", stop);
       entry.acting = false;
       entry.idleSince = this.dependencies.now();
-      // A call that ran out of time or was stopped leaves a browser in an unknown state: the session ends with it.
       if (entry.working.signal.aborted) await this.end(entry, "CLOSED");
     }
   }
 
-  /** Ends the session; nothing is wrong when it is already gone or belongs to another caller. */
-  public async close(caller: string, id: string): Promise<void>
+  /** Ends the session and gives the time of its place; ending one that is gone gives the same time again. */
+  public async close(caller: string, id: string): Promise<MachineUse | null>
   {
     const entry = this.held.get(id);
-    if (entry === undefined || entry.caller !== caller) return;
-    await this.end(entry, "CLOSED");
+    if (entry !== undefined && entry.caller === caller)
+    {
+      return { machineSeconds: await this.end(entry, "CLOSED") };
+    }
+    const use = await this.useOf(caller, id);
+    // One that is still open, in another pod, is not ended from here.
+    return use?.machineSeconds === null ? null : use;
+  }
+
+  /** The time of a session of any pod, also one that died; its seconds are null while it is still open. */
+  public useOf(caller: string, id: string): Promise<MachineUse | null>
+  {
+    return this.dependencies.places.useOf(id, caller);
   }
 
   /** Ends the sessions that passed their total time or were idle too long. Called on a timer. */
@@ -298,21 +388,35 @@ export class BrowserSessions
     await Promise.all([...this.held.values()].map((entry) => this.end(entry, "CLOSED")));
   }
 
-  private async end(entry: Held, event: "CLOSED" | "EXPIRED"): Promise<void>
+  /** Ends a session once, whoever asks and however many times, and gives the seconds its place was held. */
+  private end(entry: Held, event: "CLOSED" | "EXPIRED"): Promise<number | null>
+  {
+    entry.ending ??= this.endNow(entry, event);
+    return entry.ending;
+  }
+
+  private async endNow(entry: Held, event: "CLOSED" | "EXPIRED"): Promise<number | null>
   {
     // Out of the table first, so no call finds a session whose process is going away.
-    if (!this.held.delete(entry.id)) return;
+    this.held.delete(entry.id);
     entry.working.abort();
     try
     {
-      await entry.session.close();
+      await entry.session?.close();
     }
     catch
     {
       // The process is killed by the engine whatever its answer; the place is given back below.
     }
-    entry.release();
-    this.line(entry.caller, event, event, entry.startedAt);
+    const machineSeconds = await this.dependencies.places.free(entry.id);
+    this.dependencies.log({
+      caller: entry.caller,
+      event,
+      outcome: event,
+      milliseconds: this.dependencies.now() - entry.startedAt,
+      ...heldTime(machineSeconds),
+    });
+    return machineSeconds;
   }
 
   /** The work of a call, or an end of it when its time is over or the call was stopped: the browser is told to stop too. */

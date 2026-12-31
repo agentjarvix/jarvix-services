@@ -43,6 +43,13 @@ const codingPostgresql = fileURLToPath(
   ),
 );
 
+const webBrowserPostgresql = fileURLToPath(
+  new URL(
+    "../../services/web-browser/persistence/postgresql/support/postgresql-test-service.ts",
+    import.meta.url,
+  ),
+);
+
 const financesPostgresql = fileURLToPath(
   new URL(
     "../../services/finances/persistence/postgresql/support/postgresql-test-service.ts",
@@ -115,12 +122,25 @@ export default defineConfig({
       },
       {
         test: {
-          // What needs no browser: the lanes, the address rules, the opening of a page and the MCP door, against a fake engine.
+          // What needs no browser and no database: the line, the address rules, the opening of a page and the MCP door, against a fake engine.
           name: "web-browser-unit",
           root: "services/web-browser",
           include: ["test/**/*.test.ts"],
           exclude: ["test/chromium/**"],
           environment: "node",
+          testTimeout: 60000,
+        },
+      },
+      {
+        test: {
+          name: "web-browser",
+          globalSetup: [webBrowserPostgresql],
+          // Files share the run's PostgreSQL, each file with its own database.
+          fileParallelism: false,
+          root: "services/web-browser",
+          include: ["persistence/postgresql/test/**/*.test.ts"],
+          environment: "node",
+          hookTimeout: 300000,
           testTimeout: 60000,
         },
       },
