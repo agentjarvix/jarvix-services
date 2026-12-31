@@ -25,6 +25,7 @@ try
       `--url=${environment.connectionUrl("finances_owner")}`,
       `--out-file=${outputFile}`,
       "--include-pattern=services_finances.*",
+      "--default-schema=services_finances",
       "--exclude-pattern=services_finances.flyway_schema_history",
       "--camel-case",
       "--numeric-parser=string",
