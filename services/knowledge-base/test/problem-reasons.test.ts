@@ -3,10 +3,12 @@ import { fileURLToPath } from "node:url";
 import typescript from "typescript";
 import { describe, expect, it } from "vitest";
 import {
+  groupStoppedReason,
   knownProblemCode,
   notConvertedReason,
   problemCodeOf,
   problemReasons,
+  roundFullReason,
   tooManyPagesReason,
   tooManySheetsReason,
 } from "../src/domain/services/problem-reasons.ts";
@@ -62,6 +64,8 @@ function reasonsOf(expression: typescript.Expression, file: typescript.SourceFil
     if (called === "tooManyPagesReason") return [tooManyPagesReason(200)];
     if (called === "tooManySheetsReason") return [tooManySheetsReason(200)];
     if (called === "notConvertedReason") return [notConvertedReason(anything)];
+    if (called === "groupStoppedReason") return [groupStoppedReason(anything, 50)];
+    if (called === "roundFullReason") return [roundFullReason(5000)];
     const declared = nodesOf(file).filter(typescript.isFunctionDeclaration)
       .find((declaration) => declaration.name?.text === called);
     if (declared !== undefined)

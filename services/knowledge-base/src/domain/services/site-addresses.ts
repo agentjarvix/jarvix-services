@@ -111,6 +111,38 @@ export function pageAddress(address: string): string | null
   }`;
 }
 
+/** Which kind of page an address is, for taking turns between kinds: the origin, the path with each all-digit part as `*`, and the names (never the values) of the query, in order. */
+export function groupKeyOf(address: string): string
+{
+  let url: URL;
+  try
+  {
+    url = new URL(address);
+  }
+  catch
+  {
+    return address.slice(0, 2000);
+  }
+  const wild = (path: string): string =>
+    path.split("/").map((part) => /^\d+$/u.test(part) ? "*" : part).join("/");
+  const names = (query: string): string =>
+  {
+    const found = [
+      ...new Set(
+        query.split("&").filter((piece) => piece !== "").map((piece) =>
+          decoded(piece.split("=")[0] ?? "").toLowerCase()
+        ),
+      ),
+    ].sort();
+    return found.length === 0 ? "" : `?${found.join("&")}`;
+  };
+  const [route = "", ...routeQuery] = url.hash.split("?");
+  const scripted = url.hash.startsWith("#/") || url.hash.startsWith("#!")
+    ? `${wild(route)}${names(routeQuery.join("?"))}`
+    : "";
+  return `${url.origin}${wild(url.pathname)}${names(url.search.slice(1))}${scripted}`.slice(0, 2000);
+}
+
 /** The address of a page that is read by its request: the fragment never reaches the site. */
 export function requestedAddress(address: string): string | null
 {
@@ -152,7 +184,7 @@ export function followedAddress(href: string, from: string, scope: SiteScope): s
   {
     return null;
   }
-  if (url.search !== "" || url.origin !== scope.origin || notPages.test(url.pathname)) return null;
+  if (url.origin !== scope.origin || notPages.test(url.pathname)) return null;
   const kept = requestedAddress(url.toString());
   if (kept === null) return null;
   const path = new URL(kept).pathname;

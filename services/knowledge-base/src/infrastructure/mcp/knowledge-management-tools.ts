@@ -265,6 +265,11 @@ const CorrectNoteInputSchema = z.strictObject({
 });
 const SetIntervalInputSchema = z.strictObject({ sourceId: z.uuid(), seconds: IntervalSecondsSchema });
 
+const RoundProgressSchema = z.strictObject({
+  read: z.int().describe("The addresses of the site read so far in this round."),
+  found: z.int().describe("The addresses found so far in this round: it grows while the site is read."),
+});
+
 const SourceSummarySchema = z.strictObject({
   id: z.string(),
   kind: z.enum(["SITE", "FILE", "NOTE"]),
@@ -295,6 +300,9 @@ const SourceSummarySchema = z.strictObject({
   ),
   exceptAgentIds: z.array(z.string()).describe("With agentIds null, the agents that do not find the source."),
   teamOnly: z.boolean().describe("Only the team finds the source: a customer does not."),
+  round: RoundProgressSchema.nullable().describe(
+    "A site that is being read over several checks: how far it has come. Null when no reading of it is half done.",
+  ),
 });
 const ListSourcesOutputSchema = z.strictObject({ sources: z.array(SourceSummarySchema) });
 

@@ -28,6 +28,7 @@ import type {
   NoteToAdd,
   Original,
   PageDecision,
+  RoundProgress,
   SavedSitePage,
   SavedVersion,
   SeenPassage,
@@ -50,6 +51,7 @@ import type {
   ClaimedSource,
   FirstLoadSource,
   IKnowledgeSchedule,
+  RoundAddress,
 } from "../../../domain/repositories/i-knowledge-schedule.ts";
 import { parseDocumentKey, parsePassageKey, passageKey } from "../../../domain/services/passage-key.ts";
 import type { DB } from "../generated/database.ts";
@@ -769,6 +771,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       if (new URL(existing.address).origin !== new URL(site.address).origin)
       {
         await forgetPages(transaction, site.siteId);
+        await forgetRound(transaction, site.siteId);
         await endProblems(transaction, scope, site.siteId);
       }
       await transaction.updateTable("source").set({
@@ -780,6 +783,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       {
         // Nobody reads the site here any more, so nobody would ever say that they are over.
         await endProblems(transaction, scope, site.siteId);
+        await forgetRound(transaction, site.siteId);
       }
       if (comesBack || site.agentIds !== undefined)
       {
@@ -992,6 +996,10 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
             .where("passage.scanned", "=", true),
         ).as("scanned")
       ).orderBy("createdAt").orderBy("id").execute();
+      const rounds = await sql<RoundCountRow>`
+        SELECT source_id, count(read_at) AS read, count(*) AS found FROM site_address GROUP BY source_id`
+        .execute(transaction);
+      const roundOf = new Map(rounds.rows.map((round) => [round.sourceId, round]));
       const notes = await sql<NoteRow>`
         SELECT s.id AS source_id, p.text, s.replaces_key, s.replaces_version, ${replacedState} AS replaced_state
         FROM source s
@@ -1020,6 +1028,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         agentIds: row.agentIds,
         exceptAgentIds: row.exceptAgentIds,
         teamOnly: row.teamOnly,
+        round: roundFieldOf(roundOf.get(row.id), row.removedAt !== null),
       }));
     });
   }
@@ -1072,6 +1081,8 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     {
       const result = await transaction.updateTable("source").set({ removedAt: sql`now()` })
         .where("id", "=", sourceId).where("removedAt", "is", null).executeTakeFirst();
+      // A site that is gone is not read again: its round would only be waiting for nobody.
+      await forgetRound(transaction, sourceId);
       return result.numUpdatedRows > 0n;
     });
   }
@@ -1473,6 +1484,218 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
+  public beginRound(scope: KnowledgeScope, sourceId: string, start: RoundAddress): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await sql`
+        INSERT INTO site_address (source_id, address, group_key, depth)
+        SELECT ${sourceId}::uuid, ${start.address}, ${start.groupKey}, ${start.depth}
+        WHERE NOT EXISTS (SELECT 1 FROM site_address WHERE source_id = ${sourceId}::uuid)`.execute(
+        transaction,
+      );
+    });
+  }
+
+  public nextAddress(scope: KnowledgeScope, sourceId: string, idlePages: number): Promise<RoundAddress | null>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const next = await sql<RoundAddressRow>`
+        WITH idle AS (
+          SELECT group_key FROM (
+            SELECT group_key, brought_new,
+              row_number() OVER (PARTITION BY group_key ORDER BY read_at DESC, found_seq DESC) AS recent
+            FROM site_address
+            WHERE source_id = ${sourceId}::uuid AND read_at IS NOT NULL AND brought_new IS NOT NULL
+          ) AS last_read
+          WHERE recent <= ${idlePages}
+          GROUP BY group_key
+          HAVING count(*) = ${idlePages} AND NOT bool_or(brought_new)
+        )
+        SELECT address, group_key, depth FROM (
+          SELECT address, group_key, depth, found_seq, read_at,
+            row_number() OVER (PARTITION BY group_key ORDER BY depth, found_seq) AS turn
+          FROM site_address
+          WHERE source_id = ${sourceId}::uuid AND group_key NOT IN (SELECT group_key FROM idle)
+        ) AS ordered
+        WHERE read_at IS NULL
+        ORDER BY turn, depth, found_seq
+        LIMIT 1`.execute(transaction);
+      const [row] = next.rows;
+      return row === undefined ? null : { address: row.address, groupKey: row.groupKey, depth: row.depth };
+    });
+  }
+
+  public queueAddresses(
+    scope: KnowledgeScope,
+    sourceId: string,
+    found: readonly RoundAddress[],
+    roundMax: number,
+  ): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const unique = [...new Map(found.map((one) => [one.address, one])).values()];
+      if (unique.length === 0) return 0;
+      const there = await transaction.selectFrom("siteAddress").select("address").where(
+        "sourceId",
+        "=",
+        sourceId,
+      )
+        .where("address", "in", unique.map(({ address }) => address)).execute();
+      const known = new Set(there.map(({ address }) => address));
+      const fresh = unique.filter(({ address }) => !known.has(address));
+      if (fresh.length === 0) return 0;
+      const held = await transaction.selectFrom("siteAddress").select((select) =>
+        select.fn.countAll<string>().as("held")
+      )
+        .where("sourceId", "=", sourceId).executeTakeFirstOrThrow();
+      const room = Math.max(0, roundMax - Number(held.held));
+      const kept = fresh.slice(0, room);
+      if (kept.length > 0)
+      {
+        await transaction.insertInto("siteAddress").values(
+          kept.map((one) => ({ sourceId, address: one.address, groupKey: one.groupKey, depth: one.depth })),
+        ).onConflict((conflict) => conflict.columns(["sourceId", "address"]).doNothing()).execute();
+      }
+      return fresh.length - kept.length;
+    });
+  }
+
+  public readInRound(scope: KnowledgeScope, sourceId: string, address: string): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const row = await transaction.selectFrom("siteAddress").select("address").where(
+        "sourceId",
+        "=",
+        sourceId,
+      )
+        .where("address", "=", address).where("readAt", "is not", null).executeTakeFirst();
+      return row !== undefined;
+    });
+  }
+
+  public markRead(
+    scope: KnowledgeScope,
+    sourceId: string,
+    address: string,
+    seen: boolean,
+    broughtNew: boolean | null,
+  ): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await transaction.updateTable("siteAddress").set({ readAt: sql`now()`, seen, broughtNew })
+        .where("sourceId", "=", sourceId).where("address", "=", address).execute();
+    });
+  }
+
+  public markReached(
+    scope: KnowledgeScope,
+    sourceId: string,
+    address: string,
+    groupKey: string,
+    depth: number,
+  ): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await sql`
+        INSERT INTO site_address (source_id, address, group_key, depth, read_at, seen)
+        VALUES (${sourceId}::uuid, ${address}, ${groupKey}, ${depth}, now(), true)
+        ON CONFLICT (source_id, address) DO UPDATE SET read_at = coalesce(site_address.read_at, now()), seen = true`
+        .execute(transaction);
+    });
+  }
+
+  public groupIdle(
+    scope: KnowledgeScope,
+    sourceId: string,
+    groupKey: string,
+    idlePages: number,
+  ): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const run = await sql<IdleRow>`
+        SELECT count(*) = ${idlePages} AND NOT coalesce(bool_or(brought_new), false) AS idle FROM (
+          SELECT brought_new FROM site_address
+          WHERE source_id = ${sourceId}::uuid AND group_key = ${groupKey} AND read_at IS NOT NULL AND brought_new IS NOT NULL
+          ORDER BY read_at DESC, found_seq DESC LIMIT ${idlePages}
+        ) AS last_read`.execute(transaction);
+      return run.rows[0]?.idle === true;
+    });
+  }
+
+  public newText(scope: KnowledgeScope, sourceId: string, address: string): Promise<number>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      // What a passage says is its text without its own heading line, which names the page more than it says anything:
+      // an empty month of a calendar is its name and "no events", and its name is never new text.
+      const said = await sql<CharactersRow>`
+        WITH body AS (
+          SELECT p.document_id, p.text,
+            CASE WHEN p.heading IS NOT NULL AND starts_with(p.text, p.heading || E'\n')
+              THEN substr(p.text, length(p.heading) + 2) ELSE p.text END AS said
+          FROM passage p
+          JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
+          JOIN document d ON d.id = p.document_id AND d.source_id = ${sourceId}::uuid AND d.removed_at IS NULL
+        )
+        SELECT coalesce(sum(length(mine.said)), 0) AS characters
+        FROM body mine
+        JOIN document d ON d.id = mine.document_id AND d.address = ${address}
+        WHERE NOT EXISTS (SELECT 1 FROM body other WHERE other.document_id <> mine.document_id AND other.said = mine.said)`
+        .execute(transaction);
+      return Number(said.rows[0]?.characters ?? 0);
+    });
+  }
+
+  public twinOf(
+    scope: KnowledgeScope,
+    sourceId: string,
+    textHash: string,
+    address: string,
+  ): Promise<string | null>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const twin = await sql<AddressRow>`
+        SELECT d.address FROM document d
+        JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
+        JOIN site_address round ON round.source_id = d.source_id AND round.address = d.address
+          AND round.read_at IS NOT NULL AND round.seen
+        WHERE d.source_id = ${sourceId}::uuid AND d.removed_at IS NULL AND d.address <> ${address}
+          AND v.text_hash = ${textHash}
+        LIMIT 1`.execute(transaction);
+      return twin.rows[0]?.address ?? null;
+    });
+  }
+
+  public seenInRound(scope: KnowledgeScope, sourceId: string): Promise<readonly string[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const rows = await transaction.selectFrom("siteAddress").select("address").where(
+        "sourceId",
+        "=",
+        sourceId,
+      )
+        .where("seen", "=", true).execute();
+      return rows.map(({ address }) => address);
+    });
+  }
+
+  public endRound(scope: KnowledgeScope, sourceId: string): Promise<void>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await forgetRound(transaction, sourceId);
+    });
+  }
+
   public markNeedsBrowser(scope: KnowledgeScope, sourceId: string): Promise<void>
   {
     return inScope(this.database, scope, async (transaction) =>
@@ -1694,9 +1917,50 @@ async function addOrRestore(
   return { sourceId: existing.id, added: true };
 }
 
+function roundFieldOf(round: RoundCountRow | undefined, removed: boolean): RoundProgress | null
+{
+  return round === undefined || removed ? null : { read: Number(round.read), found: Number(round.found) };
+}
+
+/** The round of a site that is being read: its addresses, which only say where the reading has come to. */
+async function forgetRound(transaction: Kysely<DB>, sourceId: string): Promise<void>
+{
+  await transaction.deleteFrom("siteAddress").where("sourceId", "=", sourceId).execute();
+}
+
+interface RoundCountRow
+{
+  readonly sourceId: string;
+  readonly read: string;
+  readonly found: string;
+}
+
+interface IdleRow
+{
+  readonly idle: boolean;
+}
+
+interface CharactersRow
+{
+  readonly characters: string;
+}
+
+interface AddressRow
+{
+  readonly address: string;
+}
+
+interface RoundAddressRow
+{
+  readonly address: string;
+  readonly groupKey: string;
+  readonly depth: number;
+}
+
 /** Closes what a source that comes back said, and deletes what never answered, so that nobody is asked about it any more. */
 async function forgetVersions(transaction: Kysely<DB>, sourceId: string): Promise<void>
 {
+  await forgetRound(transaction, sourceId);
   const documents = transaction.selectFrom("document").select("id").where("sourceId", "=", sourceId);
   await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where("closedAt", "is", null)
     .where("documentId", "in", documents).execute();

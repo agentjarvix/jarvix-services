@@ -9,6 +9,8 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
   : ColumnType<T, T | undefined, T>;
 
+export type Int8 = ColumnType<string, bigint | number | string, bigint | number | string>;
+
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface AnswerUse {
@@ -75,6 +77,19 @@ export interface Passage {
   versionId: string;
 }
 
+export interface SiteAddress {
+  address: string;
+  broughtNew: boolean | null;
+  depth: number;
+  foundSeq: Generated<Int8>;
+  groupKey: string;
+  platformId: Generated<string>;
+  readAt: Timestamp | null;
+  seen: Generated<boolean>;
+  sourceId: string;
+  tenantId: Generated<string>;
+}
+
 export interface Source {
   address: string;
   agentIds: string[] | null;
@@ -132,6 +147,7 @@ export interface DB {
   documentOriginal: DocumentOriginal;
   documentVersion: DocumentVersion;
   passage: Passage;
+  siteAddress: SiteAddress;
   source: Source;
   sourceProblem: SourceProblem;
   unansweredQuestion: UnansweredQuestion;

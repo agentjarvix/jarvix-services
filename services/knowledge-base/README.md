@@ -36,10 +36,21 @@ answer a question and answers only from them. It has its own data, tests, versio
 | `serve` | The MCP server at `/mcp`, behind the check of each call's access. |
 | `check` | Reads the sites and the files that are due, one pass after another, until it is stopped. A pass takes a source only when no other has it. |
 
-A check reads a site from its start page, breadth first, only the pages inside the start page's directory and on its
-origin, one request at a time. It keeps a new version of a page only when its text changed. It stops answering with a
-page that is no longer linked, or that the site says is gone (404, 410), but only after a check that finished; a check
-cut by the page cap or the time limit says so and removes nothing. Only HTML pages are read for now.
+A site is read in rounds. A round starts at the start page and follows every link to a page inside the start page's
+directory and on its origin, one request at a time, with the part of a link's query that says which page it is
+(`?id=12`; a session or a tracking name is dropped, as in a page's address). Where a round has come to is kept in the
+database (`site_address`), so a site bigger than one check is read to its end over several: a check is a slice of at most
+200 pages or 15 minutes (`KNOWLEDGE_CHECK_MAX_PAGES`, `KNOWLEDGE_CHECK_DEADLINE_SECONDS`), and the next slice follows
+`KNOWLEDGE_SITE_RESUME_SECONDS` (300) later; the round's progress shows in `list_sources` as `round`. When no address is
+left the round is over: only then does a page that was not seen stop answering, and the next round starts at the normal
+interval. A round holds at most `KNOWLEDGE_SITE_ROUND_MAX` addresses (5,000); the rest is not read, and a problem says so.
+
+The pages take turns by kind: a kind is the origin, the path with each all-digit part as `*`, and the names of the query
+(`/noticia.php?id=12` and `?id=13` are one kind). An endless kind, like the months of a calendar, is left after
+`KNOWLEDGE_SITE_GROUP_IDLE_PAGES` pages in a row (50) that brought no new text, that is, fewer than
+`KNOWLEDGE_SITE_NEW_TEXT_CHARACTERS` characters (200) that no other page of the site says, a passage's own heading not
+counted; a problem names the kind and why it stopped. It keeps a new version of a page only when its text changed, and a
+page whose text another page of the round already has is not kept again. Only HTML pages are read for now.
 
 A PDF file is fetched from its address (at most 25 MB), checked by its `%PDF-` first bytes, and converted to Markdown by
 a [Docling](https://github.com/docling-project/docling-serve) server in one request, with OCR for the pages that are

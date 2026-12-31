@@ -4,10 +4,19 @@ import type {
   IKnowledgeRepository,
   KnowledgeScope,
 } from "../../domain/repositories/i-knowledge-repository.ts";
-import type { ClaimedSource, IKnowledgeSchedule } from "../../domain/repositories/i-knowledge-schedule.ts";
-import { problemReasons } from "../../domain/services/problem-reasons.ts";
+import type {
+  ClaimedSource,
+  IKnowledgeSchedule,
+  RoundAddress,
+} from "../../domain/repositories/i-knowledge-schedule.ts";
+import {
+  groupStoppedReason,
+  problemReasons,
+  roundFullReason,
+} from "../../domain/services/problem-reasons.ts";
 import {
   followedAddress,
+  groupKeyOf,
   insideScope,
   requestedAddress,
   scopeOfStart,
@@ -31,6 +40,12 @@ export interface CrawlLimits
   readonly deadlineMs: number;
   /** The wait between one request and the next to the site. */
   readonly pauseMs: number;
+  /** The most addresses one round of the site holds; a site with more is read as far as this and says so. */
+  readonly roundMax: number;
+  /** A kind of page is left after this many pages in a row that brought no new text. */
+  readonly groupIdlePages: number;
+  /** A page brings new text when at least this many characters of it are said by no other page of the site. */
+  readonly newTextCharacters: number;
 }
 
 /** What a check does with the world: the web, the clock and waiting; a test gives its own. */
@@ -50,8 +65,10 @@ export interface CrawlDependencies
 /** What a check of a site did. */
 export interface CrawlOutcome
 {
-  /** Every page that was linked was read or tried: only then may a page that is not seen any more stop answering. */
+  /** Every page that was linked was read or tried, in this check and the ones before it: only then may a page that is not seen any more stop answering. */
   readonly complete: boolean;
+  /** The check stopped for its size or its time and the round has addresses left: it goes on at the next check, soon. */
+  readonly resume: boolean;
   /** Why the check did not read everything, or null. */
   readonly error: string | null;
   /** The start page could not be read at all, so trying again soon is worth it. */
@@ -111,9 +128,10 @@ async function drawnRead(
 export type CrawlKnowledge = IKnowledgeRepository & IKnowledgeSchedule;
 
 /**
- * Reads one site: from its address, breadth first, only the pages inside the directory of the start page and on its
- * origin after redirects, one request at a time. What each page says is compared by its text and kept as a new version
- * only when it changed. A page that cannot be read or says nothing is a problem for the customer to see, and the version
+ * Reads one site: from its address, only the pages inside the directory of the start page and on its origin after
+ * redirects, one request at a time, taking turns between the kinds of page. Where it has come to is kept as a round, so
+ * that a site bigger than one check is read to its end over several. What each page says is compared by its text and
+ * kept as a new version only when it changed. A page that cannot be read or says nothing is a problem for the customer to see, and the version
  * in force keeps answering. It never throws for a page, only for the store.
  */
 export async function crawlSite(
@@ -125,9 +143,6 @@ export async function crawlSite(
 ): Promise<CrawlOutcome>
 {
   const started = dependencies.now();
-  const seen = new Set<string>();
-  const savedHashes = new Map<string, string>();
-  const done = new Set<string>();
   let pages = 0;
   let changed = 0;
   let problems = 0;
@@ -157,6 +172,7 @@ export async function crawlSite(
     if (!(error instanceof BrowserNotAvailableError)) await problem(source.address, reason);
     return {
       complete: false,
+      resume: false,
       error: reason,
       startFailed: true,
       seen: [],
@@ -173,6 +189,7 @@ export async function crawlSite(
     await problem(source.address, reason);
     return {
       complete: false,
+      resume: false,
       error: reason,
       startFailed: true,
       seen: [],
@@ -184,13 +201,30 @@ export async function crawlSite(
   }
   const startAddress = requestedAddress(first.finalUrl) ?? first.finalUrl;
   const footerAddress = `${siteScope.origin}#footer`;
-  const queued = new Set<string>([startAddress]);
-  const queue: string[] = [startAddress];
+  // Where the reading has come to is kept between checks: a site bigger than one check is read to its end over several,
+  // and what was read stays read until the round ends.
+  await knowledge.beginRound(scope, source.id, {
+    address: startAddress,
+    groupKey: groupKeyOf(startAddress),
+    depth: 0,
+  });
   let complete = true;
+  let resume = false;
   let error: string | null = null;
   let prefetched: PublicFetchResult | null = first;
+  const done = new Set<string>();
+  const announced = new Set<string>();
+  let roundFull = false;
+  const stopIdleGroup = async (groupKey: string): Promise<void> =>
+  {
+    if (
+      announced.has(groupKey) || !await knowledge.groupIdle(scope, source.id, groupKey, limits.groupIdlePages)
+    ) return;
+    announced.add(groupKey);
+    await problem(groupKey, groupStoppedReason(groupKey, limits.groupIdlePages));
+  };
 
-  for (let address = queue.shift(); address !== undefined; address = queue.shift())
+  for (;;)
   {
     if (dependencies.stopped())
     {
@@ -198,23 +232,20 @@ export async function crawlSite(
       error = "The check was stopped before it finished";
       break;
     }
-    if (pages >= limits.maxPages)
+    const row = await knowledge.nextAddress(scope, source.id, limits.groupIdlePages);
+    if (row === null) break;
+    if (pages >= limits.maxPages || dependencies.now() - started > limits.deadlineMs)
     {
+      // Not an error: the next check goes on from here, soon.
       complete = false;
-      error = `Stopped after ${String(limits.maxPages)} pages: the rest of the site was not read`;
+      resume = true;
       break;
     }
-    if (dependencies.now() - started > limits.deadlineMs)
-    {
-      complete = false;
-      error = "The check ran out of time: the rest of the site was not read";
-      break;
-    }
+    const address = row.address;
     let result: PublicFetchResult;
-    if (prefetched !== null)
+    if (prefetched !== null && address === startAddress)
     {
       result = prefetched;
-      prefetched = null;
     }
     else
     {
@@ -233,27 +264,45 @@ export async function crawlSite(
           break;
         }
         // A page that fails for a while is still there: what it said keeps answering. A page the site says is gone
-        // (404 or 410) is not seen, so that a complete check stops answering with it though it is still linked.
-        if (!isGone(failure)) seen.add(address);
+        // (404 or 410) is not seen, so that a complete round stops answering with it though it is still linked.
+        await knowledge.markRead(scope, source.id, address, !isGone(failure), false);
         await problem(address, failureReason(failure));
+        await stopIdleGroup(row.groupKey);
         continue;
       }
     }
+    prefetched = null;
     pages += 1;
     if (result.status !== "OK")
     {
       // The site says the page has not changed: it is there, and what it said keeps answering.
-      seen.add(address);
+      await knowledge.markRead(scope, source.id, address, true, null);
       continue;
     }
     const kept = requestedAddress(result.finalUrl);
-    if (kept === null || !insideScope(kept, siteScope)) continue;
-    seen.add(address);
+    if (kept === null || !insideScope(kept, siteScope))
+    {
+      await knowledge.markRead(scope, source.id, address, false, false);
+      continue;
+    }
     // A page reached by two addresses is read once, under the address it ends at.
-    if (done.has(kept)) continue;
+    if (kept !== address)
+    {
+      if (done.has(kept) || await knowledge.readInRound(scope, source.id, kept))
+      {
+        await knowledge.markRead(scope, source.id, address, true, null);
+        continue;
+      }
+      await knowledge.markReached(scope, source.id, kept, groupKeyOf(kept), row.depth);
+    }
     done.add(kept);
-    seen.add(kept);
-    if (result.contentType !== null && !htmlTypes.test(result.contentType)) continue;
+    if (result.contentType !== null && !htmlTypes.test(result.contentType))
+    {
+      await knowledge.markRead(scope, source.id, address, true, null);
+      continue;
+    }
+    let seen = true;
+    let broughtNew = false;
     try
     {
       let read = readPage(decodeHtml(result.body, result.contentType), source.language);
@@ -278,28 +327,31 @@ export async function crawlSite(
       {
         await problem(kept, problemReasons.pageSaysNothing);
       }
-      else
+      else if (await knowledge.twinOf(scope, source.id, version.textHash, kept) === null)
       {
-        const twin = savedHashes.get(version.textHash);
-        if (twin === undefined || twin === kept)
-        {
-          savedHashes.set(version.textHash, kept);
-          const saved = await knowledge.saveVersion(scope, version);
-          if (saved.changed) changed += 1;
-          await knowledge.resolveProblem(scope, source.id, kept);
-        }
-        else seen.delete(kept);
+        const saved = await knowledge.saveVersion(scope, version);
+        if (saved.changed) changed += 1;
+        await knowledge.resolveProblem(scope, source.id, kept);
+        broughtNew = await knowledge.newText(scope, source.id, kept) >= limits.newTextCharacters;
+        // A kind of page that was left in an earlier round and now says something new is followed again: what was said of it is over.
+        if (broughtNew) await knowledge.resolveProblem(scope, source.id, row.groupKey);
       }
+      else seen = false;
       if (address === startAddress && read.footer !== null)
       {
         await knowledge.saveVersion(scope, footerVersion(source.id, siteScope.origin, read.footer));
       }
+      const found: RoundAddress[] = [];
       for (const href of read.hrefs)
       {
         const next = followedAddress(href, result.finalUrl, siteScope);
-        if (next === null || queued.has(next)) continue;
-        queued.add(next);
-        queue.push(next);
+        if (next !== null) found.push({ address: next, groupKey: groupKeyOf(next), depth: row.depth + 1 });
+      }
+      const refused = await knowledge.queueAddresses(scope, source.id, found, limits.roundMax);
+      if (refused > 0 && !roundFull)
+      {
+        roundFull = true;
+        await problem(siteScope.origin, roundFullReason(limits.roundMax));
       }
     }
     catch (failure)
@@ -312,6 +364,19 @@ export async function crawlSite(
       }
       await problem(kept, failureReason(failure));
     }
+    await knowledge.markRead(scope, source.id, address, seen, broughtNew);
+    if (!broughtNew) await stopIdleGroup(row.groupKey);
   }
-  return { complete, error, startFailed: false, seen: [...seen], pages, changed, problems, footerAddress };
+  const everSeen = complete ? await knowledge.seenInRound(scope, source.id) : [];
+  return {
+    complete,
+    resume,
+    error,
+    startFailed: false,
+    seen: everSeen,
+    pages,
+    changed,
+    problems,
+    footerAddress,
+  };
 }

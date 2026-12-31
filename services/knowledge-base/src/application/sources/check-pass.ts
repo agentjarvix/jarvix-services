@@ -19,6 +19,8 @@ export interface CheckPassSettings
   readonly leaseSeconds: number;
   /** When a source whose start page failed is tried again, at the soonest. */
   readonly retrySeconds: number;
+  /** When a site that was read as far as one check goes is read again, to go on from there. */
+  readonly resumeSeconds: number;
 }
 
 /** What a deployment may change about how sites are read; the rest follows from it. */
@@ -29,6 +31,10 @@ export interface CheckSettingsChoices
   readonly pauseMilliseconds?: number;
   readonly sourcesPerScope?: number;
   readonly retrySeconds?: number;
+  readonly resumeSeconds?: number;
+  readonly roundMax?: number;
+  readonly groupIdlePages?: number;
+  readonly newTextCharacters?: number;
   readonly fileMaxPages?: number;
   readonly filesPerScope?: number;
   readonly filePauseSeconds?: number;
@@ -46,6 +52,9 @@ export function checkSettings(choices: CheckSettingsChoices = {}): CheckPassSett
       maxPages: choices.maxPages ?? 200,
       deadlineMs: deadlineSeconds * 1000,
       pauseMs: choices.pauseMilliseconds ?? 500,
+      roundMax: choices.roundMax ?? 5000,
+      groupIdlePages: choices.groupIdlePages ?? 50,
+      newTextCharacters: choices.newTextCharacters ?? 200,
     },
     fileLimits: { maxPages: choices.fileMaxPages ?? 200 },
     sourcesPerScope: choices.sourcesPerScope ?? 3,
@@ -53,6 +62,7 @@ export function checkSettings(choices: CheckSettingsChoices = {}): CheckPassSett
     filePauseMs: (choices.filePauseSeconds ?? 10) * 1000,
     leaseSeconds: deadlineSeconds * 2,
     retrySeconds: choices.retrySeconds ?? 3600,
+    resumeSeconds: choices.resumeSeconds ?? 300,
   };
 }
 
@@ -121,11 +131,17 @@ export async function checkDueSources(
           outcome.footerAddress,
         );
       }
+      // The round is over only when every address was read: its addresses are deleted and the next round starts from the start page.
+      if (outcome.complete) await knowledge.endRound(scope, source.id);
       await knowledge.finishCheck(scope, source.id, {
         heldUntil: source.heldUntil,
         at: new Date(dependencies.now()),
         error: outcome.error,
-        dueInSeconds: outcome.startFailed ? retry : source.checkIntervalSeconds,
+        dueInSeconds: outcome.startFailed
+          ? retry
+          : outcome.resume
+          ? settings.resumeSeconds
+          : source.checkIntervalSeconds,
       });
     }
     catch (error)

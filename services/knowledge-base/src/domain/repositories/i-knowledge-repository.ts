@@ -184,8 +184,17 @@ export interface DecidedVersion
 }
 
 /** A source as the customer sees it. */
+/** How far a round of reading a site has come, for the customer to see: addresses read, of the addresses found so far. */
+export interface RoundProgress
+{
+  readonly read: number;
+  readonly found: number;
+}
+
 export interface SourceSummary
 {
+  /** For a site in the middle of reading: how far it has come, for the customer to see. Null when no round is going. */
+  readonly round: RoundProgress | null;
   readonly id: string;
   readonly kind: "SITE" | "FILE" | "NOTE";
   readonly address: string;

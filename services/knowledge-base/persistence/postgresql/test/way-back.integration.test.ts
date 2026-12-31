@@ -5,6 +5,11 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
 /** The scripts that go back from a version, on a database that stops at it. */
+interface SiteIdRow
+{
+  readonly id: string;
+}
+
 function scriptOf(version: string, name: string): string
 {
   return readFileSync(fileURLToPath(new URL(`../way-back/${version}/${name}`, import.meta.url)), "utf8");
@@ -284,3 +289,40 @@ it(
   },
   300000,
 );
+
+it("goes back from V18 by dropping the table of the rounds, once and for all", async () =>
+{
+  const lookAt18 = scriptOf("V18", "0-look.sql");
+  const backFrom18 = scriptOf("V18", "1-table.sql");
+  const environment18 = await startDatabaseEnvironment("18");
+  const owner18 = new pg.Client({ connectionString: environment18.connectionUrl("knowledge_owner") });
+  await owner18.connect();
+  try
+  {
+    const site = await owner18.query<SiteIdRow>(
+      `INSERT INTO source (platform_id, tenant_id, kind, address, language)
+       VALUES ('app', 'one', 'SITE', 'https://um.exemplo.test/', 'portuguese') RETURNING id`,
+    );
+    await owner18.query(
+      `INSERT INTO site_address (platform_id, tenant_id, source_id, address, group_key, depth)
+       VALUES ('app', 'one', $1, 'https://um.exemplo.test/', 'https://um.exemplo.test/', 0)`,
+      [site.rows[0]?.id],
+    );
+    expect((await owner18.query(lookAt18)).rows).toEqual([
+      { tables_to_drop: "1", sites_in_a_round: "1", migrations_to_forget: "1" },
+    ]);
+    for (const time of ["first", "second"])
+    {
+      await owner18.query(backFrom18);
+      expect((await owner18.query(lookAt18)).rows, time).toEqual([
+        { tables_to_drop: "0", sites_in_a_round: "0", migrations_to_forget: "0" },
+      ]);
+    }
+    expect((await owner18.query("SELECT count(*) AS sources FROM source")).rows).toEqual([{ sources: "1" }]);
+  }
+  finally
+  {
+    await owner18.end();
+    await environment18.stop();
+  }
+}, 300000);

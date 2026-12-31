@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   followedAddress,
+  groupKeyOf,
   insideScope,
   pageAddress,
   requestedAddress,
@@ -129,11 +130,14 @@ describe("where the reading of a site may go", () =>
     );
   });
 
-  it("drops links with a query, links that are not pages, other schemes and what is not an address", () =>
+  it("follows a link with a query by the query that says which page it is, and drops links that are not pages, other schemes and what is not an address", () =>
   {
     const scope = home ?? missing();
     const from = "https://www.exemplo.com.br/";
-    expect(followedAddress("/agenda?mes=12", from, scope)).toBeNull();
+    expect(followedAddress("/agenda?mes=12", from, scope)).toBe("https://www.exemplo.com.br/agenda?mes=12");
+    expect(followedAddress("/agenda?mes=12&utm_source=x", from, scope)).toBe(
+      "https://www.exemplo.com.br/agenda?mes=12",
+    );
     for (const file of [
       "/logo.png",
       "/lei.pdf",
@@ -215,5 +219,44 @@ describe("a page that nests without limit", () =>
     {
       expect(error).toBeInstanceOf(RangeError);
     }
+  });
+});
+
+describe("the kind of page an address is", () =>
+{
+  it("is the same for pages that differ only in a number or in the values of the query", () =>
+  {
+    const kinds = [
+      "https://exemplo.test/agenda?mes=2027-01",
+      "https://exemplo.test/agenda?mes=2027-02",
+      "https://exemplo.test/agenda?mes=",
+    ].map(groupKeyOf);
+    expect(new Set(kinds)).toEqual(new Set(["https://exemplo.test/agenda?mes"]));
+    expect(groupKeyOf("https://exemplo.test/alunos/12")).toBe(groupKeyOf("https://exemplo.test/alunos/13"));
+    expect(groupKeyOf("https://exemplo.test/alunos/12")).toBe("https://exemplo.test/alunos/*");
+    const articles = [
+      "https://exemplo.test/index.php?option=com_content&view=article&id=12",
+      "https://exemplo.test/index.php?id=13&view=article&option=com_content",
+    ];
+    expect(new Set(articles.map(groupKeyOf)).size).toBe(1);
+  });
+
+  it("differs by the names of the query and by the path", () =>
+  {
+    expect(groupKeyOf("https://exemplo.test/agenda?mes=1")).not.toBe(
+      groupKeyOf("https://exemplo.test/agenda?dia=1"),
+    );
+    expect(groupKeyOf("https://exemplo.test/agenda")).not.toBe(groupKeyOf("https://exemplo.test/sobre"));
+    expect(groupKeyOf("https://exemplo.test/agenda")).not.toBe(groupKeyOf("https://outro.test/agenda"));
+  });
+
+  it("takes the route that a script draws as a path of its own", () =>
+  {
+    expect(groupKeyOf("https://exemplo.test/#/alunos/12")).toBe(
+      groupKeyOf("https://exemplo.test/#/alunos/13"),
+    );
+    expect(groupKeyOf("https://exemplo.test/#/alunos/12")).toBe("https://exemplo.test/#/alunos/*");
+    expect(groupKeyOf("https://exemplo.test/#!/ano/2027?mes=1")).toBe("https://exemplo.test/#!/ano/*?mes");
+    expect(groupKeyOf("https://exemplo.test/sobre#equipe")).toBe("https://exemplo.test/sobre");
   });
 });

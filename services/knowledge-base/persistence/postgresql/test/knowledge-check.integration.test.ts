@@ -390,7 +390,6 @@ function threePages(web: FakeWeb): void
       "/horarios",
       "/ingressos",
       "https://outro.test/x",
-      "/agenda?mes=12",
     ]),
   );
   web.pages.set(
@@ -467,7 +466,7 @@ it("stops answering with a page that is no longer linked, but only after a check
   web.time += 3600 * 1000 + 1;
   const cut = await pass(web, [], checkSettings({ maxPages: 1 }));
   expect(cut.removed).toBe(0);
-  expect((await sourceOf(sourceId)).lastError).toContain("Stopped after 1 pages");
+  expect((await sourceOf(sourceId)).lastError).toBeNull();
   expect((await documentsOf(sourceId)).filter((row) => row.removed)).toEqual([]);
   web.time += 3600 * 1000 + 1;
   expect((await pass(web)).removed).toBe(1);
@@ -497,7 +496,11 @@ it("stops where the time runs out, and says so, without removing anything", asyn
   for (const [address, fake] of [...web.pages]) web.pages.set(address, { ...fake, takesMs: 8 * 60 * 1000 });
   const result = await pass(web);
   expect(result.removed).toBe(0);
-  expect((await sourceOf(sourceId)).lastError).toContain("ran out of time");
+  // Not a failure: the round goes on at the next check, soon, from where it stopped.
+  const source = await sourceOf(sourceId);
+  expect(source.lastError).toBeNull();
+  expect((source.nextCheckAt?.getTime() ?? 0) - web.time).toBeLessThanOrEqual(300 * 1000);
+  expect((await store.listSources(scope))[0]?.round).toMatchObject({ read: 2 });
   expect((await documentsOf(sourceId)).filter((row) => row.removed)).toEqual([]);
 });
 
@@ -1740,9 +1743,156 @@ it("keeps the query of a start address that says which page it is", async () =>
   const address = `${home}portal.php?id=3`;
   const siteId = await store.addSource(scope, { kind: "SITE", address, language: "portuguese" });
   const web = new FakeWeb();
-  web.pages.set(address, page("Portal", "Bem-vindo ao museu dos trens.", ["/portal.php?id=4"]));
+  web.pages.set(address, page("Portal", "Bem-vindo ao museu dos trens.", []));
   await pass(web);
   expect(web.fetched).toEqual([address]);
   expect((await store.listDocuments(scope, siteId, null)).documents.map((document) => document.address))
     .toEqual(["https://exemplo.test#footer", address]);
+});
+
+function textOf(name: string): string
+{
+  return `Texto próprio da página ${name}, que só ela diz, com palavras que nenhuma outra tem.`;
+}
+
+it("follows a link with a query, and two pages that differ only in it are two documents", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  web.pages.set(
+    home,
+    page("Início", "Bem-vindo.", ["/noticia.php?id=12", "/noticia.php?id=13&utm_source=x"]),
+  );
+  web.pages.set(`${home}noticia.php?id=12`, page("Doze", textOf("doze"), []));
+  web.pages.set(`${home}noticia.php?id=13`, page("Treze", textOf("treze"), []));
+  await pass(web);
+  expect((await documentsOf(sourceId)).map((row) => row.address)).toEqual([
+    "https://exemplo.test#footer",
+    "https://exemplo.test/",
+    `${home}noticia.php?id=12`,
+    `${home}noticia.php?id=13`,
+  ]);
+});
+
+it("reads a site bigger than one check over several, and stops answering with a page only when the round has ended", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  const names = ["um", "dois", "tres", "quatro", "cinco"];
+  const menu = (shown: readonly string[]): FakePage =>
+    page("Início", "Bem-vindo.", shown.map((name) => `/${name}`));
+  web.pages.set(home, menu(names));
+  for (const name of names) web.pages.set(`${home}${name}`, page(name, textOf(name), []));
+  await pass(web);
+  expect((await documentsOf(sourceId)).filter((row) => !row.removed)).toHaveLength(7);
+  expect((await store.listSources(scope))[0]?.round).toBeNull();
+  // The next round reads two pages at a time, and the home no longer links the last one.
+  web.pages.set(home, menu(names.slice(0, 4)));
+  const slices = checkSettings({ maxPages: 2 });
+  web.time += 3600 * 1000 + 1;
+  const first = await pass(web, [], slices);
+  expect(first).toMatchObject({ pages: 2, removed: 0 });
+  expect((await store.listSources(scope))[0]?.round).toMatchObject({ read: 2 });
+  web.time += 301 * 1000;
+  expect(await pass(web, [], slices)).toMatchObject({ pages: 2, removed: 0 });
+  web.time += 301 * 1000;
+  const last = await pass(web, [], slices);
+  expect(last.removed).toBe(1);
+  expect((await documentsOf(sourceId)).filter((row) => row.removed).map((row) => row.address)).toEqual([
+    `${home}cinco`,
+  ]);
+  const source = await sourceOf(sourceId);
+  expect((await store.listSources(scope))[0]?.round).toBeNull();
+  expect(source.nextCheckAt?.getTime() ?? 0).toBeGreaterThanOrEqual(web.time + 3600 * 1000);
+});
+
+it("leaves an endless kind of page after a run with nothing new, and reads every other page", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  const months = [1, 2, 3, 4, 5, 6, 7, 8];
+  web.pages.set(
+    home,
+    page("Início", "Bem-vindo.", [
+      ...months.map((month) => `/agenda?mes=${String(month)}`),
+      "/sobre",
+      "/contato",
+    ]),
+  );
+  for (const month of months)
+  {
+    web.pages.set(
+      `${home}agenda?mes=${String(month)}`,
+      page(`Janeiro ${String(month)}`, "Nenhum evento.", []),
+    );
+  }
+  web.pages.set(`${home}sobre`, page("Sobre", textOf("sobre"), []));
+  web.pages.set(`${home}contato`, page("Contato", textOf("contato"), []));
+  await pass(web, [], checkSettings({ groupIdlePages: 2, newTextCharacters: 20 }));
+  const calendar = web.fetched.filter((address) => address.includes("/agenda"));
+  expect(calendar).toEqual([`${home}agenda?mes=1`, `${home}agenda?mes=2`]);
+  expect(web.fetched).toContain(`${home}sobre`);
+  expect(web.fetched).toContain(`${home}contato`);
+  const problems = await store.listProblems(scope);
+  expect(problems.map((problem) => problem.address)).toEqual([`${home}agenda?mes`]);
+  expect(problems[0]?.reason).toContain("Parou de seguir");
+  expect((await documentsOf(sourceId)).map((row) => row.address)).toContain(`${home}contato`);
+  // The months fill up: the next round follows them, and what was said of the kind is over.
+  for (const month of months)
+  {
+    web.pages.set(
+      `${home}agenda?mes=${String(month)}`,
+      page(`Janeiro ${String(month)}`, textOf(`mês ${String(month)}`), []),
+    );
+  }
+  web.time += 3600 * 1000 + 1;
+  await pass(web, [], checkSettings({ groupIdlePages: 2, newTextCharacters: 20 }));
+  expect(await store.listProblems(scope)).toEqual([]);
+});
+
+it("reads a whole site of one kind of page, bigger than the number that ends a run, and again in the next round", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  const numbers = Array.from({ length: 12 }, (_, index) => index + 1);
+  web.pages.set(
+    home,
+    page("Início", "Bem-vindo.", numbers.map((number) => `/noticia.php?id=${String(number)}`)),
+  );
+  for (const number of numbers)
+  {
+    web.pages.set(
+      `${home}noticia.php?id=${String(number)}`,
+      page(`Notícia ${String(number)}`, textOf(`notícia ${String(number)}`), []),
+    );
+  }
+  const settings = checkSettings({ groupIdlePages: 3, newTextCharacters: 20 });
+  expect(await pass(web, [], settings)).toMatchObject({ pages: 13, changed: 13 });
+  expect(await store.listProblems(scope)).toEqual([]);
+  expect((await documentsOf(sourceId)).filter((row) => !row.removed)).toHaveLength(14);
+  // Nothing changed: unchanged is not the same as nothing new, so every page is read again.
+  web.time += 3600 * 1000 + 1;
+  expect(await pass(web, [], settings)).toMatchObject({ pages: 13, changed: 0 });
+  expect(await store.listProblems(scope)).toEqual([]);
+});
+
+it("leaves no queue behind when a site that was half read is removed", async () =>
+{
+  const scope = scopeOf();
+  const sourceId = await siteOf(scope);
+  const web = new FakeWeb();
+  threePages(web);
+  await pass(web, [], checkSettings({ maxPages: 1 }));
+  const held = async (): Promise<number> =>
+    (await owner.query<CountRow>(`SELECT count(*)::int AS count FROM site_address WHERE source_id = $1`, [
+      sourceId,
+    ]))
+      .rows[0]?.count ?? 0;
+  expect(await held()).toBeGreaterThan(0);
+  await store.removeSource(scope, sourceId);
+  expect(await held()).toBe(0);
 });

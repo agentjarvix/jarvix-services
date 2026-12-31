@@ -39,6 +39,14 @@ export interface CheckEnd
   readonly clearUploadLink?: boolean;
 }
 
+/** An address of the round that is being read, with the kind of page it is and how many links away from the start it was found. */
+export interface RoundAddress
+{
+  readonly address: string;
+  readonly groupKey: string;
+  readonly depth: number;
+}
+
 /** What the reading of the sources needs besides saving versions: which are due, and what a check leaves behind. */
 export interface IKnowledgeSchedule
 {
@@ -91,4 +99,57 @@ export interface IKnowledgeSchedule
   /** The site needed the Web Browser: its next pages go straight to it. */
   markNeedsBrowser(scope: KnowledgeScope, sourceId: string): Promise<void>;
   finishCheck(scope: KnowledgeScope, sourceId: string, end: CheckEnd): Promise<void>;
+  /** Starts a round at `start` when the site has none going. A round going is left as it is. */
+  beginRound(scope: KnowledgeScope, sourceId: string, start: RoundAddress): Promise<void>;
+  /**
+   * The next address of the round to read, or null when none is left. The kinds of page take turns (the first of each,
+   * then the second of each...), so that an endless kind cannot hold back the others; a kind whose last `idlePages` pages
+   * that were read all brought nothing new is left out.
+   */
+  nextAddress(scope: KnowledgeScope, sourceId: string, idlePages: number): Promise<RoundAddress | null>;
+  /**
+   * Adds the addresses found to the round, those already in it excepted, while the round holds no more than `roundMax`.
+   * Says how many were left out for that.
+   */
+  queueAddresses(
+    scope: KnowledgeScope,
+    sourceId: string,
+    found: readonly RoundAddress[],
+    roundMax: number,
+  ): Promise<number>;
+  /** Whether the address was read in this round. */
+  readInRound(scope: KnowledgeScope, sourceId: string, address: string): Promise<boolean>;
+  /** The address was read: whether the page is still there, and whether it brought new text (null: it gives no word on it). */
+  markRead(
+    scope: KnowledgeScope,
+    sourceId: string,
+    address: string,
+    seen: boolean,
+    broughtNew: boolean | null,
+  ): Promise<void>;
+  /** A page that a requested address ended at: it is read and there in this round, and the round does not read it again. */
+  markReached(
+    scope: KnowledgeScope,
+    sourceId: string,
+    address: string,
+    groupKey: string,
+    depth: number,
+  ): Promise<void>;
+  /** Whether the last `idlePages` pages of the kind that were read all brought nothing new. */
+  groupIdle(scope: KnowledgeScope, sourceId: string, groupKey: string, idlePages: number): Promise<boolean>;
+  /**
+   * How many characters of the page's passages (the version in force of the document at the address) no other document of
+   * the site says.
+   */
+  newText(scope: KnowledgeScope, sourceId: string, address: string): Promise<number>;
+  /**
+   * The address of another document of the site, not removed, whose version in force has this text and that was read in
+   * this round and is still there; null when none. The page read first keeps the text, and a page that says it again is
+   * not kept as another.
+   */
+  twinOf(scope: KnowledgeScope, sourceId: string, textHash: string, address: string): Promise<string | null>;
+  /** The addresses of the round that are still there, read or not. */
+  seenInRound(scope: KnowledgeScope, sourceId: string): Promise<readonly string[]>;
+  /** The round is over: its addresses are deleted. */
+  endRound(scope: KnowledgeScope, sourceId: string): Promise<void>;
 }
