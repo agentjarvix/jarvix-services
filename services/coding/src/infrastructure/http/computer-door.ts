@@ -58,27 +58,27 @@ async function answerModel(
 {
   const gone = new AbortController();
   response.on("close", () => gone.abort());
-  const answer = await callModel(token, request, gone.signal);
-  if (!answer.ok || answer.body === null)
-  {
-    const code = await refusalOf(answer);
-    if (code === null)
-    {
-      throw new CallRefused(answer.ok ? 502 : answer.status, "The model could not be called");
-    }
-    answerJson(response, 403, { error: { code, message: code } });
-    return;
-  }
-  response.writeHead(answer.status, {
-    "content-type": answer.headers.get("content-type") ?? "text/event-stream",
-  });
   try
   {
+    const answer = await callModel(token, request, gone.signal);
+    if (!answer.ok || answer.body === null)
+    {
+      const code = await refusalOf(answer);
+      if (code === null)
+      {
+        throw new CallRefused(answer.ok ? 502 : answer.status, "The model could not be called");
+      }
+      answerJson(response, 403, { error: { code, message: code } });
+      return;
+    }
+    response.writeHead(answer.status, {
+      "content-type": answer.headers.get("content-type") ?? "text/event-stream",
+    });
     await pipeline(answer.body, response);
   }
   catch (error)
   {
-    // The computer went away in the middle, which is how it stops.
+    // The computer went away before the end of the answer, which is how it stops.
     if (!gone.signal.aborted) throw error;
   }
 }

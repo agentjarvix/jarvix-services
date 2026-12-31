@@ -16,7 +16,7 @@ export interface RunWorkDependencies
   readonly computers: IComputers;
   readonly runtime: IRuntimeWorks;
   readonly sleep: (milliseconds: number) => Promise<void>;
-  readonly logError: (message: string, error: unknown) => void;
+  readonly logError: (message: string, error: unknown, workId?: string) => void;
 }
 
 /** What a computer has after its time is over, to save the files and give back what it managed to do. */
@@ -58,7 +58,7 @@ export async function beginWork(dependencies: RunWorkDependencies, request: Work
       }
       catch (error)
       {
-        logError(`The computer of the work ${request.id} did not start, try ${String(tries)}`, error);
+        logError("The computer of a work did not start", error, request.id);
         if (tries < startTries) await sleep(2_000 * tries);
       }
     }
@@ -67,7 +67,7 @@ export async function beginWork(dependencies: RunWorkDependencies, request: Work
   catch (error)
   {
     // The line ends it by itself, for not having started in time.
-    logError(`The work ${request.id} could not be ended`, error);
+    logError("A work could not be ended", error, request.id);
   }
 }
 
@@ -94,7 +94,7 @@ export async function settleWorks(dependencies: RunWorkDependencies): Promise<nu
     }
     catch (error)
     {
-      logError(`The work ${request.id} could not be settled`, error);
+      logError("A work could not be settled", error, request.id);
     }
   }));
   return ended.length;

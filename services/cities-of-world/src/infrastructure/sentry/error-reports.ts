@@ -1,4 +1,4 @@
-// Reminders, Cities of the world and Providers each have this same file: change the three in the same commit.
+// Reminders, Cities of the world, Providers and Coding each have this same file: change the four in the same commit.
 import * as Sentry from "@sentry/node";
 
 type SentryOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;

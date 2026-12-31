@@ -42,6 +42,9 @@ job for it, so **the bucket needs that rule**.
 
 They are the `Coding` block of [`.env.example`](../../.env.example).
 
+With `SENTRY_DSN`, a production image sends its errors to Sentry: their type, where in the code they happened and what was
+being done, never what they say nor anything of a call. The same thing failing again within a minute is only logged.
+
 ## Test
 
 `pnpm exec vitest run --config config/typescript/vitest.config.ts --project coding-unit` at the root needs nothing.

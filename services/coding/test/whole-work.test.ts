@@ -340,7 +340,7 @@ describe.concurrent("a piece of work, from the application to its result", () =>
 
   it("leaves nothing of a person who is erased while their computer works", async ({ expect, onTestFinished }) =>
   {
-    const { ask, computers, give, runtime, storage } = await serve(onTestFinished);
+    const { ask, computers, errors, give, runtime, storage } = await serve(onTestFinished);
     runtime.model = [[runs("printf metade > outputs/parte.txt")], "NEVER"];
     const work = await give("Faça tudo", { "dados.csv": "a\n" });
     await until("the second call to the model", () => runtime.modelBodies[1]);
@@ -348,5 +348,6 @@ describe.concurrent("a piece of work, from the application to its result", () =>
     expect((await ask("POST", "/erase-person", JSON.stringify({ personIds: ["ana"] }))).status).toBe(204);
     expect(await computers.remove(work)).toBe(true);
     expect([...storage.objects.keys()]).toEqual([]);
+    expect(errors).toEqual([]);
   });
 });

@@ -11,12 +11,14 @@ import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlLineBell } from "../../infrastructure/postgresql/postgresql-line-bell.ts";
 import { PostgreSqlWorkLine } from "../../infrastructure/postgresql/postgresql-work-line.ts";
 import { HttpRuntimeWorks } from "../../infrastructure/runtime/http-runtime-works.ts";
+import { reportError, startErrorReports } from "../../infrastructure/sentry/error-reports.ts";
 import { S3ObjectStorage } from "../../infrastructure/storage/s3-object-storage.ts";
 import { lineSettings } from "../line/line-settings.ts";
 import { serveLine } from "../line/serve-line.ts";
 import { ComputerDesk } from "../work/computer-desk.ts";
 import { beginWork, type RunWorkDependencies, serveSettling } from "../work/run-work.ts";
 import { Works } from "../work/works.ts";
+import { errorLog } from "./error-log.ts";
 
 function requiredVariable(name: string): string
 {
@@ -83,8 +85,13 @@ async function close(server: Server): Promise<void>
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>
 {
+  startErrorReports("coding-serve");
   const logger = pino({ name: "coding", level: optionalVariable("LOG_LEVEL") ?? "info" });
-  const logError = (message: string, error: unknown): void => logger.error({ err: error }, message);
+  const logError = errorLog({
+    write: (fields, message) => logger.error(fields, message),
+    report: (error, operation) => reportError(error, { operation }),
+    now: Date.now,
+  });
   const settings = lineSettings(process.env);
   const connectionString = requiredVariable("CODING_DATABASE_URL");
   const pool = new pg.Pool({ connectionString, max: 10 });
