@@ -74,7 +74,11 @@ afterAll(async () =>
   await environment.stop();
 }, 300000);
 
-async function connect(tenant: string, agent: string, path: "/mcp" | "/mcp/platform"): Promise<Client>
+async function connect(
+  tenant: string,
+  agent: string | undefined,
+  path: "/mcp" | "/mcp/platform",
+): Promise<Client>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
@@ -84,7 +88,7 @@ async function connect(tenant: string, agent: string, path: "/mcp" | "/mcp/platf
           authorization: "Bearer access-of-app",
           "x-jarvix-platform": platformId,
           "x-jarvix-tenant": tenant,
-          "x-jarvix-agent": agent,
+          ...(agent === undefined ? {} : { "x-jarvix-agent": agent }),
         },
       },
     }),
@@ -99,7 +103,7 @@ async function manage<Schema extends z.ZodType>(
   schema: Schema,
 ): Promise<z.infer<Schema>>
 {
-  const client = await connect(tenant, "the-owner", "/mcp/platform");
+  const client = await connect(tenant, undefined, "/mcp/platform");
   try
   {
     const result = await client.callTool({ name, arguments: input });
@@ -390,4 +394,15 @@ it("lets the owner's path list and read the documents of a source limited to oth
   expect(await manage(tenant, "read_document", { document }, FoundSchema)).toMatchObject({ found: true });
   // Another agent, on the model's path, finds neither the source's documents nor the document.
   expect(await seenBy(tenant, "agent-two", limited, "escala dos médicos")).toEqual(nothing);
+});
+
+it("takes a call for the whole customer on the platform's path with no agent, and refuses it on the model's path", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const limited = await note(tenant, "O horário do laboratório da clínica é de manhã.", ["agent-one"]);
+  // The platform's path serves the tenant with no agent named (that is what `manage` does); the model's path needs one.
+  expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources.map(({ id }) => id)).toEqual([
+    limited,
+  ]);
+  await expect(connect(tenant, undefined, "/mcp")).rejects.toThrow();
 });

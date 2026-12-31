@@ -4,8 +4,9 @@ import {
   type AccessVerifier,
   CallerHeaderInvalid,
   CallerRefused,
+  type PlatformCaller,
+  readPlatformCaller,
   readServiceCaller,
-  type ServiceCaller,
 } from "@agentjarvix/sdk/access";
 import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
@@ -46,9 +47,10 @@ const originalPath = /^\/originals\/([^/]+)$/u;
 
 /**
  * A caller that names its customer. The knowledge belongs to the customer, so a call that names none is refused: the
- * agent's id is never read in its place.
+ * agent's id is never read in its place. The agent is there on the model's path; on the platform's path it may be
+ * missing, which says that the call is for the whole customer.
  */
-export interface CustomerCaller extends ServiceCaller
+export interface CustomerCaller extends PlatformCaller
 {
   readonly tenantId: string;
 }
@@ -70,7 +72,13 @@ export function createKnowledgeMcpServer(
     // A study of the tenant reads every source, so it reads the documents through this path as well.
     registerDocumentReadingTools(server, owner, dependencies);
   }
-  else registerKnowledgeTools(server, { ...owner, agentId: caller.agentId }, dependencies);
+  else
+  {
+    // The model's path reads its caller with the agent required, so a call with no agent never gets here: if one did,
+    // it would see every source, and that is refused instead.
+    if (caller.agentId === undefined) throw new Error("The model's path needs the agent");
+    registerKnowledgeTools(server, { ...owner, agentId: caller.agentId }, dependencies);
+  }
   return server;
 }
 
@@ -92,6 +100,7 @@ function bearer(request: IncomingMessage): string | undefined
 async function callerOf(
   request: IncomingMessage,
   dependencies: KnowledgeMcpDependencies,
+  surface: KnowledgeSurface,
 ): Promise<CustomerCaller | number>
 {
   const access = bearer(request);
@@ -99,10 +108,12 @@ async function callerOf(
   try
   {
     const platformId = await dependencies.verify(access);
-    const caller = readServiceCaller(
-      { get: (name) => header(request, name.toLowerCase()) ?? null },
-      { platformId, trusted: dependencies.trustedClients.has(platformId) },
-    );
+    const headers = { get: (name: string): string | null => header(request, name.toLowerCase()) ?? null };
+    const verified = { platformId, trusted: dependencies.trustedClients.has(platformId) };
+    // Only the platform's own path takes a call for the whole customer, with no agent: the model's path needs one.
+    const caller = surface === "PLATFORM"
+      ? readPlatformCaller(headers, verified)
+      : readServiceCaller(headers, verified);
     // A call of the earlier kind names no customer. The knowledge is the customer's, so it is refused, not served as the agent's.
     return caller.tenantId === undefined ? 400 : { ...caller, tenantId: caller.tenantId };
   }
@@ -136,7 +147,7 @@ async function answer(
   surface: KnowledgeSurface,
 ): Promise<void>
 {
-  const caller = await callerOf(request, dependencies);
+  const caller = await callerOf(request, dependencies, surface);
   if (typeof caller === "number")
   {
     response.writeHead(caller).end();
