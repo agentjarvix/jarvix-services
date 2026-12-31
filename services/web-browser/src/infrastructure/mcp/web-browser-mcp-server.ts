@@ -3,7 +3,9 @@ import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
+import type { BrowserSessions } from "../../application/browser-sessions.ts";
 import { openPage, type OpenPageDependencies } from "../../application/open-page.ts";
+import { answerSessionCall, isSessionPath } from "./browser-session-routes.ts";
 
 /** The largest request body the server reads: a call is an address and a lane. */
 const maxRequestBodySize = 64 * 1024;
@@ -15,6 +17,8 @@ export interface WebBrowserMcpDependencies
   /** The client ids that may open pages, from configuration; no other access, whatever its signature, gets in. */
   readonly trustedClients: ReadonlySet<string>;
   readonly pages: OpenPageDependencies;
+  /** The sessions of this pod, answered at /sessions on the pod's own address; none when this server only opens pages. */
+  readonly sessions?: BrowserSessions;
 }
 
 const OpenPageInputSchema = z.strictObject({
@@ -113,17 +117,55 @@ async function answer(
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
-/** The HTTP server the Knowledge Base and the other trusted clients call, only at /mcp. It is never a public server. */
+/** The sessions' calls: the same access as the pages, then the call. */
+async function answerSessions(
+  sessions: BrowserSessions,
+  request: IncomingMessage,
+  response: ServerResponse,
+  pathname: string,
+  dependencies: WebBrowserMcpDependencies,
+): Promise<void>
+{
+  const caller = await callerOf(request, dependencies);
+  if (typeof caller === "number")
+  {
+    response.writeHead(caller).end();
+    return;
+  }
+  // A call stops when whoever asked goes away, as a page does.
+  const gone = new AbortController();
+  response.on("close", () => gone.abort());
+  await answerSessionCall(sessions, caller, request, response, pathname, gone.signal);
+}
+
+/**
+ * The HTTP server the Knowledge Base and the other trusted clients call: the pages at /mcp, and when it has sessions
+ * their calls at /sessions and its readiness at /ready. It is never a public server.
+ */
 export function webBrowserHttpServer(dependencies: WebBrowserMcpDependencies): Server
 {
   return createServer((request, response) =>
   {
-    if (new URL(request.url ?? "/", "http://localhost").pathname !== "/mcp")
+    const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+    const { sessions } = dependencies;
+    let handled: Promise<void>;
+    if (pathname === "/mcp") handled = answer(request, response, dependencies);
+    else if (pathname === "/ready")
+    {
+      // Ready while it listens and is not leaving; it answers before any access is asked, as a probe has none.
+      response.writeHead(sessions?.isLeaving === true ? 503 : 200).end();
+      return;
+    }
+    else if (sessions !== undefined && isSessionPath(pathname))
+    {
+      handled = answerSessions(sessions, request, response, pathname, dependencies);
+    }
+    else
     {
       response.writeHead(404).end();
       return;
     }
-    answer(request, response, dependencies).catch(() =>
+    handled.catch(() =>
     {
       if (!response.headersSent) response.writeHead(500);
       response.end();

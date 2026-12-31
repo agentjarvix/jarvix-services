@@ -70,3 +70,36 @@ export function isAllowedRequest(address: string): boolean
   }
   return inlineSchemes.has(protocol) || isOpenableAddress(address);
 }
+
+/** What a deployment lets through: the rule of public addresses, and for a test only, one origin that is not public. */
+export interface AddressRules
+{
+  /** Whether a request the page makes may go out. */
+  readonly allowRequest: (address: string) => boolean;
+  /** Whether a site may be opened. */
+  readonly isSiteAllowed: (address: string) => boolean;
+}
+
+/**
+ * The rules of a deployment. `testOrigin` is the one exception, for a test that serves its own site on this machine: it
+ * is never set in a manifest, and when it is not set the rules are exactly the public ones.
+ */
+export function addressRules(testOrigin: string | undefined): AddressRules
+{
+  if (testOrigin === undefined) return { allowRequest: isAllowedRequest, isSiteAllowed: isOpenableAddress };
+  const exempt = (address: string): boolean =>
+  {
+    try
+    {
+      return new URL(address).origin === new URL(testOrigin).origin;
+    }
+    catch
+    {
+      return false;
+    }
+  };
+  return {
+    allowRequest: (address) => exempt(address) || isAllowedRequest(address),
+    isSiteAllowed: (address) => exempt(address) || isOpenableAddress(address),
+  };
+}
