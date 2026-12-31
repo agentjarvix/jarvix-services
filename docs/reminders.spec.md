@@ -29,6 +29,11 @@ The rules that all the services share, such as access and tenants, are in
     question about an image without words go to the Group too. Someone who is not in the Group gets
     theirs in private. A Person can ask to change the place, in both directions. Until it is built,
     the rules below hold for these.
+- **Tasks heard in a Group.** Decided on 2026-12-31, and not built yet. It replaces noting them in
+  silence, as in "From conversation" below.
+  - When people agree on tasks without talking to Jarvix, it waits for the conversation to settle.
+    Then it sends one message in the Group with who does what, and asks whether to note them.
+  - It saves them only with a yes, and tells nobody in private.
 - **One alert, one message.** Decided on 2026-12-31, and not built yet.
   - The alert is a fixed line with the title and the notes, for a Person too. No model writes it, and
     the conversation goes on as usual when the Person answers.
