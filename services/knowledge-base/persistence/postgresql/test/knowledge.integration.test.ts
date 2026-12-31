@@ -404,7 +404,11 @@ it("gives the file that a document was read from as it came, by the key of any p
   const get = (key: string, tenant = scope.tenantId, method = "GET"): Promise<Response> =>
     fetch(new URL(`/originals/${encodeURIComponent(key)}`, url), {
       method,
-      headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": tenant },
+      headers: {
+        authorization: "Bearer access-of-app",
+        "x-jarvix-platform": platformId,
+        "x-jarvix-tenant": tenant,
+      },
     });
   for (const key of [`d_${documentId}`, `d_${documentId}/cap-1/art-2`])
   {
@@ -420,7 +424,11 @@ it("gives the file that a document was read from as it came, by the key of any p
     await get(`d_${randomUUID()}`),
     await get("ficha.pdf"),
     await fetch(new URL("/originals/%ff", url), {
-      headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": scope.tenantId },
+      headers: {
+        authorization: "Bearer access-of-app",
+        "x-jarvix-platform": platformId,
+        "x-jarvix-tenant": scope.tenantId,
+      },
     }),
     await get(`d_${documentId}`, scope.tenantId, "DELETE"),
     await fetch(new URL(`/originals/d_${documentId}`, url)),
@@ -466,6 +474,7 @@ it("gives an original only to the agents its source answers for, names the file 
     fetch(new URL(`/originals/${encodeURIComponent(key)}`, url), {
       headers: {
         authorization: "Bearer access-of-app",
+        "x-jarvix-platform": platformId,
         "x-jarvix-tenant": scope.tenantId,
         ...(agent === undefined ? {} : { "x-jarvix-agent": agent }),
       },
@@ -516,7 +525,11 @@ it("never hands over the original of a reading that waits to be confirmed, only 
   const first = await waits("primeira");
   const get = (): Promise<Response> =>
     fetch(new URL(`/originals/d_${first.documentId}`, url), {
-      headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": scope.tenantId },
+      headers: {
+        authorization: "Bearer access-of-app",
+        "x-jarvix-platform": platformId,
+        "x-jarvix-tenant": scope.tenantId,
+      },
     });
   expect((await get()).status).toBe(404);
   await store.confirmVersions(scope, [first.versionId], "person-a");

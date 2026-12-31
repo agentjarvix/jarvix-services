@@ -18,7 +18,7 @@ const SearchSchema = z.looseObject({
   passages: z.array(z.looseObject({ key: z.string(), text: z.string() })),
 });
 const FoundSchema = z.looseObject({ found: z.boolean() });
-const DocumentsSchema = z.looseObject({ documents: z.array(z.looseObject({ id: z.string() })) });
+const DocumentsSchema = z.looseObject({ documents: z.array(z.looseObject({ document: z.string() })) });
 const SourcesSchema = z.looseObject({
   sources: z.array(z.looseObject({ id: z.string(), agentIds: z.array(z.string()).nullable() })),
 });
@@ -138,7 +138,7 @@ async function seenBy(
     const listed = DocumentsSchema.parse(
       (await client.callTool({ name: "list_documents", arguments: { sourceId } })).structuredContent,
     );
-    const document = listed.documents[0]?.id;
+    const document = listed.documents[0]?.document;
     const readDocument = document === undefined
       ? false
       : FoundSchema.parse(
@@ -390,7 +390,7 @@ it("lets the owner's path list and read the documents of a source limited to oth
   const limited = await note(tenant, "A escala dos médicos da clínica muda às sextas.", ["agent-one"]);
   const listed = await manage(tenant, "list_documents", { sourceId: limited }, DocumentsSchema);
   expect(listed.documents).toHaveLength(1);
-  const document = listed.documents[0]?.id ?? "";
+  const document = listed.documents[0]?.document ?? "";
   expect(await manage(tenant, "read_document", { document }, FoundSchema)).toMatchObject({ found: true });
   // Another agent, on the model's path, finds neither the source's documents nor the document.
   expect(await seenBy(tenant, "agent-two", limited, "escala dos médicos")).toEqual(nothing);
