@@ -361,6 +361,17 @@ export class InMemoryFinances implements IFinanceRepository
     return Promise.resolve();
   }
 
+  receiptKeysOfAgent(scope: FinanceScope): Promise<readonly string[]>
+  {
+    return Promise.resolve(this.keysOf(this.agent(scope), () => true));
+  }
+
+  eraseAgent(scope: FinanceScope): Promise<void>
+  {
+    this.removeCashbooks(this.agent(scope), () => true);
+    return Promise.resolve();
+  }
+
   private keysOf(agent: Agent, goes: (cashbook: Cashbook) => boolean): readonly string[]
   {
     const ids = new Set(agent.cashbooks.filter(goes).map(({ id }) => id));

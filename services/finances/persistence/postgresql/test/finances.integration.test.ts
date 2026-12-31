@@ -407,6 +407,58 @@ it("keeps two customers of one platform apart even when their agents have the sa
   expect((await finances.getCashbook(scope, mine.cashbook.id))?.id).toBe(mine.cashbook.id);
 });
 
+it("erases an agent with everything it kept, leaves its neighbours alone, and changes nothing the second time", async () =>
+{
+  const own = await world("Apagar agente", { ownerKind: "PERSON", ownerId: "someone" });
+  const [mine] = await finances.insertTransactions(scope, [
+    transaction(own.cashbook.id, {
+      status: "RECORDED",
+      fromAccountId: own.bank.id,
+      toAccountId: own.income.id,
+    }),
+  ]);
+  if (mine === undefined) throw new Error("not kept");
+  await finances.addReceipt(scope, {
+    transactionId: mine.id,
+    fileName: "nota.jpg",
+    contentType: "image/jpeg",
+    sizeBytes: 3,
+    storageKey: "app/t/agent/1",
+    readAmountCents: null,
+    readDate: null,
+    readMerchant: null,
+  });
+  // Another agent of the same customer, and the same agent id under another customer: both must keep their rows.
+  const neighbour = await finances.createCashbook(otherAgent, {
+    ownerKind: "PERSON",
+    ownerId: "someone",
+    name: "Apagar agente",
+    currency: "BRL",
+  });
+  const otherCustomersAgent = await finances.createCashbook(otherCustomer, {
+    ownerKind: "PERSON",
+    ownerId: "someone",
+    name: "Apagar agente",
+    currency: "BRL",
+  });
+  expect(await finances.receiptKeysOfAgent(otherAgent)).toEqual([]);
+  expect(await finances.receiptKeysOfAgent(otherCustomer)).toEqual([]);
+  expect(await finances.receiptKeysOfAgent(scope)).toEqual(["app/t/agent/1"]);
+  await finances.eraseAgent(scope);
+  expect(await finances.getCashbook(scope, own.cashbook.id)).toBeNull();
+  expect(await finances.getTransaction(scope, mine.id)).toBeNull();
+  expect(await finances.receiptKeysOfAgent(scope)).toEqual([]);
+  expect((await finances.getCashbook(otherAgent, neighbour.id))?.id).toBe(neighbour.id);
+  expect((await finances.getCashbook(otherCustomer, otherCustomersAgent.id))?.id).toBe(
+    otherCustomersAgent.id,
+  );
+  await finances.eraseAgent(scope);
+  expect((await finances.getCashbook(otherAgent, neighbour.id))?.id).toBe(neighbour.id);
+  expect((await finances.getCashbook(otherCustomer, otherCustomersAgent.id))?.id).toBe(
+    otherCustomersAgent.id,
+  );
+});
+
 it("gives the runtime login no more than the tables and no way to lift the isolation", async () =>
 {
   const roles = await owner.query<RoleRow>(

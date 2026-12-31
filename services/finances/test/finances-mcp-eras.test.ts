@@ -33,6 +33,7 @@ const modelTools = [
 const platformTools = [
   "cancel_transaction",
   "change_sent_transaction",
+  "erase_agent",
   "erase_group",
   "erase_person",
   "refund_transaction",

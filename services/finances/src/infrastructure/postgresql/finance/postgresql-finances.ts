@@ -605,6 +605,20 @@ export class PostgreSqlFinances implements IFinanceRepository
     );
   }
 
+  receiptKeysOfAgent(scope: FinanceScope): Promise<readonly string[]>
+  {
+    return this.keys(scope, sql`SELECT finance_agent_receipt_keys() AS keys`);
+  }
+
+  async eraseAgent(scope: FinanceScope): Promise<void>
+  {
+    await inScope(
+      this.database,
+      scope,
+      (transaction) => sql`SELECT finance_erase_agent()`.execute(transaction),
+    );
+  }
+
   private keys(scope: FinanceScope, query: RawBuilder<ErasedRow>): Promise<readonly string[]>
   {
     return inScope(this.database, scope, async (transaction) =>

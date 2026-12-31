@@ -179,6 +179,7 @@ export const ErasePersonInputSchema = z.strictObject({
 export const EraseGroupInputSchema = z.strictObject({
   groupId: z.string().min(1).max(200).describe("The group that was erased."),
 });
+export const EraseAgentInputSchema = z.strictObject({});
 export const ErasedOutputSchema = z.strictObject({
   receiptsErased: z.number().int().describe("How many receipt files went with the cashbooks."),
 });

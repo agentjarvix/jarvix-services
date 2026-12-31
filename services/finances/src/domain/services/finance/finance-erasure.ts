@@ -3,7 +3,8 @@ import type { IReceiptStorage } from "../../repositories/finance/i-receipt-stora
 
 /**
  * What erasing leaves of the cashbooks. A person's own cashbooks go with their receipts; in a group's and in the
- * agent's the transactions stay, without who told them. A group's cashbooks go. The receipt files go with their rows.
+ * agent's the transactions stay, without who told them. A group's cashbooks go. An erased agent keeps nothing: all its
+ * cashbooks go. The receipt files go with their rows.
  */
 export class FinanceErasure
 {
@@ -24,6 +25,15 @@ export class FinanceErasure
     const keys = await this.repository.receiptKeysOfGroup(scope, groupId);
     await this.storage.delete(keys);
     await this.repository.eraseGroup(scope, groupId);
+    return keys.length;
+  }
+
+  /** Erases everything the agent of the scope kept. Erasing it again finds nothing and changes nothing. */
+  async eraseAgent(scope: FinanceScope): Promise<number>
+  {
+    const keys = await this.repository.receiptKeysOfAgent(scope);
+    await this.storage.delete(keys);
+    await this.repository.eraseAgent(scope);
     return keys.length;
   }
 }

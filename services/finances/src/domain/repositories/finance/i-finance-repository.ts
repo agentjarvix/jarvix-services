@@ -174,4 +174,8 @@ export interface IFinanceRepository
   erasePerson(scope: FinanceScope, personId: string): Promise<void>;
   /** Erases a group's cashbooks. */
   eraseGroup(scope: FinanceScope, groupId: string): Promise<void>;
+  /** The keys of the receipt files of the agent of the scope, in every cashbook it has. */
+  receiptKeysOfAgent(scope: FinanceScope): Promise<readonly string[]>;
+  /** Erases the agent: its cashbooks leave with the accounts, transactions and receipts in them. */
+  eraseAgent(scope: FinanceScope): Promise<void>;
 }

@@ -7,6 +7,7 @@ import {
   CancelTransactionInputSchema,
   CashbookOutputSchema,
   ChangeSentTransactionInputSchema,
+  EraseAgentInputSchema,
   ErasedOutputSchema,
   EraseGroupInputSchema,
   ErasePersonInputSchema,
@@ -159,6 +160,20 @@ export function registerPlatformFinanceTools(
     (input) =>
       sized(log, "erase_group", async () => ({
         receiptsErased: await erasure.eraseGroup(scope, input.groupId),
+      })),
+  );
+
+  server.registerTool(
+    "erase_agent",
+    {
+      description:
+        "The agent was erased: every cashbook it has leaves, with the accounts, transactions and receipts in them. Erasing it again changes nothing.",
+      inputSchema: EraseAgentInputSchema,
+      outputSchema: ErasedOutputSchema,
+    },
+    () =>
+      sized(log, "erase_agent", async () => ({
+        receiptsErased: await erasure.eraseAgent(scope),
       })),
   );
 }
