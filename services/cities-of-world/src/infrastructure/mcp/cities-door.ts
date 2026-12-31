@@ -11,6 +11,7 @@ import {
 import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, type McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { reportError } from "../sentry/error-reports.ts";
 
 /** The largest request body the door reads: no tool takes a file, so a call is small. */
 const maxRequestBodySize = 4 * 1024 * 1024;
@@ -125,8 +126,9 @@ export function createCitiesDoor(
   }
   return createServer({ maxHeaderSize }, (request, response) =>
   {
-    handle(request, response).catch(() =>
+    handle(request, response).catch((error: unknown) =>
     {
+      reportError(error, { operation: "door" });
       dependencies.log({ status: 500 });
       if (!response.headersSent) response.writeHead(500);
       response.end();

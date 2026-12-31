@@ -248,6 +248,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.6.0
         version: 2.6.0
+      '@sentry/node':
+        specifier: 11.23.0
+        version: 11.23.0
       fast-xml-parser:
         specifier: 5.12.1
         version: 5.12.1

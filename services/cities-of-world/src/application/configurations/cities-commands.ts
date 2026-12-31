@@ -14,6 +14,7 @@ import { captureOvertureIbgeBridge } from "../../infrastructure/overture/overtur
 import { PostgreSqlCityBatches } from "../../infrastructure/postgresql/catalog/postgresql-city-batches.ts";
 import { PostgreSqlRegions } from "../../infrastructure/postgresql/catalog/postgresql-regions.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
+import { startErrorReports } from "../../infrastructure/sentry/error-reports.ts";
 import { loadLatestDivisions } from "../overture/load-latest-divisions.ts";
 
 /** Where Overture lists the releases of its data. */
@@ -47,6 +48,7 @@ function listenPort(): number
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>
 {
+  startErrorReports("cities-of-world-serve");
   const logger = pino({ name: "cities-of-world", level: optionalVariable("LOG_LEVEL") ?? "info" });
   const pool = new pg.Pool({ connectionString: requiredVariable("CITIES_DATABASE_URL") });
   const database = new Kysely<DB>({
@@ -114,6 +116,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
  */
 export async function runLoad(shutdown: AbortSignal): Promise<void>
 {
+  startErrorReports("cities-of-world-load");
   const logger = pino({ name: "cities-of-world", level: optionalVariable("LOG_LEVEL") ?? "info" });
   const connectionString = requiredVariable("CITIES_LOADER_DATABASE_URL");
   const pool = new pg.Pool({ connectionString });

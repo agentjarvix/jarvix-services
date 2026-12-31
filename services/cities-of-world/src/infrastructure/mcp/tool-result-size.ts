@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { reporting } from "../sentry/error-reports.ts";
 
 /** One tool result's size, logged for each call. */
 export interface ToolResultSize
@@ -15,7 +16,7 @@ export async function sized<T extends Record<string, unknown>>(
   run: () => Promise<T>,
 ): Promise<CallToolResult>
 {
-  const result = await run();
+  const result = await reporting({ tool }, run);
   const text = JSON.stringify(result);
   log({ tool, bytes: Buffer.byteLength(text) });
   return { content: [{ type: "text", text }], structuredContent: result };
