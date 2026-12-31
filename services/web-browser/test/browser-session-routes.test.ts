@@ -10,7 +10,7 @@ import {
   NotSentError,
   type SessionAction,
   SessionFailure,
-  type SignInCredentials,
+  type SiteStart,
 } from "../src/domain/browser-session.ts";
 import { addressRules } from "../src/domain/services/request-address.ts";
 import { webBrowserHttpServer } from "../src/infrastructure/mcp/web-browser-mcp-server.ts";
@@ -22,10 +22,12 @@ class FakeSession implements IBrowserSession
   public static nextAction: (action: SessionAction) => Promise<ActionResult> = () =>
     Promise.resolve({ page: "Page: Home", sent: false });
 
-  public signIn(credentials: SignInCredentials): Promise<string>
+  public start({ signIn }: SiteStart): Promise<string>
   {
     if (FakeSession.signInFailure !== null) return Promise.reject(FakeSession.signInFailure);
-    return Promise.resolve(`Page: Home, for ${credentials.username} with ${credentials.password}`);
+    return Promise.resolve(
+      `Page: Home, for ${signIn?.username ?? "anyone"} with ${signIn?.password ?? "nothing"}`,
+    );
   }
 
   public act(action: SessionAction): Promise<ActionResult>
@@ -59,7 +61,7 @@ beforeAll(async () =>
   sessions = new BrowserSessions({
     engine,
     places,
-    settings: { totalMs: 300_000, idleMs: 60_000, actionMs: 5000, waitMs: 50 },
+    settings: { totalMs: 300_000, idleMs: 60_000, actionMs: 5000, waitMs: 50, maxPages: 50 },
     log: (line) => lines.push(line),
     now: () => Date.now(),
     isSiteAllowed: addressRules(undefined).isSiteAllowed,
@@ -122,6 +124,14 @@ async function openSession(): Promise<string>
   expect((await call("POST", `/sessions/${sessionId}/sign-in`, signIn)).status).toBe(200);
   return sessionId;
 }
+
+const approvedForm = {
+  origin: "https://system.example.com",
+  path: "/a",
+  target: "/a",
+  button: "send",
+  fields: [],
+};
 
 const unknownSession = "/sessions/00000000-0000-4000-8000-000000000000";
 
@@ -186,7 +196,7 @@ describe("The calls of the sessions", () =>
     const cases: [string, unknown][] = [
       ["/sessions", signIn],
       ["/sessions", { tenantMost: 0 }],
-      [`${unknownSession}/sign-in`, { siteUrl: "https://x.example.com/" }],
+      [`${unknownSession}/sign-in`, { siteUrl: "https://x.example.com/", username: "ana" }],
       [`${unknownSession}/sign-in`, { ...signIn, extra: true }],
       [`${unknownSession}/sign-in`, { ...signIn, siteUrl: "" }],
     ];
@@ -206,7 +216,7 @@ describe("The calls of the sessions", () =>
     expect(big.status).toBe(400);
   });
 
-  it("answers an action that is not one of the six, or has the wrong fields, with INVALID_REQUEST", async () =>
+  it("answers an action that is not one of the nine, or has the wrong fields, with INVALID_REQUEST", async () =>
   {
     const sessionId = await openSession();
     for (const body of [
@@ -214,10 +224,44 @@ describe("The calls of the sessions", () =>
       { action: "follow" },
       { action: "follow", ref: 0 },
       { action: "read", x: 1 },
+      { action: "open" },
+      { action: "search", fields: [] },
+      { action: "submit", fields: [], button: { ref: 1 } },
     ])
     {
       expect((await call("POST", `/sessions/${sessionId}/actions`, body)).status).toBe(400);
     }
+    await call("DELETE", `/sessions/${sessionId}`);
+  });
+
+  it("opens a site alone, when it has no sign-in, and takes each action that opens, searches, describes and sends", async () =>
+  {
+    const { sessionId } = OpenedSchema.parse(await (await call("POST", "/sessions", {})).json());
+    const site = await call("POST", `/sessions/${sessionId}/sign-in`, {
+      siteUrl: "https://city.example.com/",
+    });
+    expect(await site.json()).toEqual({ page: "Page: Home, for anyone with nothing" });
+    const form = {
+      origin: "https://city.example.com",
+      path: "/ask/*",
+      target: "https://city.example.com/ask",
+      button: "send",
+      fields: [{ name: "subject", required: true }],
+    };
+    const normal = FakeSession.nextAction;
+    FakeSession.nextAction = (action) => Promise.resolve({ page: action.action, sent: false, form });
+    for (const body of [
+      { action: "open", url: "https://city.example.com/hours?day=1" },
+      { action: "search", fields: [{ ref: 1, value: "permit" }] },
+      { action: "form", button: { ref: 2 } },
+      { action: "submit", fields: [], button: { ref: 2 }, form },
+    ])
+    {
+      const done = await call("POST", `/sessions/${sessionId}/actions`, body);
+      expect(done.status).toBe(200);
+      expect(await done.json()).toEqual({ page: body.action, form });
+    }
+    FakeSession.nextAction = normal;
     await call("DELETE", `/sessions/${sessionId}`);
   });
 
@@ -235,7 +279,12 @@ describe("The calls of the sessions", () =>
   it("tells a form that was not sent with its reason, and one that was sent with sent: true", async () =>
   {
     const sessionId = await openSession();
-    const submit = { action: "submit", fields: [{ ref: 1, value: "x" }], button: { ref: 2 } };
+    const submit = {
+      action: "submit",
+      fields: [{ ref: 1, value: "x" }],
+      button: { ref: 2 },
+      form: approvedForm,
+    };
     FakeSession.nextAction = () => Promise.reject(new NotSentError("MISSING_BUTTON"));
     const notSent = await call("POST", `/sessions/${sessionId}/actions`, submit);
     expect(notSent.status).toBe(422);

@@ -1,14 +1,19 @@
+import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type IBrowserSession,
   NotSentError,
   SessionFailure,
   type SignInCredentials,
+  type SiteStart,
 } from "../../src/domain/browser-session.ts";
+import type { FormDescriptor } from "../../src/domain/services/form-descriptor.ts";
 import { ChromiumSessionEngine } from "../../src/infrastructure/browser/chromium-session-engine.ts";
 
 /** A made-up system on this machine, reachable under three names, each of them a different host to the engine. */
@@ -47,6 +52,14 @@ async function bodyOf(request: IncomingMessage): Promise<URLSearchParams>
 
 const loginForm = (message = ""): string =>
   `<h1>Sign in</h1><p>${message}</p><form method="post" action="/login"><label>User<input name="user" type="text"></label><label>Password<input name="pass" type="password"></label><button type="submit">Enter</button></form>`;
+
+/** A public page as many are: a sign-in box on top, a search, links of every kind, and boxes that send by themselves. */
+const portal = `<h1>City hall</h1>
+<form method="post" action="/login"><input name="user" type="text"><input name="pass" type="password"></form>
+<form method="get" action="/results"><label>Search<input name="q" type="text"></label><button type="submit">Find</button></form>
+<form method="post" action="/form"><label>Protocol<input name="subject" type="text"></label><button type="submit">Look up</button></form>
+<a href="/results?q=permits&page=2">Permits</a> <a href="javascript:fetch('/form',{method:'POST'})">Delete all</a> <a href="#" onclick="fetch('/form',{method:'POST'})">Clear</a>
+<label>District<select name="district" onchange="fetch('/form',{method:'POST'})"><option>North</option><option>South</option></select></label>`;
 
 async function route(request: IncomingMessage, response: ServerResponse): Promise<void>
 {
@@ -150,12 +163,36 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
       );
     }
   }
+  else if (path === "/resso") redirect(response, idp("/idp-login"));
+  else if (path === "/portal") html(response, portal);
   else if (path === "/inside") redirect(response, `http://127.0.0.1:${String(insidePort)}/`);
   else if (path === "/asks-inside")
   {
     html(
       response,
-      `${loginForm()}<script>fetch("/inside").then((r) => r.text(), () => "blocked").then((t) => { document.title = t; });</script>`,
+      `<p id="r">waiting</p><a href="/inside">Inside</a><script>fetch("/inside").then((r) => r.text(), () => "blocked").then((t) => { document.getElementById("r").textContent = t; });</script>`,
+    );
+  }
+  else if (path === "/old") redirect(response, elsewhere("/portal"));
+  else if (path === "/away") redirect(response, elsewhere("/home"));
+  else if (path === "/results") html(response, `<h1>Results for ${url.searchParams.get("q") ?? ""}</h1>`);
+  else if (path === "/data")
+  {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("Open from 8 to 17");
+  }
+  else if (path === "/spa")
+  {
+    html(
+      response,
+      `<p id="hours">loading</p><script>fetch("/data", { method: "POST" }).then((r) => r.text()).then((t) => { document.getElementById("hours").textContent = t; });</script>`,
+    );
+  }
+  else if (path === "/growing")
+  {
+    html(
+      response,
+      `<form method="post" action="/form"><input name="subject" type="text" onchange="if (!this.form.cpf) this.insertAdjacentHTML('afterend', '<input name=cpf type=text>')"><button type="submit">Send</button></form>`,
     );
   }
   else if (path === "/plain") html(response, "<p>Nothing to sign in to</p>");
@@ -220,11 +257,9 @@ afterAll(async () =>
   await rm(folder, { recursive: true, force: true });
 });
 
-const credentials = (path: string, extra: Partial<SignInCredentials> = {}): SignInCredentials => ({
+const credentials = (path: string, extra: Partial<SignInCredentials> = {}): SiteStart => ({
   siteUrl: own(path),
-  username: "ana",
-  password: "s3cret",
-  ...extra,
+  signIn: { username: "ana", password: "s3cret", ...extra },
 });
 
 /** A session that signed in, and the first page it gave. */
@@ -242,7 +277,7 @@ async function opened(
   const session = await engine.start();
   try
   {
-    return { session, page: await session.signIn(credentials(path, extra), never) };
+    return { session, page: await session.start(credentials(path, extra), never) };
   }
   catch (error)
   {
@@ -265,6 +300,32 @@ async function failureOf(path: string, extra: Partial<SignInCredentials> = {}): 
   }
 }
 
+/** A session in a page of the made-up system that asks for no sign-in. */
+async function visited(path: string): Promise<OpenedSession>
+{
+  const session = await engine.start();
+  try
+  {
+    return { session, page: await session.start({ siteUrl: own(path), signIn: null }, never) };
+  }
+  catch (error)
+  {
+    await session.close();
+    throw error;
+  }
+}
+
+/** What the form of a button is, as the person who approves it is told. */
+async function formOf(session: IBrowserSession, ref: number): Promise<FormDescriptor>
+{
+  const { form } = await session.act({ action: "form", button: { ref } }, never);
+  if (form === undefined) throw new Error("No form was described");
+  return form;
+}
+
+/** How many times the made-up system was sent something at a path. */
+const postsTo = (path: string): number => posts.filter((post) => post === path).length;
+
 /** The ref that a page gave to a place, from its text. */
 function refOf(page: string, kind: string, label: string): number
 {
@@ -275,16 +336,6 @@ function refOf(page: string, kind: string, label: string): number
 
 describe("The sign-in", () =>
 {
-  it("never reaches an internal address that the site redirects to, for the page or a script", async () =>
-  {
-    posts.length = 0;
-    expect(await failureOf("/inside")).toMatchObject({ code: "OFF_SITE" });
-    const { session } = await opened("/asks-inside");
-    await session.close();
-    expect(posts).toContain("/login");
-    expect(insideHits).toBe(0);
-  });
-
   it("signs in with the name and the password and gives the first page as text with refs, a password box with no value", async () =>
   {
     const login = await engine.start();
@@ -339,7 +390,7 @@ describe("The sign-in", () =>
   it("refuses a site that is not an address it may open, and leaves no folder behind", async () =>
   {
     const session = await engine.start();
-    await expect(session.signIn({ siteUrl: "http://10.0.0.5/", username: "a", password: "b" }, never)).rejects
+    await expect(session.start({ siteUrl: "http://10.0.0.5/", signIn: null }, never)).rejects
       .toMatchObject({ code: "OFF_SITE" });
     await session.close();
   });
@@ -355,15 +406,26 @@ describe("The pages of a session", () =>
       const form = await session.act({ action: "follow", ref: refOf(page, "link", "Request form") }, never);
       const subject = refOf(form.page, "box", "Subject");
       const kind = refOf(form.page, "choice", "Kind");
-      const before = posts.filter((post) => post === "/form").length;
+      const send = refOf(form.page, "button", "Send");
+      const approved = await formOf(session, send);
+      expect(approved).toEqual({
+        origin: own("").replace(/\/$/u, ""),
+        path: "/form",
+        target: own("/form"),
+        button: "send",
+        fields: ["copy", "kind", "shout", "subject"].map((name) => ({ name, required: false })),
+      });
+      const before = postsTo("/form");
       const sent = await session.act({
         action: "submit",
         fields: [{ ref: subject, value: "Leaky roof" }, { ref: kind, value: "Beta" }],
-        button: { ref: refOf(form.page, "button", "Send") },
+        button: { ref: send },
+        form: approved,
       }, never);
       expect(sent.sent).toBe(true);
+      expect(sent.form).toEqual(approved);
       expect(sent.page).toContain("subject=Leaky roof;kind=b");
-      expect(posts.filter((post) => post === "/form").length).toBe(before + 1);
+      expect(postsTo("/form")).toBe(before + 1);
     }
     finally
     {
@@ -377,22 +439,37 @@ describe("The pages of a session", () =>
     try
     {
       const form = await session.act({ action: "follow", ref: refOf(page, "link", "Request form") }, never);
-      const before = posts.filter((post) => post === "/form").length;
+      const before = postsTo("/form");
       const send = refOf(form.page, "button", "Send");
+      const approved = await formOf(session, send);
+      // Every value is right, and the form is not the approved one.
+      await expect(session.act({
+        action: "submit",
+        fields: [{ ref: refOf(form.page, "box", "Subject"), value: "a" }],
+        button: { ref: send },
+        form: { ...approved, button: "delete" },
+      }, never)).rejects.toMatchObject({ reason: "MISMATCH" });
       await expect(session.act({
         action: "submit",
         fields: [{ ref: refOf(form.page, "box", "Shout"), value: "quiet" }],
         button: { ref: send },
+        form: approved,
       }, never)).rejects.toMatchObject({ reason: "MISMATCH" });
       await expect(
-        session.act({ action: "submit", fields: [{ ref: 999, value: "x" }], button: { ref: send } }, never),
+        session.act({
+          action: "submit",
+          fields: [{ ref: 999, value: "x" }],
+          button: { ref: send },
+          form: approved,
+        }, never),
       )
         .rejects.toMatchObject({ reason: "MISSING_FIELD" });
-      await expect(session.act({ action: "submit", fields: [], button: { ref: 999 } }, never)).rejects
+      await expect(session.act({ action: "submit", fields: [], button: { ref: 999 }, form: approved }, never))
+        .rejects
         .toBeInstanceOf(
           NotSentError,
         );
-      expect(posts.filter((post) => post === "/form").length).toBe(before);
+      expect(postsTo("/form")).toBe(before);
     }
     finally
     {
@@ -416,17 +493,18 @@ describe("The pages of a session", () =>
     }
   });
 
-  it("allows the hosts the sign-in passed through, and keeps the cookies of each", async () =>
+  it("goes to a host of the sign-in only when the site sends it there, and then it is signed out", async () =>
   {
     const { session, page } = await opened("/sso");
     try
     {
       expect(page).toContain("Welcome ana");
-      const followed = await session.act(
-        { action: "follow", ref: refOf(page, "link", "Identity page") },
-        never,
-      );
-      expect(followed.page).toContain("localhost");
+      await expect(session.act({ action: "follow", ref: refOf(page, "link", "Identity page") }, never))
+        .rejects
+        .toMatchObject({ code: "OFF_SITE" });
+      await expect(session.act({ action: "open", url: own("/resso") }, never)).rejects.toMatchObject({
+        code: "SIGNED_OUT",
+      });
     }
     finally
     {
@@ -477,6 +555,188 @@ describe("The pages of a session", () =>
   });
 });
 
+describe("A site with no sign-in", () =>
+{
+  it("is read by a process started as the image starts the service", async () =>
+  {
+    const script = fileURLToPath(new URL("read-as-started.ts", import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      "--import",
+      "tsx",
+      script,
+      own("/portal"),
+      folder,
+      sandbox ? "on" : "off",
+    ]);
+    expect(stdout).toContain("City hall");
+  });
+
+  it("is read as it is, also with a sign-in box on the page, and its text to keep has no numbers and no values", async () =>
+  {
+    const { session, page } = await visited("/portal");
+    try
+    {
+      expect(page).toContain(`link "Permits" -> 127.0.0.1:${String(port)}/results?q=permits&page=2]`);
+      const { content } = await session.act({ action: "read" }, never);
+      expect(content?.address).toBe(own("/portal"));
+      expect(content?.text).toContain("City hall");
+      expect(content?.text).toContain("Permits");
+      expect(content?.text).not.toMatch(/\[\d+/u);
+      const typed = await session.act(
+        { action: "type", ref: refOf(page, "box", "Search"), text: "roof" },
+        never,
+      );
+      expect(typed.page).toContain("\"Search\" = \"roof\"");
+      expect((await session.act({ action: "read" }, never)).content).toEqual(content);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("goes to an address of the site and never out of it, also when the site itself leads out", async () =>
+  {
+    const { session } = await visited("/portal");
+    try
+    {
+      expect((await session.act({ action: "open", url: own("/results?q=hours") }, never)).page).toContain(
+        "Results for hours",
+      );
+      for (
+        const url of [elsewhere("/portal"), own("/away"), "http://10.0.0.5/", "file:///etc/passwd", "hours"]
+      )
+      {
+        await expect(session.act({ action: "open", url }, never)).rejects.toMatchObject({ code: "OFF_SITE" });
+      }
+      expect((await session.act({ action: "open", url: own("/portal") }, never)).page).toContain("City hall");
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("never reaches an internal address that the site redirects to, for the page, a link or a script", async () =>
+  {
+    await expect(visited("/inside")).rejects.toMatchObject({ code: "OFF_SITE" });
+    const { session, page } = await visited("/asks-inside");
+    try
+    {
+      expect(page).toContain("blocked");
+      await expect(session.act({ action: "follow", ref: refOf(page, "link", "Inside") }, never)).rejects
+        .toMatchObject({ code: "OFF_SITE" });
+      await expect(session.act({ action: "open", url: own("/inside") }, never)).rejects
+        .toMatchObject({ code: "OFF_SITE" });
+    }
+    finally
+    {
+      await session.close();
+    }
+    expect(insideHits).toBe(0);
+  });
+
+  it("is the one its address leads to, when a registered address has moved", async () =>
+  {
+    const { session, page } = await visited("/old");
+    try
+    {
+      expect(page).toContain("City hall");
+      expect((await session.act({ action: "open", url: elsewhere("/results?q=a") }, never)).page).toContain(
+        "Results",
+      );
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("offers no link that only a script answers, and searches without an OK only where searching does not send", async () =>
+  {
+    const { session, page } = await visited("/portal");
+    try
+    {
+      expect(page).toContain("Delete all");
+      expect(page).not.toMatch(/link "(?:Delete all|Clear)"/u);
+      const before = posts.length;
+      await expect(
+        session.act(
+          { action: "search", fields: [{ ref: refOf(page, "box", "Protocol"), value: "7" }] },
+          never,
+        ),
+      ).rejects.toMatchObject({ code: "NOT_A_SEARCH" });
+      const again = await session.act({ action: "read" }, never);
+      const found = await session.act({
+        action: "search",
+        fields: [{ ref: refOf(again.page, "box", "Search"), value: "roof" }],
+      }, never);
+      expect(found.page).toContain("Results for roof");
+      expect(posts.length).toBe(before);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+});
+
+describe("What a page may send", () =>
+{
+  it("lets a page load its own data by POST, and shows it", async () =>
+  {
+    const { session, page } = await visited("/spa");
+    try
+    {
+      expect(page).toContain("Open from 8 to 17");
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("cuts what a box tries to send after the page loaded, says so, and the page can still be read", async () =>
+  {
+    const { session, page } = await visited("/portal");
+    try
+    {
+      const before = posts.length;
+      await expect(
+        session.act({ action: "choose", ref: refOf(page, "choice", "District"), option: "South" }, never),
+      ).rejects.toMatchObject({ code: "BLOCKED_SEND" });
+      expect(posts.length).toBe(before);
+      expect((await session.act({ action: "read" }, never)).page).toContain("City hall");
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("sends nothing when filling the approved boxes makes the form another one", async () =>
+  {
+    const { session, page } = await visited("/growing");
+    try
+    {
+      const button = { ref: refOf(page, "button", "Send") };
+      const form = await formOf(session, button.ref);
+      const before = posts.length;
+      await expect(session.act({
+        action: "submit",
+        fields: [{ ref: refOf(page, "box", "subject"), value: "a" }],
+        button,
+        form,
+      }, never)).rejects.toMatchObject({ reason: "MISMATCH" });
+      expect(posts.length).toBe(before);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+});
+
 describe("The browser of each session", () =>
 {
   it("gives each person a browser of their own: one signed in finds nothing in another that reads the same site", async () =>
@@ -491,7 +751,7 @@ describe("The browser of each session", () =>
       }, never);
       expect(asFirst.page).toContain("sid=ana");
       // The second one never signed in: it has no cookie, so the site sends it to sign in.
-      await expect(second.signIn(credentials("/me"), never)).rejects.toMatchObject({
+      await expect(second.start(credentials("/me"), never)).rejects.toMatchObject({
         code: "NO_SIGN_IN_FORM",
       });
     }
@@ -520,7 +780,7 @@ describe("The browser of each session", () =>
   {
     const before = await readdir(folder);
     const session = await engine.start();
-    const signing = session.signIn(credentials("/login"), never).catch((error: unknown) => error);
+    const signing = session.start(credentials("/login"), never).catch((error: unknown) => error);
     await session.close();
     await signing;
     expect((await readdir(folder)).filter((name) => !before.includes(name))).toHaveLength(0);

@@ -46,10 +46,21 @@ Plain JSON over HTTP, for a client that is trusted, with `x-jarvix-platform` and
 | Call | What it does |
 | --- | --- |
 | `POST /sessions` | Waits for a place: `{sessionId, pod}`. Every other call goes to that `pod`. |
-| `POST /sessions/:id/sign-in` | The site and its sign-in, only now that there is a place: `{page}`. Once per session. |
-| `POST /sessions/:id/actions` | One action on the page. |
+| `POST /sessions/:id/sign-in` | The site, and its sign-in when it has one, only now that there is a place: `{page}`. Once per session. |
+| `POST /sessions/:id/actions` | One action: `read`, `open`, `follow`, `back`, `search`, `type`, `choose`, `form` or `submit`. |
 | `DELETE /sessions/:id` | Ends it: `{machineSeconds}`. |
 | `GET /sessions/:id/use` | From any pod, also after its pod died: `{machineSeconds}`, null while it is open. |
+
+- **Only `submit` sends.** Once a page has loaded, every request of it that is not a GET or a HEAD is cut, and the action
+  answers `BLOCKED_SEND`. While it loads, its own scripts may use any method, because many systems load their data so. A
+  badly built system may still change something through a plain link: whoever uses this never follows a link that acts.
+- **What is approved is what is sent.** `form` says what the form of a button is, without any value: origin, path,
+  target, button and boxes. `submit` carries it back, and when the page has another one just before the click it answers
+  `NOT_SENT` with `MISMATCH`.
+- **A session stays in its site:** the domain of its address, by the public list of domain endings, and of where that
+  address led.
+- `read` also gives `content`, the page to keep: its address, and its text without the numbers and the values of boxes.
+- A session opens at most `WEB_BROWSER_SESSION_PAGES` pages, 50 to begin with, and then answers `PAGE_LIMIT`.
 
 ## What keeps it safe
 

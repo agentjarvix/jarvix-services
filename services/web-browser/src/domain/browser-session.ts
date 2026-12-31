@@ -1,3 +1,5 @@
+import type { FormDescriptor } from "./services/form-descriptor.ts";
+
 /** Why a session could not sign in, read or act. None of them carries the site's own text. */
 export type SessionFailureCode =
   | "WRONG_CREDENTIALS"
@@ -7,6 +9,10 @@ export type SessionFailureCode =
   | "SITE_ERROR"
   | "OFF_SITE"
   | "UNKNOWN_REF"
+  /** After the page had loaded, something in it tried to send, and it was cut: nothing went out. */
+  | "BLOCKED_SEND"
+  /** The boxes are not of a search, which only asks: the form needs `submit`. */
+  | "NOT_A_SEARCH"
   | "TOO_LARGE";
 
 /** A session that could not do what was asked, before anything was sent. */
@@ -41,13 +47,19 @@ export class MayHaveBeenSentError extends Error
   }
 }
 
-/** What the Runtime sends once, to open a session; the session keeps it only to cut it out of what it returns. */
+/** The sign-in of a site; a session keeps it only to cut it out of what it returns. */
 export interface SignInCredentials
 {
-  readonly siteUrl: string;
   readonly username: string;
   readonly password: string;
   readonly code?: string | undefined;
+}
+
+/** Where a session starts: the address of the site, and its sign-in when it has one. */
+export interface SiteStart
+{
+  readonly siteUrl: string;
+  readonly signIn: SignInCredentials | null;
 }
 
 export interface SubmitField
@@ -59,6 +71,13 @@ export interface SubmitField
 export interface ReadAction
 {
   readonly action: "read";
+}
+
+/** Goes to an address of the site. */
+export interface OpenAction
+{
+  readonly action: "open";
+  readonly url: string;
 }
 
 export interface FollowAction
@@ -86,9 +105,23 @@ export interface BackAction
   readonly action: "back";
 }
 
+/** Fills the boxes of a search and asks: only a form that reads, or boxes with no form. */
+export interface SearchAction
+{
+  readonly action: "search";
+  readonly fields: readonly SubmitField[];
+}
+
 export interface SubmitButton
 {
   readonly ref: number;
+}
+
+/** Says what the form of a button is, for the person to approve; it sends nothing. */
+export interface FormAction
+{
+  readonly action: "form";
+  readonly button: SubmitButton;
 }
 
 export interface SubmitAction
@@ -96,23 +129,45 @@ export interface SubmitAction
   readonly action: "submit";
   readonly fields: readonly SubmitField[];
   readonly button: SubmitButton;
+  /** The form as it was approved: when the page has another one just before the click, nothing is sent. */
+  readonly form: FormDescriptor;
 }
 
 /** One thing the agent does on the page of a session. */
-export type SessionAction = ReadAction | FollowAction | TypeAction | ChooseAction | BackAction | SubmitAction;
+export type SessionAction =
+  | ReadAction
+  | OpenAction
+  | FollowAction
+  | TypeAction
+  | ChooseAction
+  | BackAction
+  | SearchAction
+  | FormAction
+  | SubmitAction;
+
+/** A page to keep: its address and what it says, without the numbers of its places and what is in its boxes. */
+export interface PageText
+{
+  readonly address: string;
+  readonly text: string;
+}
 
 /** What an action gives: the page as text with refs, and whether a form was sent by it. */
 export interface ActionResult
 {
   readonly page: string;
   readonly sent: boolean;
+  /** Of a `read`: the page as it is kept. */
+  readonly content?: PageText;
+  /** Of a `form` and of a `submit`: the form of the button. */
+  readonly form?: FormDescriptor;
 }
 
 /** One person's browser: its own process and profile, never shared and never reused. */
 export interface IBrowserSession
 {
-  /** Signs in with the code of this program, not a model, and gives the first page. */
-  signIn(credentials: SignInCredentials, signal: AbortSignal): Promise<string>;
+  /** Opens the site, signs in when it has a sign-in, with the code of this program and not a model, and gives the first page. */
+  start(site: SiteStart, signal: AbortSignal): Promise<string>;
   act(action: SessionAction, signal: AbortSignal): Promise<ActionResult>;
   /** Ends the process and deletes the profile; calling it again does nothing. */
   close(): Promise<void>;

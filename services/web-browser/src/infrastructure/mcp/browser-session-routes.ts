@@ -5,7 +5,7 @@ import type {
   SessionRefusalCode,
   SessionRefused,
 } from "../../application/browser-sessions.ts";
-import type { SessionAction } from "../../domain/browser-session.ts";
+import type { SessionAction, SiteStart } from "../../domain/browser-session.ts";
 import type { MachineUse, PlaceOwner } from "../../domain/repositories/i-browser-line.ts";
 
 /** A call carries an address, credentials or a form: a few kilobytes, never more. */
@@ -19,25 +19,54 @@ const OpenBodySchema = z.strictObject({
   personMost: z.int().min(1).max(1000).optional(),
 });
 
-const SignInBodySchema = z.strictObject({
-  siteUrl: z.string().trim().min(1).max(2048),
-  username: z.string().min(1).max(500),
-  password: z.string().min(1).max(500),
-  code: z.string().min(1).max(32).optional(),
-});
+const AddressSchema = z.string().trim().min(1).max(2048);
+
+/** The site, with its sign-in or, when it has none, alone. */
+const SignInBodySchema = z.union([
+  z.strictObject({ siteUrl: AddressSchema }),
+  z.strictObject({
+    siteUrl: AddressSchema,
+    username: z.string().min(1).max(500),
+    password: z.string().min(1).max(500),
+    code: z.string().min(1).max(32).optional(),
+  }),
+]);
+
+function siteStart(body: z.infer<typeof SignInBodySchema>): SiteStart
+{
+  if (!("username" in body)) return { siteUrl: body.siteUrl, signIn: null };
+  const { siteUrl, ...signIn } = body;
+  return { siteUrl, signIn };
+}
 
 const RefSchema = z.int().min(1).max(100000);
 
+const FieldsSchema = z.array(z.strictObject({ ref: RefSchema, value: z.string().max(10000) })).max(100);
+
+const ButtonSchema = z.strictObject({ ref: RefSchema });
+
+const FormSchema = z.strictObject({
+  origin: z.string().max(2048),
+  path: z.string().max(10000),
+  target: z.string().max(10000),
+  button: z.string().max(10000),
+  fields: z.array(z.strictObject({ name: z.string().max(1000), required: z.boolean() })).max(1000),
+});
+
 const ActionBodySchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("read") }),
+  z.strictObject({ action: z.literal("open"), url: AddressSchema }),
   z.strictObject({ action: z.literal("follow"), ref: RefSchema }),
+  z.strictObject({ action: z.literal("search"), fields: FieldsSchema.min(1) }),
+  z.strictObject({ action: z.literal("form"), button: ButtonSchema }),
   z.strictObject({ action: z.literal("type"), ref: RefSchema, text: z.string().max(10000) }),
   z.strictObject({ action: z.literal("choose"), ref: RefSchema, option: z.string().min(1).max(500) }),
   z.strictObject({ action: z.literal("back") }),
   z.strictObject({
     action: z.literal("submit"),
-    fields: z.array(z.strictObject({ ref: RefSchema, value: z.string().max(10000) })).max(100),
-    button: z.strictObject({ ref: RefSchema }),
+    fields: FieldsSchema,
+    button: ButtonSchema,
+    form: FormSchema,
   }),
 ]);
 
@@ -55,6 +84,9 @@ const statusOf: Readonly<Record<SessionRefusalCode, number>> = {
   NO_SIGN_IN_FORM: 422,
   SIGNED_OUT: 422,
   OFF_SITE: 422,
+  BLOCKED_SEND: 422,
+  NOT_A_SEARCH: 422,
+  PAGE_LIMIT: 422,
   NOT_SENT: 422,
   SITE_ERROR: 502,
   MAY_HAVE_BEEN_SENT: 502,
@@ -179,7 +211,7 @@ export async function answerSessionCall(
       send(response, 400, { code: "INVALID_REQUEST" });
       return;
     }
-    const signedIn = await sessions.signIn(caller, path.id, parsed.data, signal);
+    const signedIn = await sessions.signIn(caller, path.id, siteStart(parsed.data), signal);
     if (signedIn.status === "REFUSED")
     {
       refuse(response, signedIn);
@@ -208,7 +240,8 @@ export async function answerSessionCall(
       refuse(response, done);
       return;
     }
-    send(response, 200, done.sent ? { page: done.page, sent: true } : { page: done.page });
+    const { status: _status, sent, ...body } = done;
+    send(response, 200, sent ? { ...body, sent } : body);
     return;
   }
   if (path.id !== null && path.step === null && method === "DELETE")

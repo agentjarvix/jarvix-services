@@ -4,12 +4,14 @@ import {
   MayHaveBeenSentError,
   NotSentError,
   type NotSentReason,
+  type PageText,
   type SessionAction,
   SessionFailure,
   type SessionFailureCode,
-  type SignInCredentials,
+  type SiteStart,
 } from "../domain/browser-session.ts";
 import type { GivenRequest, MachineUse, PlaceOwner } from "../domain/repositories/i-browser-line.ts";
+import type { FormDescriptor } from "../domain/services/form-descriptor.ts";
 import type { PlacesInLine, SessionHolder } from "./places-in-line.ts";
 
 /** Every code a call about a session can be refused with. */
@@ -20,6 +22,8 @@ export type SessionRefusalCode =
   | "UNKNOWN_SESSION"
   | "SESSION_BUSY"
   | "INVALID_REQUEST"
+  /** The session opened as many pages as one may. */
+  | "PAGE_LIMIT"
   | "NOT_SENT"
   | "MAY_HAVE_BEEN_SENT";
 
@@ -41,7 +45,7 @@ export interface SessionOpened
   readonly pod: string;
 }
 
-/** A session that signed in, with its first page. */
+/** A session in its site, signed in when the site has a sign-in, with its first page. */
 export interface SessionSignedIn
 {
   readonly status: "SIGNED_IN";
@@ -54,6 +58,8 @@ export interface SessionActed
   readonly status: "DONE";
   readonly page: string;
   readonly sent: boolean;
+  readonly content?: PageText;
+  readonly form?: FormDescriptor;
 }
 
 /** The most sessions at once that whoever asks gives the tenant and the person; the settings when it says none. */
@@ -69,6 +75,8 @@ export interface SessionSettings
   readonly idleMs: number;
   /** The longest one action or the sign-in may take. */
   readonly actionMs: number;
+  /** The most pages one session opens, the first one included. */
+  readonly maxPages: number;
   /** The longest a session may wait in the line for a place. */
   readonly waitMs: number;
 }
@@ -106,6 +114,7 @@ interface Held
   session: IBrowserSession | null;
   secrets: readonly string[];
   signedIn: boolean;
+  pages: number;
   /** Its end, once it began: the seconds its place was held. */
   ending: Promise<number | null> | null;
   idleSince: number;
@@ -113,6 +122,9 @@ interface Held
 }
 
 const hidden = "[hidden]";
+
+/** The actions that open a page, which a session does only so many times. */
+const opensPage: ReadonlySet<SessionAction["action"]> = new Set(["open", "follow", "back", "search"]);
 
 /** Cuts every exact occurrence of a secret out of a text. */
 export function withoutSecrets(text: string, secrets: readonly string[]): string
@@ -183,6 +195,7 @@ export class BrowserSessions implements SessionHolder
       idleSince: now,
       acting: false,
       signedIn: false,
+      pages: 0,
       ending: null,
     });
   }
@@ -230,11 +243,11 @@ export class BrowserSessions implements SessionHolder
       : { status: "OPENED", sessionId: place.id, pod: place.pod };
   }
 
-  /** Signs in, once: a sign-in that fails ends the session, so a wrong password is never tried again in it. */
+  /** Goes to the site and signs in, once: a sign-in that fails ends the session, so a wrong password is never tried again in it. */
   public async signIn(
     caller: string,
     id: string,
-    credentials: SignInCredentials,
+    site: SiteStart,
     signal: AbortSignal,
   ): Promise<SessionSignedIn | SessionRefused>
   {
@@ -247,12 +260,13 @@ export class BrowserSessions implements SessionHolder
     if (entry.acting) return { status: "REFUSED", code: "SESSION_BUSY" };
     if (entry.signedIn) return { status: "REFUSED", code: "INVALID_REQUEST" };
     entry.acting = true;
-    entry.secrets = [credentials.password, credentials.code ?? ""];
+    entry.pages = 1;
+    entry.secrets = [site.signIn?.password ?? "", site.signIn?.code ?? ""];
     const stop = (): void => entry.working.abort();
     signal.addEventListener("abort", stop, { once: true });
     try
     {
-      if (!this.dependencies.isSiteAllowed(credentials.siteUrl))
+      if (!this.dependencies.isSiteAllowed(site.siteUrl))
       {
         throw new SessionFailure("OFF_SITE", "The address is not public");
       }
@@ -265,7 +279,7 @@ export class BrowserSessions implements SessionHolder
         throw new SessionFailure("SITE_ERROR", "The session ended");
       }
       const page = await this.within(
-        session.signIn(credentials, entry.working.signal),
+        session.start(site, entry.working.signal),
         entry.working,
         this.dependencies.settings.actionMs,
         () => new SessionFailure("SITE_ERROR", "The site took too long"),
@@ -307,6 +321,15 @@ export class BrowserSessions implements SessionHolder
     if (entry.acting) return { status: "REFUSED", code: "SESSION_BUSY" };
     const { session } = entry;
     if (session === null || !entry.signedIn) return { status: "REFUSED", code: "INVALID_REQUEST" };
+    if (opensPage.has(action.action))
+    {
+      if (entry.pages >= this.dependencies.settings.maxPages)
+      {
+        this.line(caller, "ACTION", "PAGE_LIMIT", started);
+        return { status: "REFUSED", code: "PAGE_LIMIT" };
+      }
+      entry.pages += 1;
+    }
     entry.acting = true;
     const refused = async (code: SessionRefusalCode, reason?: NotSentReason): Promise<SessionRefused> =>
     {
@@ -335,7 +358,19 @@ export class BrowserSessions implements SessionHolder
             : new SessionFailure("SITE_ERROR", "The site took too long"),
       );
       this.line(caller, "ACTION", result.sent ? "SENT" : "DONE", started);
-      return { status: "DONE", page: withoutSecrets(result.page, entry.secrets), sent: result.sent };
+      const { content, form } = result;
+      return {
+        status: "DONE",
+        page: withoutSecrets(result.page, entry.secrets),
+        sent: result.sent,
+        ...(content === undefined ? {} : {
+          content: {
+            address: withoutSecrets(content.address, entry.secrets),
+            text: withoutSecrets(content.text, entry.secrets),
+          },
+        }),
+        ...(form === undefined ? {} : { form }),
+      };
     }
     catch (error)
     {

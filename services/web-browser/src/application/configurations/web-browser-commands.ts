@@ -81,6 +81,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       idleMs: positiveInteger("WEB_BROWSER_SESSION_IDLE_SECONDS", 180) * 1000,
       waitMs: positiveInteger("WEB_BROWSER_SESSION_WAIT_SECONDS", 240) * 1000,
       actionMs: positiveInteger("WEB_BROWSER_SESSION_ACTION_SECONDS", 30) * 1000,
+      maxPages: positiveInteger("WEB_BROWSER_SESSION_PAGES", 50),
     },
     log: (line) => logger.info(line, "session"),
     now: () => Date.now(),

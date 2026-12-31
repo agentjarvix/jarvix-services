@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   type BrowserContext,
   chromium,
@@ -18,10 +19,15 @@ import {
   type SessionAction,
   SessionFailure,
   type SignInCredentials,
+  type SiteStart,
+  type SubmitAction,
   type SubmitField,
 } from "../../domain/browser-session.ts";
+import { isSameForm } from "../../domain/services/form-descriptor.ts";
 import { isAllowedRequest, isOpenableAddress } from "../../domain/services/request-address.ts";
-import { snapshotPage } from "./page-snapshot.ts";
+import { siteOf } from "../../domain/services/site-domain.ts";
+import { readForm } from "./form-reader.ts";
+import { type PageSnapshot, snapshotPage } from "./page-snapshot.ts";
 import { guardRequests } from "./request-guard.ts";
 
 /** What the engine is told when it starts. */
@@ -62,12 +68,24 @@ const userFieldSelector = [
   "input[type=\"tel\"]",
 ].join(", ");
 
+/** With no traffic for this long, a page has loaded. */
+const quietMs = 500;
+/** The longest a page counts as loading, when its traffic never stops. */
+const longestLoadMs = 10_000;
+/** After a form is sent the page may think before it sends, so the quiet is waited for longer. */
+const quietAfterSendMs = 1500;
+/** The longest that is waited after something that loads no page. */
+const longestActionMs = 3000;
+
 /** A box of a form and what it must hold before the click. */
 interface SubmitBox
 {
   readonly box: Locator;
   readonly value: string;
 }
+
+/** How a box is filled and read back. */
+type BoxKind = "select" | "check" | "text";
 
 function hostOf(address: string): string
 {
@@ -76,8 +94,12 @@ function hostOf(address: string): string
 
 /**
  * One person's Chromium: a process and a profile folder of its own, launched for the session and gone when it ends. It
- * signs in with the program's own code, then lets the agent read, follow, type, choose and send a form of one page. A
- * page is only ever followed on the hosts the sign-in passed through. This is the only file that names the engine for
+ * signs in with the program's own code, when the site has a sign-in, and then lets the agent read, go to an address,
+ * follow, search, type, choose and send a form of one page.
+ *
+ * Once a page has loaded, nothing in it can send: a request that is not a GET or a HEAD is cut until the next page or an
+ * approved `submit`. The page itself stays in the site, which is the domain of its address and of where that led, and
+ * goes to a host of the sign-in only when the site sends it there. This is the only file that names the engine for
  * sessions.
  */
 class ChromiumBrowserSession implements IBrowserSession
@@ -86,12 +108,25 @@ class ChromiumBrowserSession implements IBrowserSession
   private page: Page | null = null;
   private folder: string | null = null;
   private closed = false;
-  /** The hosts of the site: filled while the sign-in goes through its redirects, then fixed. */
-  private readonly hosts = new Set<string>();
-  private collecting = true;
+  /** The domains of the site: that of its address and that of the page where the start ended. */
+  private readonly site = new Set<string>();
+  /** The hosts that the sign-in passed through. */
+  private readonly signInHosts = new Set<string>();
+  private hasSignIn = false;
+  /** The start: the site is still being reached and signed in to. */
+  private starting = true;
   private leftTheSite = false;
   /** The page itself tried to go to an address that is not public, by redirect or by script. */
   private wentInside = false;
+  /** A page is loading, or an approved form is being sent: only then may the page send. */
+  private maySend = false;
+  /** Something of the site tried to send after the page had loaded, during the action in progress. */
+  private blockedSend = false;
+  /** Which load is the last one, and its end. */
+  private loads = 0;
+  private loaded: Promise<void> = Promise.resolve();
+  private readonly traffic = new Set<Request>();
+  private lastTraffic = 0;
   private lastRef = 0;
 
   public constructor(private readonly options: ChromiumSessionOptions)
@@ -141,43 +176,136 @@ class ChromiumBrowserSession implements IBrowserSession
     const browser = context.browser();
     if (browser === null) throw new SessionFailure("SITE_ERROR", "The browser could not be guarded");
     await guardRequests(browser, (address) => this.allowRequest(address));
+    // The service starts through tsx, which wraps every named function in a helper of its own. The functions that read a
+    // page run inside the page, where that helper does not exist.
+    await context.addInitScript({ content: "globalThis.__name = (value) => value;" });
     await context.routeWebSocket(/.*/u, (socket) => void socket.close());
     await context.route("**/*", (route: Route) => this.route(route));
     const page = await context.newPage();
     page.on("popup", (popup) => void popup.close().catch(() => undefined));
     page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
     page.on("download", (download) => void download.cancel().catch(() => undefined));
+    page.on("request", (request) =>
+    {
+      this.traffic.add(request);
+      this.lastTraffic = Date.now();
+    });
+    const ended = (request: Request): void =>
+    {
+      this.traffic.delete(request);
+      this.lastTraffic = Date.now();
+    };
+    page.on("requestfinished", ended);
     page.on("requestfailed", (request) =>
     {
-      if (
-        request.isNavigationRequest() && !this.allowRequest(request.url())
-        && request.frame() === page.mainFrame()
-      )
-      {
-        this.wentInside = true;
-      }
+      if (this.isOfPage(request) && !this.allowRequest(request.url())) this.wentInside = true;
+      ended(request);
+    });
+    // What the page before was still asking for does not hold the new one.
+    page.on("framenavigated", (frame) =>
+    {
+      if (frame === page.mainFrame()) this.traffic.clear();
     });
     this.page = page;
     return page;
   }
 
-  /** Every request of the page: public addresses only, and for the page itself only the hosts of the site. */
+  private isOfSite(address: string): boolean
+  {
+    return this.allowRequest(address) && this.site.has(siteOf(address));
+  }
+
+  /** Whether a request is for the page itself, and not for something in it or for a window it opened. */
+  private isOfPage(request: Request): boolean
+  {
+    if (!request.isNavigationRequest()) return false;
+    try
+    {
+      return request.frame() === this.page?.mainFrame();
+    }
+    catch
+    {
+      // A window that is only opening has no frame yet, and it is closed.
+      return false;
+    }
+  }
+
+  /** Every request of the page: public addresses only, no sending once it loaded, and the page itself only in the site. */
   private route(route: Route): Promise<void>
   {
     const request: Request = route.request();
     const address = request.url();
     if (!this.allowRequest(address)) return route.abort();
-    if (request.isNavigationRequest() && request.frame() === this.page?.mainFrame())
+    const isPage = this.isOfPage(request);
+    const reads = ["GET", "HEAD", "OPTIONS"].includes(request.method());
+    if (!reads && !this.starting && !this.maySend)
     {
-      const host = hostOf(address);
-      if (this.collecting) this.hosts.add(host);
-      else if (!this.hosts.has(host))
+      // The counters that sites keep of their visitors are cut too, and say nothing about the page.
+      if (this.isOfSite(address) && request.resourceType() !== "ping") this.blockedSend = true;
+      return route.abort();
+    }
+    if (isPage)
+    {
+      if (this.starting) this.signInHosts.add(hostOf(address));
+      else if (!this.isOfSite(address) && !this.signInHosts.has(hostOf(address)))
       {
         this.leftTheSite = true;
         return route.abort();
       }
+      if (!this.maySend) this.beginLoad();
     }
     return unneededResources.has(request.resourceType()) ? route.abort() : route.continue();
+  }
+
+  /** What the page tried until now, to leave the site or to send, does not count for what comes next. */
+  private forgetTries(): void
+  {
+    this.leftTheSite = false;
+    this.wentInside = false;
+    this.blockedSend = false;
+  }
+
+  /** From now the page may send, until it has loaded. */
+  private beginLoad(quiet = quietMs, longest = longestLoadMs): void
+  {
+    this.maySend = true;
+    this.loads += 1;
+    const load = this.loads;
+    this.loaded = this.quiet(quiet, longest).then(() =>
+    {
+      if (load === this.loads) this.maySend = false;
+    });
+  }
+
+  /** Waits until the page asks for nothing for a while, or the longest time passes. */
+  private async quiet(quiet: number, longest: number): Promise<void>
+  {
+    const until = Date.now() + longest;
+    this.lastTraffic = Date.now();
+    while (!this.closed && Date.now() < until)
+    {
+      if (this.traffic.size === 0 && Date.now() - this.lastTraffic >= quiet) return;
+      await delay(50);
+    }
+  }
+
+  /** Goes to an address, as whoever clicks a link of the page `from`. */
+  private async goTo(page: Page, address: string, from?: string): Promise<void>
+  {
+    this.beginLoad();
+    const answer = await page.goto(address, {
+      waitUntil: "load",
+      timeout: this.options.navigationMs,
+      ...(from === undefined ? {} : { referer: from }),
+    }).catch((error: unknown) =>
+    {
+      if (!this.wentInside) throw error;
+      throw new SessionFailure("OFF_SITE", "The site leads to an address that is not public", { cause: error });
+    });
+    if (answer !== null && !this.allowRequest(answer.url()))
+    {
+      throw new SessionFailure("OFF_SITE", "The site leads to an address that is not public");
+    }
   }
 
   private current(): Page
@@ -186,21 +314,21 @@ class ChromiumBrowserSession implements IBrowserSession
     return this.page;
   }
 
-  /** A short wait for the page to draw itself: it loaded, the network went quiet, scripts had a moment. */
+  /** Waits for the page to draw itself, and for a load that began meanwhile. */
   private async settle(page: Page): Promise<void>
   {
     await page.waitForLoadState("load", { timeout: this.options.navigationMs }).catch(() => undefined);
-    await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => undefined);
-    await page.waitForTimeout(300);
+    await this.quiet(quietMs, longestActionMs);
+    await this.loaded;
   }
 
-  private async snapshot(page: Page): Promise<string>
+  private async snapshot(page: Page): Promise<PageSnapshot>
   {
     this.lastRef = 0;
     const drawn = await snapshotPage(page, this.options.maxPageChars);
     if (drawn === null) throw new SessionFailure("TOO_LARGE", "The page is too large to be read");
     this.lastRef = drawn.refs;
-    return drawn.text;
+    return drawn;
   }
 
   private async pressSubmit(field: Locator): Promise<void>
@@ -212,34 +340,41 @@ class ChromiumBrowserSession implements IBrowserSession
     else await field.press("Enter");
   }
 
-  public async signIn(credentials: SignInCredentials, signal: AbortSignal): Promise<string>
+  public async start(site: SiteStart, signal: AbortSignal): Promise<string>
   {
     signal.addEventListener("abort", () => void this.close(), { once: true });
-    if (!this.allowStart(credentials.siteUrl))
+    if (!this.allowStart(site.siteUrl))
     {
       throw new SessionFailure("OFF_SITE", "The address is not public");
     }
     try
     {
-      this.hosts.add(hostOf(credentials.siteUrl));
+      this.hasSignIn = site.signIn !== null;
       const page = await this.launch();
-      await page.goto(credentials.siteUrl, { waitUntil: "load", timeout: this.options.navigationMs });
+      await this.goTo(page, site.siteUrl);
       await this.settle(page);
-      await this.fillSignIn(page, credentials);
-      this.collecting = false;
-      return await this.snapshot(page);
+      if (site.signIn !== null) await this.fillSignIn(page, site.signIn);
+      if (!this.allowRequest(page.url()))
+      {
+        throw new SessionFailure("OFF_SITE", "The site leads to an address that is not public");
+      }
+      // A registered address may lead to another domain, such as an old name of the site.
+      this.site.add(siteOf(site.siteUrl)).add(siteOf(page.url()));
+      if (site.signIn === null) this.signInHosts.clear();
+      this.starting = false;
+      return (await this.snapshot(page)).text;
     }
     catch (error)
     {
       if (error instanceof SessionFailure) throw error;
-      if (this.wentInside)
-      {
-        throw new SessionFailure("OFF_SITE", "The site leads to an address that is not public", {
-          cause: error,
-        });
-      }
       throw new SessionFailure("SITE_ERROR", "The site could not be reached", { cause: error });
     }
+  }
+
+  private async sendSignIn(field: Locator): Promise<void>
+  {
+    this.beginLoad(quietAfterSendMs, this.options.navigationMs);
+    await this.pressSubmit(field);
   }
 
   private async fillSignIn(page: Page, credentials: SignInCredentials): Promise<void>
@@ -251,7 +386,7 @@ class ChromiumBrowserSession implements IBrowserSession
       // A sign-in in two steps: the name first, and the password on the next page.
       if (await userBox().count() === 0) throw new SessionFailure("NO_SIGN_IN_FORM", "No sign-in form");
       await userBox().fill(credentials.username);
-      await this.pressSubmit(userBox());
+      await this.sendSignIn(userBox());
       await this.settle(page);
       if (await passwordBox().count() === 0) throw new SessionFailure("NO_SIGN_IN_FORM", "No sign-in form");
     }
@@ -260,14 +395,14 @@ class ChromiumBrowserSession implements IBrowserSession
       await userBox().fill(credentials.username);
     }
     await passwordBox().fill(credentials.password);
-    await this.pressSubmit(passwordBox());
+    await this.sendSignIn(passwordBox());
     await this.settle(page);
     const codeBox = page.locator(codeFieldSelector).locator("visible=true").first();
     if (await codeBox.count() > 0)
     {
       if (credentials.code === undefined) throw new SessionFailure("CODE_NEEDED", "The site asks for a code");
       await codeBox.fill(credentials.code);
-      await this.pressSubmit(codeBox);
+      await this.sendSignIn(codeBox);
       await this.settle(page);
       if (await page.locator(codeFieldSelector).locator("visible=true").count() > 0)
       {
@@ -299,15 +434,24 @@ class ChromiumBrowserSession implements IBrowserSession
     return found.first();
   }
 
-  /** The page after an action: signed out when the site shows its password box again, off the site when it was sent away. */
-  private async after(page: Page): Promise<string>
+  /**
+   * The page after an action: signed out when a site with a sign-in shows its password box again, off the site when it was
+   * sent away, and blocked when something in it tried to send. A `read` gives the page also after a blocked send.
+   */
+  private async after(page: Page, isRead = false): Promise<PageSnapshot>
   {
+    // The places of the page before are not places of this one, also when this one is refused.
+    this.lastRef = 0;
     await this.settle(page);
     if (this.leftTheSite) throw new SessionFailure("OFF_SITE", "The page leads away from the site");
-    if (await page.locator("input[type=\"password\"]:visible").count() > 0)
+    const isInSite = this.isOfSite(page.url());
+    const asksToSignIn = await page.locator("input[type=\"password\"]:visible").count() > 0;
+    if (this.hasSignIn && (asksToSignIn || (!isInSite && this.signInHosts.has(hostOf(page.url())))))
     {
       throw new SessionFailure("SIGNED_OUT", "The site asks to sign in again");
     }
+    if (!isInSite) throw new SessionFailure("OFF_SITE", "The page leads away from the site");
+    if (this.blockedSend && !isRead) throw new SessionFailure("BLOCKED_SEND", "The page tried to send");
     return this.snapshot(page);
   }
 
@@ -315,42 +459,94 @@ class ChromiumBrowserSession implements IBrowserSession
   {
     signal.addEventListener("abort", () => void this.close(), { once: true });
     const page = this.current();
-    this.leftTheSite = false;
+    this.forgetTries();
     try
     {
-      if (action.action === "submit") return await this.submit(page, action.fields, action.button.ref);
-      if (action.action === "read") return { page: await this.after(page), sent: false };
-      if (action.action === "back")
+      if (action.action === "submit") return await this.submit(page, action);
+      if (action.action === "read")
       {
+        const { text, plain } = await this.after(page, true);
+        return { page: text, sent: false, content: { address: page.url(), text: plain } };
+      }
+      if (action.action === "form")
+      {
+        const form = await readForm(await this.existing(page, action.button.ref));
+        return { page: (await this.after(page, true)).text, sent: false, form };
+      }
+      if (action.action === "open") await this.openAddress(page, action.url);
+      else if (action.action === "back")
+      {
+        this.beginLoad();
         await page.goBack({ waitUntil: "load", timeout: this.options.navigationMs });
-        return { page: await this.after(page), sent: false };
       }
-      const target = await this.existing(page, action.ref);
-      if (action.action === "follow")
-      {
-        const href = await target.getAttribute("href");
-        if (href === null) throw new SessionFailure("UNKNOWN_REF", "That place is not a link");
-        if (!this.hosts.has(hostOf(new URL(href, page.url()).href)))
-        {
-          throw new SessionFailure("OFF_SITE", "The link leads away from the site");
-        }
-        await target.click({ timeout: this.options.navigationMs });
-      }
-      else if (action.action === "type")
-      {
-        await target.fill(action.text, { timeout: this.options.navigationMs });
-      }
+      else if (action.action === "search") await this.search(page, action.fields);
       else
       {
-        await this.choose(target, action.option);
+        const target = await this.existing(page, action.ref);
+        if (action.action === "follow") await this.follow(page, target);
+        else if (action.action === "type")
+        {
+          await target.fill(action.text, { timeout: this.options.navigationMs });
+        }
+        else await this.choose(target, action.option);
       }
-      return { page: await this.after(page), sent: false };
+      return { page: (await this.after(page)).text, sent: false };
     }
     catch (error)
     {
-      if (error instanceof SessionFailure || error instanceof NotSentError) throw error;
+      if (
+        error instanceof SessionFailure || error instanceof NotSentError
+        || error instanceof MayHaveBeenSentError
+      ) throw error;
       throw new SessionFailure("SITE_ERROR", "The page did not answer", { cause: error });
     }
+  }
+
+  private async openAddress(page: Page, address: string): Promise<void>
+  {
+    if (!URL.canParse(address) || !this.allowStart(address) || !this.isOfSite(address))
+    {
+      throw new SessionFailure("OFF_SITE", "The address is not of the site");
+    }
+    await this.goTo(page, address);
+  }
+
+  /** Goes where a link leads, without a click: a script on the link never runs. */
+  private async follow(page: Page, link: Locator): Promise<void>
+  {
+    const address = await link.evaluate((element: Element): string | null =>
+      element instanceof HTMLAnchorElement ? element.href : null
+    );
+    if (address === null) throw new SessionFailure("UNKNOWN_REF", "That place is not a link");
+    if (!this.isOfSite(address)) throw new SessionFailure("OFF_SITE", "The link leads away from the site");
+    await this.goTo(page, address, page.url());
+  }
+
+  /**
+   * Fills the boxes of a search and asks. A form that sends by POST is refused before anything is written, and what a
+   * script would send instead is cut as at any other time.
+   */
+  private async search(page: Page, fields: readonly SubmitField[]): Promise<void>
+  {
+    const boxes: SubmitBox[] = [];
+    for (const field of fields)
+    {
+      const box = await this.existing(page, field.ref);
+      const reads = await box.evaluate((element: Element): boolean =>
+        (element instanceof HTMLInputElement || element instanceof HTMLSelectElement
+          || element instanceof HTMLTextAreaElement)
+        && element.form?.getAttribute("method")?.toLowerCase() !== "post"
+      );
+      if (!reads) throw new SessionFailure("NOT_A_SEARCH", "The form is not a search");
+      boxes.push({ box, value: field.value });
+    }
+    for (const box of boxes)
+    {
+      await this.write(box);
+      await this.check(box);
+    }
+    const last = boxes.at(-1);
+    if (last !== undefined) await this.pressSubmit(last.box);
   }
 
   private async choose(target: Locator, option: string): Promise<void>
@@ -362,44 +558,59 @@ class ChromiumBrowserSession implements IBrowserSession
   }
 
   /**
-   * Fills the boxes, reads them back, and clicks once. Everything that can refuse happens before the click, and nothing
-   * after the click is told as not sent.
+   * Fills the boxes, reads them back, compares the form with the approved one, and clicks once. Everything that can refuse
+   * happens before the click, while the page still cannot send, and nothing after the click is told as not sent.
    */
-  private async submit(page: Page, fields: readonly SubmitField[], buttonRef: number): Promise<ActionResult>
+  private async submit(page: Page, action: SubmitAction): Promise<ActionResult>
   {
-    const button = this.locate(page, buttonRef);
-    if (buttonRef > this.lastRef || await button.count() === 0) throw new NotSentError("MISSING_BUTTON");
+    const place = action.button.ref;
+    const button = this.locate(page, place).first();
+    if (place > this.lastRef || await button.count() === 0) throw new NotSentError("MISSING_BUTTON");
     const boxes: SubmitBox[] = [];
-    for (const field of fields)
+    for (const field of action.fields)
     {
       const box = this.locate(page, field.ref);
       if (field.ref > this.lastRef || await box.count() === 0) throw new NotSentError("MISSING_FIELD");
       boxes.push({ box: box.first(), value: field.value });
     }
-    const href = await button.first().getAttribute("href");
-    if (href !== null && !this.hosts.has(hostOf(new URL(href, page.url()).href)))
-    {
-      throw new SessionFailure("OFF_SITE", "The button leads away from the site");
-    }
-    for (const { box, value } of boxes)
-    {
-      try
-      {
-        await this.fillAndCheck(box, value);
-      }
-      catch (error)
-      {
-        if (error instanceof NotSentError) throw error;
-        throw new NotSentError("MISMATCH");
-      }
-    }
-    // From here the form may be taken by the site whatever happens next.
+    let form;
     try
     {
-      await button.first().click({ timeout: this.options.navigationMs });
+      for (const box of boxes) await this.write(box);
+      // Many pages answer a box only when it is left. It is left now, and not by the click, so that what the page does then
+      // is seen before anything is sent.
+      await page.evaluate(() =>
+      {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await this.quiet(quietMs, longestActionMs);
+      for (const box of boxes) await this.check(box);
+      // A page may take the button away while its boxes are filled.
+      if (await button.count() === 0) throw new NotSentError("MISSING_BUTTON");
+      form = await readForm(button);
+    }
+    catch (error)
+    {
+      if (error instanceof NotSentError) throw error;
+      throw new NotSentError("MISMATCH");
+    }
+    if (!isSameForm(form, action.form)) throw new NotSentError("MISMATCH");
+    if (!this.isOfSite(form.target))
+    {
+      throw new SessionFailure("OFF_SITE", "The form is sent away from the site");
+    }
+    // From here the form may be taken by the site whatever happens next.
+    this.forgetTries();
+    this.beginLoad(quietAfterSendMs, this.options.navigationMs);
+    try
+    {
+      await button.click({ timeout: this.options.navigationMs });
       await this.settle(page);
-      if (this.leftTheSite) throw new MayHaveBeenSentError();
-      return { page: await this.snapshot(page), sent: true };
+      if (this.leftTheSite || this.blockedSend || !this.isOfSite(page.url()))
+      {
+        throw new MayHaveBeenSentError();
+      }
+      return { page: (await this.snapshot(page)).text, sent: true, form };
     }
     catch (error)
     {
@@ -408,37 +619,41 @@ class ChromiumBrowserSession implements IBrowserSession
     }
   }
 
-  private async fillAndCheck(box: Locator, value: string): Promise<void>
+  private kindOf(box: Locator): Promise<BoxKind>
   {
-    const kind = await box.evaluate((element: Element): string =>
+    return box.evaluate((element: Element): BoxKind =>
     {
       if (element instanceof HTMLSelectElement) return "select";
-      if (element instanceof HTMLInputElement && (element.type === "checkbox" || element.type === "radio"))
-      {
-        return "check";
-      }
-      return "text";
+      const isCheck = element instanceof HTMLInputElement && ["checkbox", "radio"].includes(element.type);
+      return isCheck ? "check" : "text";
     });
+  }
+
+  private async write({ box, value }: SubmitBox): Promise<void>
+  {
+    const kind = await this.kindOf(box);
+    if (kind === "select") await this.choose(box, value);
+    else if (kind === "check") await box.setChecked(value === "true", { timeout: 3000 });
+    else await box.fill(value, { timeout: 3000 });
+  }
+
+  /** Refuses when a box does not hold what was written in it. */
+  private async check({ box, value }: SubmitBox): Promise<void>
+  {
+    const kind = await this.kindOf(box);
+    let isHeld: boolean;
     if (kind === "select")
     {
-      await this.choose(box, value);
       const selected = await box.evaluate((element: Element): string[] =>
         element instanceof HTMLSelectElement
           ? [...element.selectedOptions].flatMap((option) => [option.label, option.value])
           : []
       );
-      if (!selected.includes(value)) throw new NotSentError("MISMATCH");
+      isHeld = selected.includes(value);
     }
-    else if (kind === "check")
-    {
-      await box.setChecked(value === "true", { timeout: 3000 });
-      if (await box.isChecked() !== (value === "true")) throw new NotSentError("MISMATCH");
-    }
-    else
-    {
-      await box.fill(value, { timeout: 3000 });
-      if (await box.inputValue() !== value) throw new NotSentError("MISMATCH");
-    }
+    else if (kind === "check") isHeld = await box.isChecked() === (value === "true");
+    else isHeld = await box.inputValue() === value;
+    if (!isHeld) throw new NotSentError("MISMATCH");
   }
 
   public async close(): Promise<void>

@@ -4,6 +4,8 @@ import type { Page } from "playwright-core";
 export interface PageSnapshot
 {
   readonly text: string;
+  /** The same page without the numbers and without what is in the boxes: it changes only when the page says something else. */
+  readonly plain: string;
   /** The last number given; the numbers belong to this page only. */
   readonly refs: number;
 }
@@ -12,6 +14,7 @@ export interface PageSnapshot
 interface DrawnSnapshot
 {
   readonly text: string;
+  readonly plain: string;
   readonly refs: number;
   readonly tooLarge: boolean;
 }
@@ -29,14 +32,19 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
     for (const old of document.querySelectorAll("[data-jx-ref]")) old.removeAttribute("data-jx-ref");
     const skipped = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "SVG", "CANVAS", "IFRAME"]);
     const parts: string[] = [];
+    const plainParts: string[] = [];
     let count = 0;
     let length = 0;
     let tooLarge = false;
-    const push = (piece: string): void =>
+    const push = (piece: string, plain = piece): void =>
     {
       length += piece.length;
       if (length > limit) tooLarge = true;
-      else parts.push(piece);
+      else
+      {
+        parts.push(piece);
+        plainParts.push(plain);
+      }
     };
     const clean = (value: string | null | undefined, max = 80): string =>
       (value ?? "").replace(/\s+/gu, " ").trim().slice(0, max);
@@ -76,6 +84,12 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
       if (style.display === "none" || style.visibility === "hidden") return false;
       return element.getClientRects().length > 0 || element.tagName === "OPTION";
     };
+    // A link that goes nowhere by itself, only by a script on its click, is words of the page and not a place.
+    const isNavigable = (link: HTMLAnchorElement): boolean =>
+    {
+      const href = link.getAttribute("href")?.trim() ?? "";
+      return href !== "" && href !== "#" && /^https?:$/u.test(link.protocol);
+    };
     const mark = (element: Element): number =>
     {
       count += 1;
@@ -92,33 +106,38 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
         return;
       }
       if (!(node instanceof HTMLElement) || skipped.has(node.tagName.toUpperCase()) || !shown(node)) return;
-      if (node instanceof HTMLAnchorElement && node.hasAttribute("href"))
+      if (node instanceof HTMLAnchorElement && isNavigable(node))
       {
         const target = new URL(node.href, location.href);
-        push(`[${String(mark(node))} link "${labelOf(node)}" -> ${target.host}${target.pathname}] `);
+        const label = labelOf(node);
+        push(
+          `[${String(mark(node))} link "${label}" -> ${target.host}${target.pathname}${target.search}] `,
+          `${label} `,
+        );
         return;
       }
       if (node instanceof HTMLInputElement)
       {
         if (node.type === "hidden") return;
         const number = mark(node);
-        if (node.type === "password") push(`[${String(number)} password box "${labelOf(node)}"] `);
+        if (node.type === "password") push(`[${String(number)} password box "${labelOf(node)}"] `, "");
         else if (node.type === "checkbox" || node.type === "radio")
         {
           push(
             `[${String(number)} ${node.type} "${labelOf(node)}" ${node.checked ? "checked" : "unchecked"}] `,
+            "",
           );
         }
         else if (node.type === "submit" || node.type === "button" || node.type === "image")
         {
-          push(`[${String(number)} button "${labelOf(node)}"] `);
+          push(`[${String(number)} button "${labelOf(node)}"] `, "");
         }
-        else push(`[${String(number)} box "${labelOf(node)}" = "${clean(node.value)}"] `);
+        else push(`[${String(number)} box "${labelOf(node)}" = "${clean(node.value)}"] `, "");
         return;
       }
       if (node instanceof HTMLTextAreaElement)
       {
-        push(`[${String(mark(node))} box "${labelOf(node)}" = "${clean(node.value)}"] `);
+        push(`[${String(mark(node))} box "${labelOf(node)}" = "${clean(node.value)}"] `, "");
         return;
       }
       if (node instanceof HTMLSelectElement)
@@ -129,12 +148,13 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
           `[${String(mark(node))} choice "${labelOf(node)}" options: ${options.join(" | ")}; chosen: ${
             chosen.join(" | ")
           }] `,
+          "",
         );
         return;
       }
       if (node instanceof HTMLButtonElement || node.getAttribute("role") === "button")
       {
-        push(`[${String(mark(node))} button "${labelOf(node)}"] `);
+        push(`[${String(mark(node))} button "${labelOf(node)}"] `, "");
         return;
       }
       const display = getComputedStyle(node).display;
@@ -143,10 +163,12 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
       for (const child of node.childNodes) walk(child, depth + 1);
       if (breaks) push("\n");
     };
-    push(`Page: ${clean(document.title, 200)} (${location.host}${location.pathname})\n`);
+    const title = clean(document.title, 200);
+    push(`Page: ${title} (${location.host}${location.pathname})\n`, `${title}\n`);
     walk(document.body, 0);
-    const text = parts.join("").replace(/[ \t]+\n/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
-    return { text, refs: count, tooLarge };
+    const joined = (pieces: readonly string[]): string =>
+      pieces.join("").replace(/[ \t]+\n/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
+    return { text: joined(parts), plain: joined(plainParts), refs: count, tooLarge };
   }, maxChars);
-  return drawn.tooLarge ? null : { text: drawn.text, refs: drawn.refs };
+  return drawn.tooLarge ? null : { text: drawn.text, plain: drawn.plain, refs: drawn.refs };
 }

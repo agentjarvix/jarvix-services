@@ -14,7 +14,7 @@ import {
   NotSentError,
   type SessionAction,
   SessionFailure,
-  type SignInCredentials,
+  type SiteStart,
 } from "../src/domain/browser-session.ts";
 import { isOpenableAddress } from "../src/domain/services/request-address.ts";
 import { MemoryBrowserLine, ownerOf, podOf } from "./memory-browser-line.ts";
@@ -23,14 +23,16 @@ import { MemoryBrowserLine, ownerOf, podOf } from "./memory-browser-line.ts";
 class FakeSession implements IBrowserSession
 {
   public closed = 0;
-  public signIn_: (credentials: SignInCredentials) => Promise<string> = (credentials) =>
-    Promise.resolve(`Welcome ${credentials.username}, your password ${credentials.password} is hidden`);
+  public signIn_: (site: SiteStart) => Promise<string> = ({ signIn }) =>
+    Promise.resolve(
+      `Welcome ${signIn?.username ?? "visitor"}, your password ${signIn?.password ?? ""} is hidden`,
+    );
   public act_: (action: SessionAction) => Promise<ActionResult> = () =>
     Promise.resolve({ page: "page", sent: false });
 
-  public signIn(credentials: SignInCredentials): Promise<string>
+  public start(site: SiteStart): Promise<string>
   {
-    return this.signIn_(credentials);
+    return this.signIn_(site);
   }
 
   public act(action: SessionAction): Promise<ActionResult>
@@ -63,6 +65,7 @@ interface SetupSettings
 {
   readonly actionMs?: number;
   readonly waitMs?: number;
+  readonly maxPages?: number;
 }
 
 function setup(places = 2, settings: SetupSettings = {})
@@ -81,6 +84,7 @@ function setup(places = 2, settings: SetupSettings = {})
       idleMs: 60_000,
       actionMs: settings.actionMs ?? 5000,
       waitMs: settings.waitMs ?? 20,
+      maxPages: settings.maxPages ?? 50,
     },
     log: (line) => lines.push(line),
     now: () => moment,
@@ -100,22 +104,21 @@ function setup(places = 2, settings: SetupSettings = {})
 }
 
 const never = new AbortController().signal;
-const person = {
+const person: SiteStart = {
   siteUrl: "https://system.example.com/login",
-  username: "ana",
-  password: "s3cret-pass",
-  code: "482913",
+  signIn: { username: "ana", password: "s3cret-pass", code: "482913" },
 };
+const form = { origin: "https://system.example.com", path: "/a", target: "/a", button: "send", fields: [] };
 
 /** Waits for a place and signs in, as the Runtime does; what refused, or the first page. */
 async function open(
   sessions: BrowserSessions,
-  credentials: SignInCredentials = person,
+  site: SiteStart = person,
 ): Promise<SessionSignedIn | SessionRefused>
 {
   const opened = await sessions.open(ownerOf("runtime"), {}, never);
   if (opened.status === "REFUSED") return opened;
-  return sessions.signIn("runtime", opened.sessionId, credentials, never);
+  return sessions.signIn("runtime", opened.sessionId, site, never);
 }
 
 describe("The sessions of a pod", () =>
@@ -209,6 +212,51 @@ describe("The sessions of a pod", () =>
     await open(sessions);
     const done = await sessions.act("runtime", "session-1", { action: "read" }, never);
     expect(done).toEqual({ status: "DONE", page: "You typed [hidden] and [hidden]", sent: false });
+  });
+
+  it("opens a site that has no sign-in, and gives what a page says to keep and what a form is, without the secrets", async () =>
+  {
+    const { sessions, engine } = setup(2);
+    const visit = await open(sessions, { siteUrl: "https://city.example.com/", signIn: null });
+    expect(visit).toEqual({ status: "SIGNED_IN", page: "Welcome visitor, your password  is hidden" });
+    engine.prepare = (session) =>
+    {
+      const content = { address: "https://system.example.com/a?p=s3cret-pass", text: "It is s3cret-pass" };
+      session.act_ = (action) =>
+        Promise.resolve({
+          page: "page",
+          sent: false,
+          ...(action.action === "read" ? { content } : { form }),
+        });
+    };
+    await open(sessions);
+    expect(await sessions.act("runtime", "session-2", { action: "read" }, never)).toMatchObject({
+      content: { address: "https://system.example.com/a?p=[hidden]", text: "It is [hidden]" },
+    });
+    expect(await sessions.act("runtime", "session-2", { action: "form", button: { ref: 1 } }, never))
+      .toMatchObject({
+        form,
+      });
+  });
+
+  it("opens only so many pages, and still reads and ends the one it is in", async () =>
+  {
+    const { sessions } = setup(2, { maxPages: 3 });
+    await open(sessions);
+    const url = "https://system.example.com/a";
+    expect(await sessions.act("runtime", "session-1", { action: "open", url }, never)).toMatchObject({
+      status: "DONE",
+    });
+    expect(await sessions.act("runtime", "session-1", { action: "follow", ref: 1 }, never)).toMatchObject({
+      status: "DONE",
+    });
+    expect(await sessions.act("runtime", "session-1", { action: "open", url }, never)).toEqual({
+      status: "REFUSED",
+      code: "PAGE_LIMIT",
+    });
+    expect(await sessions.act("runtime", "session-1", { action: "read" }, never)).toMatchObject({
+      status: "DONE",
+    });
   });
 
   it("refuses a site that is not a public address, with no browser, and gives its place back", async () =>
@@ -346,7 +394,12 @@ describe("The sessions of a pod", () =>
   it("tells a form that was not sent with its reason, and one that may have been sent without one", async () =>
   {
     const { sessions, engine } = setup();
-    const submit: SessionAction = { action: "submit", fields: [{ ref: 1, value: "a" }], button: { ref: 2 } };
+    const submit: SessionAction = {
+      action: "submit",
+      fields: [{ ref: 1, value: "a" }],
+      button: { ref: 2 },
+      form,
+    };
     engine.prepare = (session) =>
     {
       session.act_ = () => Promise.reject(new NotSentError("MISMATCH"));
@@ -374,7 +427,7 @@ describe("The sessions of a pod", () =>
       session.act_ = () => new Promise<ActionResult>(() => undefined);
     };
     await open(sessions);
-    const submit: SessionAction = { action: "submit", fields: [], button: { ref: 1 } };
+    const submit: SessionAction = { action: "submit", fields: [], button: { ref: 1 }, form };
     expect(await sessions.act("runtime", "session-1", submit, never)).toEqual({
       status: "REFUSED",
       code: "MAY_HAVE_BEEN_SENT",
