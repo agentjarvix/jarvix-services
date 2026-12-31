@@ -30,6 +30,9 @@ The rules that all the services share, such as access and tenants, are in
   - An assigned Reminder that insists repeats in private, only to its assignee.
   - A Person can ask to change the place, in both directions. With no assignee, only who created the
     Reminder can ask for it in private.
+    - "Manda no meu privado" changes only where the alerts arrive. The Reminder stays on the Group's list, and
+      "manda no grupo" brings them back.
+    - A Reminder that a Person has in private goes to a Group's list only when that Person asks.
   - When Jarvix can't write in the Group, the assignee gets one private line that says so.
     With no assignee, who created the Reminder gets it.
 - **Tasks heard in a Group.** Decided on 2026-12-31. It replaces noting them in
