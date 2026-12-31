@@ -63,6 +63,13 @@ export interface ReminderAlert {
   tenantId: Generated<string>;
 }
 
+export interface ReminderGroupMember {
+  applicationId: Generated<string>;
+  groupId: string;
+  personId: string;
+  tenantId: Generated<string>;
+}
+
 export interface ReminderList {
   applicationId: Generated<string>;
   createdAt: Generated<Timestamp>;
@@ -82,7 +89,16 @@ export interface ReminderNotice {
   deliveredAt: Timestamp | null;
   id: string;
   nextAttemptAt: Timestamp | null;
+  offeredMessageIds: Generated<string[]>;
   tenantId: Generated<string>;
+}
+
+export interface ReminderPersonZone {
+  applicationId: Generated<string>;
+  personId: string;
+  tenantId: Generated<string>;
+  timeZone: string;
+  updatedAt: Generated<Timestamp>;
 }
 
 export interface ReminderTalkAlert {
@@ -125,8 +141,10 @@ export interface Routine {
 export interface DB {
   reminder: Reminder;
   reminderAlert: ReminderAlert;
+  reminderGroupMember: ReminderGroupMember;
   reminderList: ReminderList;
   reminderNotice: ReminderNotice;
+  reminderPersonZone: ReminderPersonZone;
   reminderTalkAlert: ReminderTalkAlert;
   routine: Routine;
 }
