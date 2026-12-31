@@ -8,6 +8,8 @@ export interface PageSnapshot
   readonly plain: string;
   /** The last number given; the numbers belong to this page only. */
   readonly refs: number;
+  /** The label of each number, in order: the first is of number 1. */
+  readonly labels: readonly string[];
 }
 
 /** What the page gives back from inside the browser, before the size is judged. */
@@ -16,6 +18,7 @@ interface DrawnSnapshot
   readonly text: string;
   readonly plain: string;
   readonly refs: number;
+  readonly labels: readonly string[];
   readonly tooLarge: boolean;
 }
 
@@ -33,6 +36,7 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
     const skipped = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "SVG", "CANVAS", "IFRAME"]);
     const parts: string[] = [];
     const plainParts: string[] = [];
+    const labels: string[] = [];
     let count = 0;
     let length = 0;
     let tooLarge = false;
@@ -69,7 +73,8 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
         element.getAttribute("title"),
         element.getAttribute("name"),
         element.innerText,
-        element instanceof HTMLInputElement ? element.value : "",
+        // What was typed in a password box is never its label.
+        element instanceof HTMLInputElement && element.type !== "password" ? element.value : "",
       ];
       for (const candidate of candidates)
       {
@@ -90,9 +95,10 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
       const href = link.getAttribute("href")?.trim() ?? "";
       return href !== "" && href !== "#" && /^https?:$/u.test(link.protocol);
     };
-    const mark = (element: Element): number =>
+    const mark = (element: HTMLElement): number =>
     {
       count += 1;
+      labels.push(labelOf(element));
       element.setAttribute("data-jx-ref", String(count));
       return count;
     };
@@ -168,7 +174,9 @@ export async function snapshotPage(page: Page, maxChars: number): Promise<PageSn
     walk(document.body, 0);
     const joined = (pieces: readonly string[]): string =>
       pieces.join("").replace(/[ \t]+\n/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
-    return { text: joined(parts), plain: joined(plainParts), refs: count, tooLarge };
+    return { text: joined(parts), plain: joined(plainParts), refs: count, labels, tooLarge };
   }, maxChars);
-  return drawn.tooLarge ? null : { text: drawn.text, plain: drawn.plain, refs: drawn.refs };
+  return drawn.tooLarge
+    ? null
+    : { text: drawn.text, plain: drawn.plain, refs: drawn.refs, labels: drawn.labels };
 }

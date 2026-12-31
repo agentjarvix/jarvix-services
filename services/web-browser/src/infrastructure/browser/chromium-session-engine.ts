@@ -13,6 +13,7 @@ import {
 } from "playwright-core";
 import {
   type ActionResult,
+  type FormAction,
   type IBrowserSession,
   type ISessionEngine,
   MayHaveBeenSentError,
@@ -85,6 +86,13 @@ interface SubmitBox
   readonly value: string;
 }
 
+/** Where a page is: which load it is of, and its address. */
+interface PageMoment
+{
+  readonly loads: number;
+  readonly address: string;
+}
+
 /** How a box is filled and read back. */
 type BoxKind = "select" | "check" | "text";
 
@@ -138,6 +146,8 @@ class ChromiumBrowserSession implements IBrowserSession
   private maySend = false;
   /** Something of the site tried to send after the page had loaded, during the action in progress. */
   private blockedSend = false;
+  /** What was cut was the page itself being sent, as a form is, and not something in it. */
+  private cutPage = false;
   /** Which load is the last one, and its end. */
   private loads = 0;
   private loaded: Promise<void> = Promise.resolve();
@@ -258,6 +268,7 @@ class ChromiumBrowserSession implements IBrowserSession
     {
       // The counters that sites keep of their visitors are cut too, and say nothing about the page.
       if (this.isOfSite(address) && request.resourceType() !== "ping") this.blockedSend = true;
+      if (isPage) this.cutPage = true;
       return route.abort();
     }
     if (isPage)
@@ -279,6 +290,7 @@ class ChromiumBrowserSession implements IBrowserSession
     this.leftTheSite = false;
     this.wentInside = false;
     this.blockedSend = false;
+    this.cutPage = false;
   }
 
   /** From now the page may send, until it has loaded. */
@@ -494,8 +506,7 @@ class ChromiumBrowserSession implements IBrowserSession
       }
       if (action.action === "form")
       {
-        const form = await readForm(await this.existing(page, action.button.ref));
-        return { page: (await this.after(page, true)).text, sent: false, form };
+        return await this.describe(page, action);
       }
       let answer: Response | null = null;
       if (action.action === "open") answer = await this.openAddress(page, action.url);
@@ -584,6 +595,85 @@ class ChromiumBrowserSession implements IBrowserSession
     if (byValue.length === 0) throw new SessionFailure("UNKNOWN_REF", "No such choice");
   }
 
+  private boxesOf(page: Page, fields: readonly SubmitField[]): Promise<readonly SubmitBox[]>
+  {
+    return Promise.all(fields.map(async (field) =>
+    {
+      const box = this.locate(page, field.ref);
+      if (field.ref > this.lastRef || await box.count() === 0) throw new NotSentError("MISSING_FIELD");
+      return { box: box.first(), value: field.value };
+    }));
+  }
+
+  private momentOf(page: Page): PageMoment
+  {
+    return { loads: this.loads, address: page.url() };
+  }
+
+  /** Whether the page has changed its address or its document since then. */
+  private hasMoved(page: Page, before: PageMoment): boolean
+  {
+    return this.loads !== before.loads || page.url() !== before.address;
+  }
+
+  /**
+   * Writes the boxes, lets the page answer, and refuses when one does not hold what was written. A page that sends itself
+   * when a box changes is refused too: by POST it was cut and nothing went out, and otherwise something may have gone.
+   */
+  private async fill(page: Page, boxes: readonly SubmitBox[]): Promise<void>
+  {
+    const before = this.momentOf(page);
+    let failure: unknown = null;
+    try
+    {
+      for (const box of boxes) await this.write(box);
+      // Many pages answer a box only when it is left. It is left now, and not by the click, so that what the page does
+      // then is seen before anything is sent.
+      await page.evaluate(() =>
+      {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await this.quiet(quietMs, longestActionMs);
+      for (const box of boxes) await this.check(box);
+    }
+    catch (error)
+    {
+      failure = error;
+      await this.quiet(quietMs, longestActionMs);
+    }
+    // Chromium leaves the page when its own sending is cut, and shows an error in its place: that is not a page it went to.
+    if (this.cutPage && this.loads === before.loads)
+    {
+      throw new SessionFailure("BLOCKED_SEND", "Filling the form made the page send itself");
+    }
+    if (this.hasMoved(page, before))
+    {
+      throw new SessionFailure("NAVIGATED", "Filling the form made the page move on");
+    }
+    if (failure !== null) throw failure instanceof NotSentError ? failure : new NotSentError("MISMATCH");
+  }
+
+  /** The form of a button once its boxes are filled, read after the page got its new numbers, so that all of it is of one page. */
+  private async describe(page: Page, action: FormAction): Promise<ActionResult>
+  {
+    const place = await this.existing(page, action.button.ref);
+    const button = await place.elementHandle({ timeout: 3000 });
+    const boxes = await this.boxesOf(page, action.fields ?? []);
+    const before = this.momentOf(page);
+    if (boxes.length > 0) await this.fill(page, boxes);
+    const { text, labels } = await this.after(page, true);
+    if (boxes.length > 0 && this.hasMoved(page, before))
+    {
+      throw new SessionFailure("NAVIGATED", "Filling the form made the page move on");
+    }
+    const { form, details } = await readForm(button, labels);
+    if (details === null)
+    {
+      throw new SessionFailure("UNKNOWN_REF", "A part of the form has no number in the page");
+    }
+    return { page: text, sent: false, form, details };
+  }
+
   /**
    * Fills the boxes, reads them back, compares the form with the approved one, and clicks once. Everything that can refuse
    * happens before the click, while the page still cannot send, and nothing after the click is told as not sent.
@@ -593,32 +683,23 @@ class ChromiumBrowserSession implements IBrowserSession
     const place = action.button.ref;
     const button = this.locate(page, place).first();
     if (place > this.lastRef || await button.count() === 0) throw new NotSentError("MISSING_BUTTON");
-    const boxes: SubmitBox[] = [];
-    for (const field of action.fields)
-    {
-      const box = this.locate(page, field.ref);
-      if (field.ref > this.lastRef || await box.count() === 0) throw new NotSentError("MISSING_FIELD");
-      boxes.push({ box: box.first(), value: field.value });
-    }
+    const boxes = await this.boxesOf(page, action.fields);
     let form;
     try
     {
-      for (const box of boxes) await this.write(box);
-      // Many pages answer a box only when it is left. It is left now, and not by the click, so that what the page does then
-      // is seen before anything is sent.
-      await page.evaluate(() =>
-      {
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      });
-      await this.quiet(quietMs, longestActionMs);
-      for (const box of boxes) await this.check(box);
+      await this.fill(page, boxes);
       // A page may take the button away while its boxes are filled.
       if (await button.count() === 0) throw new NotSentError("MISSING_BUTTON");
-      form = await readForm(button);
+      form = (await readForm(await button.elementHandle({ timeout: 3000 }), [])).form;
     }
     catch (error)
     {
-      if (error instanceof NotSentError) throw error;
+      // The page went on by itself with what was written in it.
+      if (error instanceof SessionFailure && error.code === "NAVIGATED")
+      {
+        throw new MayHaveBeenSentError({ cause: error });
+      }
+      if (error instanceof NotSentError || error instanceof SessionFailure) throw error;
       throw new NotSentError("MISMATCH");
     }
     if (!isSameForm(form, action.form)) throw new NotSentError("MISMATCH");

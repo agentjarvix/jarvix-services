@@ -19,6 +19,43 @@ export interface FormDescriptor
   readonly fields: readonly FormField[];
 }
 
+/** `OTHER` is a box that one value cannot describe: a file, a choice of several options, or one of two that read the same. */
+export type FormBoxKind = "TEXT" | "CHOICE" | "CHECK" | "RADIO" | "PASSWORD" | "OTHER";
+
+/** A box that a person sees in a form, with what is in it now. */
+export interface FormBox
+{
+  /** Its number in the page given with it. */
+  readonly ref: number;
+  /** As in the descriptor. */
+  readonly name: string;
+  /** As in the text of the page. */
+  readonly label: string;
+  readonly kind: FormBoxKind;
+  /** Whether a person can change it. */
+  readonly editable: boolean;
+  /** What `submit` takes to leave it as it is, for a choice the words of the option; `PASSWORD` and `OTHER` have none. */
+  readonly value?: string;
+}
+
+/** What a form holds, for a person to approve and for whoever sends it to compare with. Never logged. */
+export interface FormDetails
+{
+  /** The number of the button in the page given with it. */
+  readonly buttonRef: number;
+  /** In the order of the page: the descriptor alone does not tell two boxes that changed places. */
+  readonly boxes: readonly FormBox[];
+  /** Where the form is sent, whole. */
+  readonly targetAddress: string;
+  /**
+   * SHA-256 of the visible words around the form, up to the next form: in a list, the row and so which item it is of. What
+   * is in the boxes is not in it.
+   */
+  readonly regionDigest: string;
+  /** The names of the boxes that nobody sees, in order. Their values, such as a token, may change at each load. */
+  readonly hiddenNames: readonly string[];
+}
+
 /** A form as the page has it, before its addresses are made into templates. */
 export interface DrawnForm
 {

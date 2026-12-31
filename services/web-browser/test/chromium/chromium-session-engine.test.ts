@@ -13,8 +13,9 @@ import {
   SessionFailure,
   type SignInCredentials,
   type SiteStart,
+  type SubmitField,
 } from "../../src/domain/browser-session.ts";
-import type { FormDescriptor } from "../../src/domain/services/form-descriptor.ts";
+import type { FormBox, FormDescriptor, FormDetails } from "../../src/domain/services/form-descriptor.ts";
 import { ChromiumSessionEngine } from "../../src/infrastructure/browser/chromium-session-engine.ts";
 
 /** A made-up system on this machine, reachable under three names, each of them a different host to the engine. */
@@ -196,6 +197,47 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
       `<form method="post" action="/form"><input name="subject" type="text" onchange="if (!this.form.cpf) this.insertAdjacentHTML('afterend', '<input name=cpf type=text>')"><button type="submit">Send</button></form>`,
     );
   }
+  else if (path === "/ask")
+  {
+    // The order of the two names and the token change from one load to the next, as `swapped` and `token` say.
+    const names = ["Buyer", "Seller"].map((name) =>
+      `<label>${name}<input name="${name.toLowerCase()}"></label>`
+    );
+    if (url.searchParams.has("swapped")) names.reverse();
+    html(
+      response,
+      `<h1>Transfer</h1><form method="post" action="/form?item=123456"><input type="hidden" name="token" value="${
+        String(Math.random())
+      }">${
+        names.join("")
+      }<label>Number<input name="number" value="77" readonly></label><label>City<input name="city" value="Rio" disabled></label><label><input type="radio" name="way" value="post" checked>Post</label><label><input type="radio" name="way" value="desk">Desk</label><label><input type="checkbox" name="copy">Copy</label><label>Kind<select name="kind"><option value="a">Alpha</option><option value="b">Beta</option></select></label><label>Note<textarea name="note" oninput="document.getElementById('left').textContent = this.value.length + ' of 200'"></textarea></label><span id="left">0 of 200</span><input name="extra" style="display:none"><button type="submit">Send</button></form>`,
+    );
+  }
+  else if (path === "/on-change")
+  {
+    html(
+      response,
+      `<form method="${
+        url.searchParams.get("method") ?? "get"
+      }" action="/form-by-itself"><label>Area<input name="area" onchange="this.form.submit()"></label><button type="submit">Send</button></form>`,
+    );
+  }
+  else if (path === "/form-by-itself") html(response, "<h1>Taken</h1>");
+  else if (path === "/upload")
+  {
+    html(
+      response,
+      `<form method="post" action="/form"><label>Paper<input name="paper" type="file"></label><label>Days<select name="days" multiple><option selected>Mon</option><option selected>Tue</option></select></label><label>Desk<select name="desk"><option value="1">Main</option><option value="2" selected>Main</option></select></label><input name="key" type="password" value="typed-before"><button type="submit">Send</button></form>`,
+    );
+  }
+  else if (path === "/rows")
+  {
+    const row = (item: string): string =>
+      `<tr><td>${item}</td><td><form method="post" action="/form"><input type="hidden" name="id" value="${
+        String(Math.random())
+      }"><button type="submit">Cancel</button></form></td></tr>`;
+    html(response, `<table><tbody>${row("Permit 10")}${row("Permit 11")}</tbody></table>`);
+  }
   else if (path === "/plain") html(response, "<p>Nothing to sign in to</p>");
   else if (path === "/links")
   {
@@ -341,6 +383,32 @@ async function formOf(session: IBrowserSession, ref: number): Promise<FormDescri
   const { form } = await session.act({ action: "form", button: { ref } }, never);
   if (form === undefined) throw new Error("No form was described");
   return form;
+}
+
+/** What the form of a button holds, and the page that its numbers belong to. */
+interface Described
+{
+  readonly page: string;
+  readonly form: FormDescriptor;
+  readonly details: FormDetails;
+}
+
+async function detailsOf(
+  session: IBrowserSession,
+  ref: number,
+  fields?: readonly SubmitField[],
+): Promise<Described>
+{
+  const { page, form, details } = await session.act({ action: "form", button: { ref }, fields }, never);
+  if (form === undefined || details === undefined) throw new Error("No form was described");
+  return { page, form, details };
+}
+
+function boxOf(details: FormDetails, label: string): FormBox
+{
+  const found = details.boxes.find((box) => box.label === label);
+  if (found === undefined) throw new Error(`No box "${label}"`);
+  return found;
 }
 
 /** How many times the made-up system was sent something at a path. */
@@ -776,6 +844,174 @@ describe("What a page may send", () =>
         form,
       }, never)).rejects.toMatchObject({ reason: "MISMATCH" });
       expect(posts.length).toBe(before);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+});
+
+describe("What a person approves of a form", () =>
+{
+  it("lists its boxes in order with what is in them, and tells two that changed places", async () =>
+  {
+    const { session, page } = await visited("/ask");
+    try
+    {
+      const first = await detailsOf(session, refOf(page, "button", "Send"));
+      expect(
+        first.details.boxes.map((
+          { name, label, kind, editable, value },
+        ) => [name, label, kind, editable, value]),
+      )
+        .toEqual([
+          ["buyer", "Buyer", "TEXT", true, ""],
+          ["seller", "Seller", "TEXT", true, ""],
+          ["number", "Number", "TEXT", false, "77"],
+          ["city", "City", "TEXT", false, "Rio"],
+          ["way", "Post", "RADIO", true, "true"],
+          ["way", "Desk", "RADIO", true, "false"],
+          ["copy", "Copy", "CHECK", true, "false"],
+          ["kind", "Kind", "CHOICE", true, "Alpha"],
+          ["note", "Note", "TEXT", true, ""],
+        ]);
+      expect(first.details.targetAddress).toBe(own("/form?item=123456"));
+      expect(first.form.target).toBe(own("/form?item=*"));
+      expect(boxOf(first.details, "Seller").ref).toBe(refOf(first.page, "box", "Seller"));
+      const { page: next } = await session.act({ action: "open", url: own("/ask?swapped=") }, never);
+      const swapped = await detailsOf(session, refOf(next, "button", "Send"));
+      expect(swapped.form.fields).toEqual(first.form.fields);
+      expect(swapped.details.boxes.slice(0, 2).map(({ name }) => name)).toEqual(["seller", "buyer"]);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("is the same at each load when only a token changes, and once filled it is sent as it was described", async () =>
+  {
+    const { session, page } = await visited("/ask");
+    try
+    {
+      const before = postsTo("/form");
+      const filled = async (text: string): Promise<Described> =>
+      {
+        const empty = await detailsOf(session, refOf(text, "button", "Send"));
+        return detailsOf(session, empty.details.buttonRef, [
+          { ref: boxOf(empty.details, "Buyer").ref, value: "Ana" },
+          { ref: boxOf(empty.details, "Desk").ref, value: "true" },
+          { ref: boxOf(empty.details, "Copy").ref, value: "true" },
+          { ref: boxOf(empty.details, "Kind").ref, value: "Beta" },
+          { ref: boxOf(empty.details, "Note").ref, value: "hello" },
+        ]);
+      };
+      const empty = await detailsOf(session, refOf(page, "button", "Send"));
+      const approved = await filled(empty.page);
+      expect(approved.details.boxes.map(({ value }) => value))
+        .toEqual(["Ana", "", "77", "Rio", "false", "true", "true", "Beta", "hello"]);
+      expect(approved.details.hiddenNames).toEqual(["token", "extra"]);
+      expect(approved.details.regionDigest).toMatch(/^[0-9a-f]{64}$/u);
+      // The page counts what was typed, in words that a person sees.
+      expect(approved.details.regionDigest).not.toBe(empty.details.regionDigest);
+      const { page: next } = await session.act({ action: "open", url: own("/ask") }, never);
+      const again = await filled(next);
+      expect(again.details).toEqual(approved.details);
+      expect(postsTo("/form")).toBe(before);
+      const fields = again.details.boxes
+        .filter((box) => box.editable && !(box.kind === "RADIO" && box.value === "false"))
+        .map(({ ref, value }) => ({ ref, value: value ?? "" }));
+      const sent = await session.act({
+        action: "submit",
+        fields,
+        button: { ref: again.details.buttonRef },
+        form: approved.form,
+      }, never);
+      expect(sent.sent).toBe(true);
+      expect(postsTo("/form")).toBe(before + 1);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("gives a file, a choice of several, one that reads as another and a password with no value", async () =>
+  {
+    const { session, page } = await visited("/upload");
+    try
+    {
+      const { details, page: text } = await detailsOf(session, refOf(page, "button", "Send"));
+      expect(details.boxes.map((box) => [box.name, box.kind, "value" in box])).toEqual([
+        ["paper", "OTHER", false],
+        ["days", "OTHER", false],
+        ["desk", "OTHER", false],
+        ["key", "PASSWORD", false],
+      ]);
+      expect(JSON.stringify(details) + text).not.toContain("typed-before");
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("tells the same form in two rows by the words of each row", async () =>
+  {
+    const { session, page } = await visited("/rows");
+    try
+    {
+      const first = refOf(page, "button", "Cancel");
+      const one = await detailsOf(session, first);
+      const other = await detailsOf(session, first + 1);
+      const oneAgain = await detailsOf(session, first);
+      expect(other.form).toEqual(one.form);
+      expect(other.details.regionDigest).not.toBe(one.details.regionDigest);
+      expect(oneAgain.details).toEqual(one.details);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it.each(
+    [
+      ["get", "form", { code: "NAVIGATED" }],
+      ["get", "submit", { name: "MayHaveBeenSentError" }],
+      ["post", "form", { code: "BLOCKED_SEND" }],
+      ["post", "submit", { code: "BLOCKED_SEND" }],
+    ] as const,
+  )("refuses a page that sends itself by %s as a box changes, on a %s", async (method, action, refusal) =>
+  {
+    const { session, page } = await visited(`/on-change?method=${method}`);
+    try
+    {
+      const button = { ref: refOf(page, "button", "Send") };
+      const fields = [{ ref: refOf(page, "box", "Area"), value: "North" }];
+      const { form } = await detailsOf(session, button.ref);
+      await expect(
+        session.act(action === "form" ? { action, button, fields } : { action, button, fields, form }, never),
+      )
+        .rejects.toMatchObject(refusal);
+      expect(postsTo("/form-by-itself")).toBe(0);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("does not describe a form with a box that does not keep what is written in it", async () =>
+  {
+    const { session, page } = await visited("/form");
+    try
+    {
+      const fields = [{ ref: refOf(page, "box", "Shout"), value: "quiet" }];
+      await expect(detailsOf(session, refOf(page, "button", "Send"), fields)).rejects.toMatchObject({
+        reason: "MISMATCH",
+      });
     }
     finally
     {

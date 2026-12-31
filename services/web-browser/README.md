@@ -54,9 +54,19 @@ Plain JSON over HTTP, for a client that is trusted, with `x-jarvix-platform` and
 - **Only `submit` sends.** Once a page has loaded, every request of it that is not a GET or a HEAD is cut, and the action
   answers `BLOCKED_SEND`. While it loads, its own scripts may use any method, because many systems load their data so. A
   badly built system may still change something through a plain link: whoever uses this never follows a link that acts.
-- **What is approved is what is sent.** `form` says what the form of a button is, without any value: origin, path,
-  target, button and boxes. `submit` carries it back, and when the page has another one just before the click it answers
+- **What is approved is what is sent.** In `form`, the answer says what the form of a button is, without any value: origin,
+  path, target, button and boxes. `submit` carries it back, and when the page has another one just before the click it answers
   `NOT_SENT` with `MISMATCH`.
+- `form` also gives what the person approves. With `fields` it fills the boxes first, and still sends nothing. All its
+  numbers are those of the `page` in the same answer:
+  - `buttonRef`, and `boxes` in the order of the page: `{ref, name, label, kind, editable, value?}`. `kind` is `TEXT`,
+    `CHOICE`, given by the words of its option, `CHECK`, `RADIO`, `PASSWORD` or `OTHER`; the last two have no value, and neither has a box that holds a
+    secret of the sign-in.
+  - `targetAddress`, whole; `regionDigest`, the SHA-256 of the visible words around the form, up to the next form; and
+    `hiddenNames`, the names of the boxes that nobody sees.
+- When filling the boxes makes the page move on, because it sends itself on a change, `form` answers `NAVIGATED` and
+  `submit` answers `MAY_HAVE_BEEN_SENT`. When what it tried was a POST, it was cut, nothing went out, and both answer
+  `BLOCKED_SEND`.
 - **A session stays in its site:** the domain of its address, by the public list of domain endings, and of where that
   address led.
 - `read` also gives `content`, the page to keep: its address, and its text without the numbers and the values of boxes.

@@ -276,6 +276,39 @@ describe("The calls of the sessions", () =>
     expect(sessions.count).toBe(0);
   });
 
+  it("takes the boxes to fill with a form, and gives what it holds beside the page", async () =>
+  {
+    const sessionId = await openSession();
+    const normal = FakeSession.nextAction;
+    const details = {
+      buttonRef: 2,
+      boxes: [{
+        ref: 1,
+        name: "subject",
+        label: "Subject",
+        kind: "TEXT",
+        editable: true,
+        value: "x",
+      }] as const,
+      targetAddress: "https://city.example.com/ask/7",
+      regionDigest: "ab",
+      hiddenNames: ["token"],
+    };
+    let asked: unknown = null;
+    FakeSession.nextAction = (action) =>
+    {
+      asked = action;
+      return Promise.resolve({ page: "Ask", sent: false, details });
+    };
+    const action = { action: "form", button: { ref: 2 }, fields: [{ ref: 1, value: "x" }] };
+    const described = await call("POST", `/sessions/${sessionId}/actions`, action);
+    expect(described.status).toBe(200);
+    expect(await described.json()).toEqual({ page: "Ask", ...details });
+    expect(asked).toEqual(action);
+    FakeSession.nextAction = normal;
+    await call("DELETE", `/sessions/${sessionId}`);
+  });
+
   it("tells the status that the site answered with, beside the page", async () =>
   {
     const sessionId = await openSession();

@@ -58,7 +58,7 @@ const ActionBodySchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("open"), url: AddressSchema }),
   z.strictObject({ action: z.literal("follow"), ref: RefSchema }),
   z.strictObject({ action: z.literal("search"), fields: FieldsSchema.min(1) }),
-  z.strictObject({ action: z.literal("form"), button: ButtonSchema }),
+  z.strictObject({ action: z.literal("form"), button: ButtonSchema, fields: FieldsSchema.optional() }),
   z.strictObject({ action: z.literal("type"), ref: RefSchema, text: z.string().max(10000) }),
   z.strictObject({ action: z.literal("choose"), ref: RefSchema, option: z.string().min(1).max(500) }),
   z.strictObject({ action: z.literal("back") }),
@@ -85,6 +85,7 @@ const statusOf: Readonly<Record<SessionRefusalCode, number>> = {
   SIGNED_OUT: 422,
   OFF_SITE: 422,
   BLOCKED_SEND: 422,
+  NAVIGATED: 422,
   NOT_A_SEARCH: 422,
   PAGE_LIMIT: 422,
   NOT_SENT: 422,
@@ -240,9 +241,10 @@ export async function answerSessionCall(
       refuse(response, done);
       return;
     }
-    const { status: _status, sent, httpStatus, ...body } = done;
+    const { status: _status, sent, httpStatus, details, ...body } = done;
     send(response, 200, {
       ...body,
+      ...details,
       ...(httpStatus === undefined ? {} : { status: httpStatus }),
       ...(sent ? { sent } : {}),
     });

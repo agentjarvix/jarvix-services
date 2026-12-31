@@ -239,6 +239,31 @@ describe("The sessions of a pod", () =>
       });
   });
 
+  it("gives what a form holds without the secrets of the sign-in, and a box that holds one with no value", async () =>
+  {
+    const { engine, sessions } = setup(2);
+    const box = { ref: 1, name: "a", label: "A", kind: "TEXT", editable: true } as const;
+    const details = {
+      buttonRef: 3,
+      boxes: [{ ...box, value: "permit" }, { ...box, ref: 2, value: "it is s3cret-pass" }],
+      targetAddress: "https://system.example.com/ask?p=s3cret-pass",
+      regionDigest: "ab",
+      hiddenNames: ["token"],
+    };
+    engine.prepare = (session) =>
+    {
+      session.act_ = () => Promise.resolve({ page: "page", sent: false, details });
+    };
+    await open(sessions);
+    const done = await sessions.act("runtime", "session-1", { action: "form", button: { ref: 3 } }, never);
+    expect(done).toMatchObject({ status: "DONE" });
+    expect("details" in done ? done.details : null).toEqual({
+      ...details,
+      boxes: [{ ...box, value: "permit" }, { ...box, ref: 2, kind: "OTHER" }],
+      targetAddress: "https://system.example.com/ask?p=[hidden]",
+    });
+  });
+
   it("opens only so many pages, and still reads and ends the one it is in", async () =>
   {
     const { sessions } = setup(2, { maxPages: 3 });

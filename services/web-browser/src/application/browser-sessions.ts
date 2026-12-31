@@ -11,7 +11,7 @@ import {
   type SiteStart,
 } from "../domain/browser-session.ts";
 import type { GivenRequest, MachineUse, PlaceOwner } from "../domain/repositories/i-browser-line.ts";
-import type { FormDescriptor } from "../domain/services/form-descriptor.ts";
+import type { FormBox, FormDescriptor, FormDetails } from "../domain/services/form-descriptor.ts";
 import type { PlacesInLine, SessionHolder } from "./places-in-line.ts";
 
 /** Every code a call about a session can be refused with. */
@@ -61,6 +61,7 @@ export interface SessionActed
   readonly httpStatus?: number;
   readonly content?: PageText;
   readonly form?: FormDescriptor;
+  readonly details?: FormDetails;
 }
 
 /** The most sessions at once that whoever asks gives the tenant and the person; the settings when it says none. */
@@ -136,6 +137,17 @@ export function withoutSecrets(text: string, secrets: readonly string[]): string
     if (secret !== "") result = result.split(secret).join(hidden);
   }
   return result;
+}
+
+/** A box that holds a secret of the sign-in comes with no value, so that the secret is neither shown nor sent changed. */
+function boxWithoutSecrets(box: FormBox, secrets: readonly string[]): FormBox
+{
+  const { value, ...rest } = box;
+  const label = withoutSecrets(box.label, secrets);
+  if (value === undefined) return { ...rest, label };
+  return withoutSecrets(value, secrets) === value
+    ? { ...rest, label, value }
+    : { ...rest, label, kind: "OTHER" };
 }
 
 /** What a refusal that ended the session adds: how long its place was held, when the line could say. */
@@ -359,7 +371,7 @@ export class BrowserSessions implements SessionHolder
             : new SessionFailure("SITE_ERROR", "The site took too long"),
       );
       this.line(caller, "ACTION", result.sent ? "SENT" : "DONE", started);
-      const { content, form, httpStatus } = result;
+      const { content, details, form, httpStatus } = result;
       return {
         status: "DONE",
         page: withoutSecrets(result.page, entry.secrets),
@@ -372,6 +384,13 @@ export class BrowserSessions implements SessionHolder
           },
         }),
         ...(form === undefined ? {} : { form }),
+        ...(details === undefined ? {} : {
+          details: {
+            ...details,
+            boxes: details.boxes.map((box) => boxWithoutSecrets(box, entry.secrets)),
+            targetAddress: withoutSecrets(details.targetAddress, entry.secrets),
+          },
+        }),
       };
     }
     catch (error)

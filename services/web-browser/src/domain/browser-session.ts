@@ -1,4 +1,4 @@
-import type { FormDescriptor } from "./services/form-descriptor.ts";
+import type { FormDescriptor, FormDetails } from "./services/form-descriptor.ts";
 
 /** Why a session could not sign in, read or act. None of them carries the site's own text. */
 export type SessionFailureCode =
@@ -11,6 +11,8 @@ export type SessionFailureCode =
   | "UNKNOWN_REF"
   /** After the page had loaded, something in it tried to send, and it was cut: nothing went out. */
   | "BLOCKED_SEND"
+  /** Filling the boxes made the page go to another address or load again: something may have gone out with it. */
+  | "NAVIGATED"
   /** The boxes are not of a search, which only asks: the form needs `submit`. */
   | "NOT_A_SEARCH"
   | "TOO_LARGE";
@@ -117,11 +119,12 @@ export interface SubmitButton
   readonly ref: number;
 }
 
-/** Says what the form of a button is, for the person to approve; it sends nothing. */
+/** Fills the boxes, when there are any to fill, and says what the form of a button is, for the person to approve; it sends nothing. */
 export interface FormAction
 {
   readonly action: "form";
   readonly button: SubmitButton;
+  readonly fields?: readonly SubmitField[] | undefined;
 }
 
 export interface SubmitAction
@@ -166,6 +169,8 @@ export interface ActionResult
   readonly content?: PageText;
   /** Of a `form` and of a `submit`: the form of the button. */
   readonly form?: FormDescriptor;
+  /** Of a `form`: what the form holds, numbered as in `page`. */
+  readonly details?: FormDetails;
 }
 
 /** One person's browser: its own process and profile, never shared and never reused. */
