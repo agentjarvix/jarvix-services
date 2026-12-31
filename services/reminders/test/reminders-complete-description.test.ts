@@ -44,5 +44,19 @@ it("tells the model to complete in the same turn, also in answer to an alert, an
   const description = await descriptionOf("complete_reminder");
   expect(description).toContain("answers an alert");
   expect(description).toContain("same turn");
-  expect(description).toContain("If you do not have the id, call find_reminders first");
+  expect(description).toContain("if you do not have the id, call find_reminders first");
+});
+
+it("tells the model which Reminder a quoted message is about, by the prefixes of the ids that hold one, and not to ask which", async () =>
+{
+  const description = await descriptionOf("complete_reminder");
+  expect(description).toContain("quotedRequests");
+  for (const kind of ["alert", "insist", "talk", "assigned", "delegation"])
+  {
+    expect(description).toContain(`reminder-${kind}:`);
+  }
+  expect(description).toContain("between the first and the second colon");
+  expect(description).toContain("without asking which");
+  // The id of a daily summary's message is the summary's own.
+  expect(description).toContain("daily summary is not itself what was done");
 });
