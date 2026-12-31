@@ -88,8 +88,10 @@ export class WebBrowserClient
           const scope = this.asking.getStore();
           if (scope !== undefined)
           {
-            headers.set("x-jarvix-application", encodeURIComponent(scope.applicationId));
+            headers.set("x-jarvix-platform", encodeURIComponent(scope.platformId));
             headers.set("x-jarvix-tenant", encodeURIComponent(scope.tenantId));
+            // The reading of a source is of the whole tenant, and names no agent.
+            if (scope.agentId !== undefined) headers.set("x-jarvix-agent", encodeURIComponent(scope.agentId));
           }
           return fetch(input, { ...init, headers });
         },

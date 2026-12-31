@@ -47,7 +47,9 @@ beforeAll(async () =>
   {
     requests += 1;
     const { authorization, ...headers } = request.headers;
-    const caller = `${String(headers["x-jarvix-application"])}/${String(headers["x-jarvix-tenant"])}`;
+    const caller = ["platform", "tenant", "agent"].map((name) => String(headers[`x-jarvix-${name}`])).join(
+      "/",
+    );
     const handler = createMcpHandler(() =>
     {
       const mcp = new McpServer({ name: "web-browser", version: "0" });
@@ -94,7 +96,7 @@ afterAll(async () =>
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-const caller = { applicationId: "app", tenantId: "clínica 1" };
+const caller = { platformId: "app", tenantId: "clínica 1", agentId: "agente 1" };
 
 it("asks for the page as one of a conversation, for the tenant of each search, and gives its words", async () =>
 {
@@ -102,7 +104,7 @@ it("asks for the page as one of a conversation, for the tenant of each search, a
   const drawer = new WebBrowserPageDrawer(url, () => Promise.resolve("token"));
   const pages = await Promise.all([
     drawer.draw(pageAddress, caller, 5900),
-    drawer.draw(pageAddress, { applicationId: "app", tenantId: "2" }, 8000),
+    drawer.draw(pageAddress, { platformId: "app", tenantId: "2", agentId: "agente 1" }, 8000),
   ]);
   expect(pages).toEqual([
     { status: "DRAWN", text: "Lima Open today" },
@@ -110,8 +112,8 @@ it("asks for the page as one of a conversation, for the tenant of each search, a
   ]);
   const page = { address: pageAddress, lane: "CONVERSATION", format: "TEXT", authorization: "Bearer token" };
   expect(asked.toSorted((one, other) => Number(one.seconds) - Number(other.seconds))).toEqual([
-    { ...page, seconds: 5, caller: "app/cl%C3%ADnica%201" },
-    { ...page, seconds: 8, caller: "app/2" },
+    { ...page, seconds: 5, caller: "app/cl%C3%ADnica%201/agente%201" },
+    { ...page, seconds: 8, caller: "app/2/agente%201" },
   ]);
   await drawer.close();
 });

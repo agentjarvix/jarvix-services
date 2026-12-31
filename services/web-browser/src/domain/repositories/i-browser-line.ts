@@ -1,12 +1,14 @@
 /** What a place is for. Each kind has places of its own, so that one never takes the place of another. */
 export type PlaceKind = "CONVERSATION" | "SITE" | "SESSION";
 
-/** Who a place is for: the client that asks, and the application and the tenant it asks for. */
+/** Who a place is for: the client that asks, and the platform and the tenant, a customer of it, that it asks for. */
 export interface PlaceOwner
 {
   readonly clientId: string;
-  readonly applicationId: string;
+  readonly platformId: string;
   readonly tenantId: string;
+  /** The agent it is for; null for what is of the whole tenant, such as a site that all its agents learn from. The places and the turns are of the tenant, so it only says whose person `personId` is. */
+  readonly agentId: string | null;
   /** The person it is for, by the opaque id of whoever asks; none for what is nobody's, such as the reading of a site. */
   readonly personId?: string | undefined;
 }
@@ -46,19 +48,20 @@ export interface MachineUse
   readonly machineSeconds: number | null;
 }
 
-/** A request that had a place and ended, and the tenant its time counts for. */
+/** A request that had a place and ended, and the tenant and the agent its time counts for. */
 export interface FinishedRequest
 {
   readonly id: string;
   readonly tenantId: string;
+  readonly agentId: string | null;
   readonly endedAt: string;
   readonly machineSeconds: number;
 }
 
-/** The requests of an application that ended in a time, from inclusive and to exclusive, after the last one already read. */
+/** The requests of a platform that ended in a time, from inclusive and to exclusive, after the last one already read. */
 export interface UsagePeriod
 {
-  readonly applicationId: string;
+  readonly platformId: string;
   readonly from: Date;
   readonly to: Date;
   readonly after?: string | undefined;

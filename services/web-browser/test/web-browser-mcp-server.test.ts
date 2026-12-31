@@ -81,7 +81,9 @@ afterAll(async () =>
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-async function connect(headers: Readonly<Record<string, string>> = {}): Promise<Client>
+const ofTenant = { "x-jarvix-platform": "app", "x-jarvix-tenant": "tenant%20a" };
+
+async function connect(headers: Readonly<Record<string, string>> = ofTenant): Promise<Client>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
@@ -164,21 +166,44 @@ describe("The door of the Web Browser", () =>
     });
   });
 
-  it("counts a page for the application and the tenant that the caller names, and for the caller itself when it names none", async () =>
+  it("counts a page for the platform, the tenant and the agent that the caller names, and for the whole tenant when it names no agent", async () =>
   {
     const arguments_ = { address: "https://example.test/horarios", lane: "SITE" };
-    for (const headers of [{}, { "x-jarvix-application": "app", "x-jarvix-tenant": "tenant%20a" }])
+    for (const headers of [ofTenant, { ...ofTenant, "x-jarvix-agent": "agent%201" }])
     {
       const client = await connect(headers);
       await client.callTool({ name: "open_page", arguments: arguments_ });
       await client.close();
     }
-    expect(line.requests.slice(-2).map(({ request }) => [request.applicationId, request.tenantId])).toEqual([
-      ["knowledge-base", "knowledge-base"],
-      ["app", "tenant a"],
+    const counted = line.requests.slice(-2).map(({ request }) => [
+      request.platformId,
+      request.tenantId,
+      request.agentId,
     ]);
-    const invalid = { authorization: "Bearer access-of-knowledge-base", "x-jarvix-tenant": "%E0%A4%A" };
-    expect((await post("/mcp", invalid)).status).toBe(400);
+    expect(counted).toEqual([
+      ["app", "tenant a", null],
+      ["app", "tenant a", "agent 1"],
+    ]);
+  });
+
+  it.each([
+    ["a call that names nobody", {}],
+    ["a call that names no customer", { "x-jarvix-platform": "app" }],
+    ["a call that names no platform", { "x-jarvix-tenant": "tenant-a", "x-jarvix-agent": "agent-1" }],
+    ["a header that cannot be read", { ...ofTenant, "x-jarvix-tenant": "%E0%A4%A" }],
+    ["the headers before the platform model, which name no customer", {
+      "x-jarvix-application": "app",
+      "x-jarvix-tenant": "agent-1",
+    }],
+    ["a run that does not say of which agent it is", {
+      "x-jarvix-platform": "app",
+      "x-jarvix-tenant": "tenant-a",
+      "x-jarvix-run": "CONVERSATION",
+    }],
+  ])("refuses %s", async (_what, headers) =>
+  {
+    const refusedCall = await post("/mcp", { authorization: "Bearer access-of-knowledge-base", ...headers });
+    expect(refusedCall.status).toBe(400);
   });
 
   it("carries a page of several MB whole", async () =>

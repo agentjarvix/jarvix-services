@@ -13,12 +13,12 @@ const UsageQuerySchema = z.strictObject({
 });
 
 /**
- * The time of the machine of every request of an application that ended in a period, whichever client asked for it. The
+ * The time of the machine of every request of a platform that ended in a period, whichever client asked for it. The
  * shape is the one every service answers its use in. `next` is there only while there may be more, to send as `after`.
  */
 export async function answerUsage(
   places: PlacesInLine,
-  applicationId: string,
+  platformId: string,
   query: URLSearchParams,
   response: ServerResponse,
 ): Promise<void>
@@ -30,11 +30,12 @@ export async function answerUsage(
     return;
   }
   const { from, to, after } = parsed.data;
-  const period = { applicationId, from: new Date(from), to: new Date(to), after };
+  const period = { platformId, from: new Date(from), to: new Date(to), after };
   const finished = await places.finished(period, usagePageSize);
   const items = finished.map((request) => ({
     requestId: request.id,
     tenantId: request.tenantId,
+    agentId: request.agentId,
     kind: "browser",
     machineSeconds: request.machineSeconds,
     finishedAt: request.endedAt,

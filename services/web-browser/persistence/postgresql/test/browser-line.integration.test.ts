@@ -70,8 +70,9 @@ async function enter(
   await first.enter({
     id,
     clientId: "runtime",
-    applicationId: "app",
+    platformId: "app",
     tenantId,
+    agentId: "agent-1",
     kind,
     tenantMost: 10,
     personMost: 1,
@@ -145,15 +146,25 @@ it("keeps a person at their most waiting, serves the tenant's other people, and 
   expect(named.rows[0]?.count).toBe(0);
 });
 
+it("counts apart the people of two agents of a tenant who have the same id", async () =>
+{
+  const ofMain = await enter("a", "SESSION", { agentId: "main", personId: "1" });
+  const ofMainAgain = await enter("a", "SESSION", { agentId: "main", personId: "1" });
+  const ofSales = await enter("a", "SESSION", { agentId: "sales", personId: "1" });
+  expect([await next(), await next(), await next()]).toEqual([ofMain, ofSales, null]);
+  await first.end(ofMain);
+  expect(await next()).toBe(ofMainAgain);
+});
+
 it("lists what had a place and ended in a period, page by page, and nothing that only waited", async () =>
 {
   const ids = [await enter("a"), await enter("b"), await enter("c")];
   await first.end(await enter("a"));
-  const others = await enter("a", "SESSION", { applicationId: "other" });
+  const others = await enter("a", "SESSION", { platformId: "other" });
   while (await next() !== null);
   for (const id of [...ids, others]) await first.end(id);
   const period = {
-    applicationId: "app",
+    platformId: "app",
     from: new Date(Date.now() - 3_600_000),
     to: new Date(Date.now() + 3_600_000),
   };
@@ -165,13 +176,37 @@ it("lists what had a place and ended in a period, page by page, and nothing that
   expect(await first.finished({ ...period, from: period.to }, 2)).toEqual([]);
 });
 
-it("counts each kind of place apart, and each application's tenant apart from another's with the same id", async () =>
+it("counts each kind of place apart, and each platform's tenant apart from another's with the same id", async () =>
 {
   const session = await enter("a", "SESSION", { tenantMost: 1 });
   const page = await enter("a", "SITE", { tenantMost: 1 });
-  const other = await enter("a", "SESSION", { tenantMost: 1, applicationId: "other" });
+  const other = await enter("a", "SESSION", { tenantMost: 1, platformId: "other" });
   expect(new Set([await next(), await next()])).toEqual(new Set([session, other]));
   expect(await next(first, "SITE")).toBe(page);
+});
+
+it("counts the places of a tenant over all its agents, and never with another tenant's agent of the same id", async () =>
+{
+  const main = await enter("a", "SESSION", { tenantMost: 1, agentId: "main" });
+  const sales = await enter("a", "SESSION", { tenantMost: 1, agentId: "sales" });
+  const ofNoAgent = await enter("a", "SESSION", { tenantMost: 1, agentId: null });
+  const ofAnother = await enter("b", "SESSION", { tenantMost: 1, agentId: "main" });
+  expect([await next(), await next(), await next()]).toEqual([main, ofAnother, null]);
+  await first.end(main);
+  expect([await next(), await next()]).toEqual([sales, null]);
+  await first.end(sales);
+  expect(await next()).toBe(ofNoAgent);
+  await first.end(ofNoAgent);
+  await first.end(ofAnother);
+  const day = 86_400_000;
+  const period = { platformId: "app", from: new Date(Date.now() - day), to: new Date(Date.now() + day) };
+  const ended = await first.finished(period, 10);
+  expect(ended.map((request) => [request.id, request.tenantId, request.agentId])).toEqual([
+    [main, "a", "main"],
+    [sales, "a", "sales"],
+    [ofNoAgent, "a", null],
+    [ofAnother, "b", "main"],
+  ]);
 });
 
 it("gives a page only to the pod that was asked for it, and a session to any pod", async () =>

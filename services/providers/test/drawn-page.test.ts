@@ -11,7 +11,7 @@ import { type PageReadResult, readableHtml } from "../src/infrastructure/web-sea
 import { WebSearch } from "../src/infrastructure/web-search/web-search.ts";
 import { readablePages } from "./support/readable-pages.ts";
 
-const caller = { applicationId: "app", tenantId: "tenant 1" };
+const caller = { platformId: "app", tenantId: "tenant 1", agentId: "agent 1" };
 const limits = { timeoutMs: 20_000, maxBytes: 1024, maxRedirects: 3 };
 const found = { title: "Lima", url: "https://www.lima.example/contact?name=maria", content: "excerpt" };
 

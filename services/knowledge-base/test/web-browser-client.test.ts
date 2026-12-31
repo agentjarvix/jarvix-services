@@ -50,7 +50,9 @@ beforeAll(async () =>
   server = createServer((request, response) =>
   {
     const { authorization, ...headers } = request.headers;
-    const tenant = `${String(headers["x-jarvix-application"])}/${String(headers["x-jarvix-tenant"])}`;
+    const tenant = ["platform", "tenant", "agent"].map((name) => String(headers[`x-jarvix-${name}`])).join(
+      "/",
+    );
     const handler = createMcpHandler(() =>
     {
       const mcp = new McpServer({ name: "web-browser", version: "0" });
@@ -88,7 +90,7 @@ afterAll(async () =>
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-const scope = { applicationId: "app", tenantId: "clínica 1" };
+const scope = { platformId: "app", tenantId: "clínica 1" };
 
 function clientOf(): WebBrowserClient
 {
@@ -140,14 +142,14 @@ describe("The Web Browser client", () =>
     answers.splice(0, answers.length, opened("<html></html>"));
     asked.length = 0;
     const client = clientOf();
-    const other = { applicationId: "app", tenantId: "b" };
+    const other = { platformId: "app", tenantId: "b", agentId: "agente 2" };
     await Promise.all(
       [scope, other, scope].map((of) => client.openPage(of, "https://example.test/page", "SITE")),
     );
     expect(asked.map((call) => call.tenant).toSorted()).toEqual([
-      "app/b",
-      "app/cl%C3%ADnica%201",
-      "app/cl%C3%ADnica%201",
+      "app/b/agente%202",
+      "app/cl%C3%ADnica%201/undefined",
+      "app/cl%C3%ADnica%201/undefined",
     ]);
     await client.close();
   });

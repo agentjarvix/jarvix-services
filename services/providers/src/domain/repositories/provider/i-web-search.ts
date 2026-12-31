@@ -16,8 +16,9 @@ export interface WebPageLimits
 /** For whom a page is read: a service that draws it serves the tenants in turns. */
 export interface WebPageCaller
 {
-  readonly applicationId: string;
+  readonly platformId: string;
   readonly tenantId: string;
+  readonly agentId: string;
 }
 
 /** The text of a page, or why none could be read. */

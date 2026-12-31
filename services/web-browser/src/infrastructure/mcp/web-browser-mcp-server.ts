@@ -3,7 +3,7 @@ import {
   AccessRefused,
   type AccessVerifier,
   CallerHeaderInvalid,
-  readServiceCaller,
+  readPlatformCaller,
 } from "@agentjarvix/sdk/access";
 import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
@@ -96,12 +96,12 @@ function bearer(request: IncomingMessage): string | undefined
   return match?.[1];
 }
 
-/** The application that a call names, or null when it names none that can be read. */
-function applicationNamed(request: IncomingMessage): string | null
+/** The platform that a call names, or null when it names none that can be read. */
+function platformNamed(request: IncomingMessage): string | null
 {
   try
   {
-    return decodeURIComponent(header(request, "x-jarvix-application") ?? "") || null;
+    return decodeURIComponent(header(request, "x-jarvix-platform") ?? "") || null;
   }
   catch
   {
@@ -109,34 +109,49 @@ function applicationNamed(request: IncomingMessage): string | null
   }
 }
 
-/** For whom a call is, or the status that refuses it: 401 for no access or a refused one, 503 when keys are unavailable, 403 for a client that may not open pages, 400 for a header that is not valid. */
-async function ownerOf(
+/** The trusted client that calls, or the status that refuses it: 401 for no access or a refused one, 503 when keys are unavailable, 403 for a client that may not open pages. */
+async function clientOf(
   request: IncomingMessage,
   dependencies: WebBrowserMcpDependencies,
-  mayNameNobody: boolean,
-): Promise<PlaceOwner | number>
+): Promise<Pick<PlaceOwner, "clientId"> | number>
 {
   const access = bearer(request);
   if (access === undefined) return 401;
   try
   {
     const clientId = await dependencies.verify(access);
-    if (!dependencies.trustedClients.has(clientId)) return 403;
-    // Pages of a client that names no tenant yet count as one tenant of its own.
-    if (mayNameNobody && request.headers["x-jarvix-tenant"] === undefined)
-    {
-      return { clientId, applicationId: clientId, tenantId: clientId };
-    }
-    const { applicationId, tenantId, personId } = readServiceCaller(
-      { get: (name) => header(request, name.toLowerCase()) ?? null },
-      { applicationId: clientId, trusted: true },
-    );
-    return { clientId, applicationId, tenantId, personId };
+    return dependencies.trustedClients.has(clientId) ? { clientId } : 403;
   }
   catch (error)
   {
     if (error instanceof AccessRefused) return 401;
     if (error instanceof AccessKeysUnavailable) return 503;
+    throw error;
+  }
+}
+
+/** For whom a call is, or the status that refuses it: those of its client, and 400 for a header that is not valid or a call that does not say whose it is. */
+async function ownerOf(
+  request: IncomingMessage,
+  dependencies: WebBrowserMcpDependencies,
+): Promise<PlaceOwner | number>
+{
+  const client = await clientOf(request, dependencies);
+  if (typeof client === "number") return client;
+  const { clientId } = client;
+  try
+  {
+    const { platformId, tenantId, agentId, personId, run } = readPlatformCaller(
+      { get: (name) => header(request, name.toLowerCase()) ?? null },
+      { platformId: clientId, trusted: true },
+    );
+    // The headers before the platform model name no customer. And only what is of the whole customer names no agent: a
+    // run is always of one.
+    if (tenantId === undefined || (agentId === undefined && run !== undefined)) return 400;
+    return { clientId, platformId, tenantId, agentId: agentId ?? null, personId };
+  }
+  catch (error)
+  {
     if (error instanceof CallerHeaderInvalid) return 400;
     throw error;
   }
@@ -148,7 +163,7 @@ async function answer(
   dependencies: WebBrowserMcpDependencies,
 ): Promise<void>
 {
-  const owner = await ownerOf(request, dependencies, true);
+  const owner = await ownerOf(request, dependencies);
   if (typeof owner === "number")
   {
     response.writeHead(owner).end();
@@ -165,7 +180,7 @@ async function answer(
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
-/** The time of the machine, for a client that is trusted: it is of every tenant of the application that the call names. */
+/** The time of the machine, for a client that is trusted: it is of every tenant of the platform that the call names. */
 async function answerUsageCall(
   request: IncomingMessage,
   response: ServerResponse,
@@ -173,15 +188,14 @@ async function answerUsageCall(
   dependencies: WebBrowserMcpDependencies,
 ): Promise<void>
 {
-  // Without a tenant the owner is the client itself, which here only says that the access is good.
-  const owner = await ownerOf(request, dependencies, true);
-  const application = applicationNamed(request);
-  if (typeof owner === "number" || application === null)
+  const client = await clientOf(request, dependencies);
+  const platform = platformNamed(request);
+  if (typeof client === "number" || platform === null)
   {
-    response.writeHead(typeof owner === "number" ? owner : 400).end();
+    response.writeHead(typeof client === "number" ? client : 400).end();
     return;
   }
-  await answerUsage(dependencies.pages.places, application, query, response);
+  await answerUsage(dependencies.pages.places, platform, query, response);
 }
 
 /** The sessions' calls: the same access as the pages, then the call. */
@@ -193,7 +207,7 @@ async function answerSessions(
   dependencies: WebBrowserMcpDependencies,
 ): Promise<void>
 {
-  const owner = await ownerOf(request, dependencies, false);
+  const owner = await ownerOf(request, dependencies);
   if (typeof owner === "number")
   {
     response.writeHead(owner).end();

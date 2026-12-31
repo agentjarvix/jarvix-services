@@ -28,19 +28,20 @@ for a place, with ids, times and kinds.
 One line for all the pods, in the schema `services_web_browser` (`persistence/postgresql`), decides who gets each place.
 
 - **Turns:** the tenant that was served longest ago goes first. A tenant, or a person of it, at its most waits while
-  others go in. Each kind of place (`CONVERSATION`, `SITE`, `SESSION`) is counted apart.
+  others go in. Each kind of place (`CONVERSATION`, `SITE`, `SESSION`) is counted apart. A tenant is a customer
+  of a platform, and all its agents share its places.
 - **Where:** a page is opened by the pod that was asked for it. A session goes to any pod with a free place.
 - **A pod that dies** is noticed after 30 s without a sign of life: what it held ends at that last sign, and its places
   are free.
 - **The time of the machine** is counted by the database's clock, from when a place is given until it is free.
   `GET /usage?from=&to=` lists it for each request that ended, of the
-  application in `x-jarvix-application`.
+  platform in `x-jarvix-platform`, with its tenant and its agent: null when it was for the whole tenant.
 - When the database cannot be reached nobody gets a place, and whoever asked is told `BUSY`.
 
 ## Sessions
 
-Plain JSON over HTTP, for a client that is trusted, with `x-jarvix-application` and `x-jarvix-tenant`, and
-`x-jarvix-person` when it is for a person. They are on only when `POD_IP` is set.
+Plain JSON over HTTP, for a client that is trusted, with `x-jarvix-platform` and `x-jarvix-tenant`,
+`x-jarvix-agent` unless it is for the whole tenant, and `x-jarvix-person` when it is for a person. They are on only when `POD_IP` is set.
 
 | Call | What it does |
 | --- | --- |

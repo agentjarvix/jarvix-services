@@ -46,8 +46,9 @@ export class WebBrowserPageDrawer implements PageDrawer
         const caller = this.asking.getStore();
         if (caller !== undefined)
         {
-          headers.set("x-jarvix-application", encodeURIComponent(caller.applicationId));
+          headers.set("x-jarvix-platform", encodeURIComponent(caller.platformId));
           headers.set("x-jarvix-tenant", encodeURIComponent(caller.tenantId));
+          headers.set("x-jarvix-agent", encodeURIComponent(caller.agentId));
         }
         return fetch(input, { ...init, headers });
       },

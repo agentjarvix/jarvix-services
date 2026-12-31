@@ -111,13 +111,14 @@ export class MemoryBrowserLine implements IBrowserLine
   public finished(period: UsagePeriod, limit: number): Promise<readonly FinishedRequest[]>
   {
     const ended = this.requests.filter(({ request, state, pod }) =>
-      state === "DONE" && pod !== null && request.applicationId === period.applicationId
+      state === "DONE" && pod !== null && request.platformId === period.platformId
     );
     const start = ended.findIndex(({ request }) => request.id === period.after) + 1;
     return Promise.resolve(
       ended.slice(start, start + limit).map(({ request }) => ({
         id: request.id,
         tenantId: request.tenantId,
+        agentId: request.agentId,
         endedAt: period.from.toISOString(),
         machineSeconds: this.seconds,
       })),
@@ -170,5 +171,5 @@ export function podOf(line: MemoryBrowserLine, settings: PodSettings = {}): Plac
 /** Someone who asks, for a tenant. */
 export function ownerOf(clientId: string, tenantId = "tenant-a"): PlaceOwner
 {
-  return { clientId, applicationId: "app", tenantId };
+  return { clientId, platformId: "app", tenantId, agentId: "agent-1" };
 }

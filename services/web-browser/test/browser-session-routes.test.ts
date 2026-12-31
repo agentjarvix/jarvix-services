@@ -89,8 +89,9 @@ afterAll(async () =>
 });
 
 const forTenant: Readonly<Record<string, string>> = {
-  "x-jarvix-application": "app",
+  "x-jarvix-platform": "app",
   "x-jarvix-tenant": "tenant-a",
+  "x-jarvix-agent": "agent-1",
 };
 
 function call(
@@ -251,22 +252,23 @@ describe("The calls of the sessions", () =>
   {
     const sessionId = await openSession();
     await call("DELETE", `/sessions/${sessionId}`);
-    const application = { "x-jarvix-application": "app" };
+    const platform = { "x-jarvix-platform": "app" };
     const period = "from=2026-12-31T00:00:00Z&to=2027-01-01T00:00:00-03:00";
     const usage = UsageSchema.parse(
-      await (await call("GET", `/usage?${period}`, undefined, "runtime", application)).json(),
+      await (await call("GET", `/usage?${period}`, undefined, "runtime", platform)).json(),
     );
 
     expect(usage.items.at(-1)).toEqual({
       requestId: sessionId,
       tenantId: "tenant-a",
+      agentId: "agent-1",
       kind: "browser",
       machineSeconds: 7,
       finishedAt: "2026-12-31T00:00:00.000Z",
     });
     const after = await call("GET", `/usage?${period}&after=${sessionId}`);
     expect(await after.json()).toEqual({ items: [] });
-    const other = { "x-jarvix-application": "other" };
+    const other = { "x-jarvix-platform": "other" };
     expect(await (await call("GET", `/usage?${period}`, undefined, "runtime", other)).json()).toEqual({
       items: [],
     });

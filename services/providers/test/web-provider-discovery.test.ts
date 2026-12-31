@@ -24,7 +24,7 @@ const request = {
   query: "encanador Foz do Iguaçu",
   cities: ["Foz do Iguaçu", "Santa Terezinha"],
   deadline: Date.now() + 5000,
-  caller: { applicationId: "app", tenantId: "tenant 1" },
+  caller: { platformId: "app", tenantId: "tenant 1", agentId: "agent 1" },
   countryCode: "BR",
 };
 

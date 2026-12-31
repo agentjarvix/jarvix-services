@@ -28,7 +28,7 @@ export interface BrowserLineSettings
 
 interface TenantRow
 {
-  readonly application_id: string;
+  readonly platform_id: string;
   readonly tenant_id: string;
 }
 
@@ -58,6 +58,7 @@ interface FinishedRow
 {
   readonly id: string;
   readonly tenant_id: string;
+  readonly agent_id: string | null;
   readonly ended_at: Date;
   readonly seconds: number;
 }
@@ -71,29 +72,31 @@ const mayBeServed =
   AND request.seen_at > clock_timestamp() - make_interval(secs => $3)
   AND (request.kind = 'SESSION' OR request.asked_pod = $2)`;
 
-/** The tenant of a request has fewer places than its most, and so has its person, when it is for one. */
+/** The tenant of a request has fewer places than its most, and so has its person, when it is for one: a person is of one
+ * agent, and another agent may have someone else by the same id. */
 const belowItsMost = `request.tenant_most > (
   SELECT count(*) FROM browser_request AS held
   WHERE held.state = 'RUNNING' AND held.kind = request.kind
-    AND held.application_id = request.application_id AND held.tenant_id = request.tenant_id)
+    AND held.platform_id = request.platform_id AND held.tenant_id = request.tenant_id)
 AND (request.person_id IS NULL OR request.person_most > (
   SELECT count(*) FROM browser_request AS held
-  WHERE held.state = 'RUNNING' AND held.kind = request.kind AND held.application_id = request.application_id
-    AND held.tenant_id = request.tenant_id AND held.person_id = request.person_id))`;
+  WHERE held.state = 'RUNNING' AND held.kind = request.kind AND held.platform_id = request.platform_id
+    AND held.tenant_id = request.tenant_id AND held.agent_id IS NOT DISTINCT FROM request.agent_id
+    AND held.person_id = request.person_id))`;
 
-const nextTenant = `SELECT turn.application_id, turn.tenant_id FROM browser_tenant_turn AS turn
+const nextTenant = `SELECT turn.platform_id, turn.tenant_id FROM browser_tenant_turn AS turn
 WHERE turn.kind = $1 AND EXISTS (
   SELECT 1 FROM browser_request AS request
-  WHERE request.application_id = turn.application_id AND request.tenant_id = turn.tenant_id
+  WHERE request.platform_id = turn.platform_id AND request.tenant_id = turn.tenant_id
     AND ${mayBeServed} AND ${belowItsMost})
-ORDER BY turn.last_served_at, turn.application_id, turn.tenant_id
+ORDER BY turn.last_served_at, turn.platform_id, turn.tenant_id
 LIMIT 1 FOR UPDATE OF turn SKIP LOCKED`;
 
 const giveToOldest = `UPDATE browser_request
 SET state = 'RUNNING', pod = $2, started_at = clock_timestamp(), seen_at = clock_timestamp()
 WHERE id = (
   SELECT request.id FROM browser_request AS request
-  WHERE request.application_id = $4 AND request.tenant_id = $5 AND ${mayBeServed} AND ${belowItsMost}
+  WHERE request.platform_id = $4 AND request.tenant_id = $5 AND ${mayBeServed} AND ${belowItsMost}
   ORDER BY request.requested_at, request.id
   LIMIT 1 FOR UPDATE OF request SKIP LOCKED)
 RETURNING id, client_id`;
@@ -126,18 +129,19 @@ export class PostgreSqlBrowserLine implements IBrowserLine
   public async enter(request: LineRequest): Promise<void>
   {
     await this.pool.query(
-      `INSERT INTO browser_tenant_turn (application_id, tenant_id, kind) VALUES ($1, $2, $3)
+      `INSERT INTO browser_tenant_turn (platform_id, tenant_id, kind) VALUES ($1, $2, $3)
        ON CONFLICT DO NOTHING`,
-      [request.applicationId, request.tenantId, request.kind],
+      [request.platformId, request.tenantId, request.kind],
     );
     await this.pool.query(
       `INSERT INTO browser_request
-         (id, client_id, application_id, tenant_id, kind, tenant_most, asked_pod, deadline_at, person_id, person_most)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + make_interval(secs => $8), $9, $10)`,
+         (id, client_id, platform_id, tenant_id, kind, tenant_most, asked_pod, deadline_at, person_id, person_most,
+          agent_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + make_interval(secs => $8), $9, $10, $11)`,
       [
         request.id,
         request.clientId,
-        request.applicationId,
+        request.platformId,
         request.tenantId,
         request.kind,
         request.tenantMost,
@@ -145,6 +149,7 @@ export class PostgreSqlBrowserLine implements IBrowserLine
         request.waitMs / 1000,
         request.personId ?? null,
         request.personMost,
+        request.agentId,
       ],
     );
     // The pod that was asked looks for itself; only a session may be served by another one.
@@ -170,7 +175,7 @@ export class PostgreSqlBrowserLine implements IBrowserLine
         // Counted again now that the tenant's turn is held: another pod may have served it since the first count.
         const given = (await client.query<GivenRow>(giveToOldest, [
           ...served,
-          tenant.application_id,
+          tenant.platform_id,
           tenant.tenant_id,
         ])).rows[0];
         if (given === undefined)
@@ -180,8 +185,8 @@ export class PostgreSqlBrowserLine implements IBrowserLine
         }
         await client.query(
           `UPDATE browser_tenant_turn SET last_served_at = clock_timestamp()
-           WHERE kind = $1 AND application_id = $2 AND tenant_id = $3`,
-          [kind, tenant.application_id, tenant.tenant_id],
+           WHERE kind = $1 AND platform_id = $2 AND tenant_id = $3`,
+          [kind, tenant.platform_id, tenant.tenant_id],
         );
         if (kind === "SESSION") await client.query("SELECT pg_notify($1, '')", [channel]);
         await client.query("COMMIT");
@@ -271,17 +276,18 @@ export class PostgreSqlBrowserLine implements IBrowserLine
   public async finished(period: UsagePeriod, limit: number): Promise<readonly FinishedRequest[]>
   {
     const result = await this.pool.query<FinishedRow>(
-      `SELECT id, tenant_id, ended_at, ${secondsHeld} AS seconds FROM browser_request
+      `SELECT id, tenant_id, agent_id, ended_at, ${secondsHeld} AS seconds FROM browser_request
        WHERE state = 'DONE' AND started_at IS NOT NULL AND ended_at >= $1 AND ended_at < $2
-         AND application_id = $5
+         AND platform_id = $5
          AND ($3::uuid IS NULL
            OR (ended_at, id) > (SELECT last.ended_at, last.id FROM browser_request AS last WHERE last.id = $3))
        ORDER BY ended_at, id LIMIT $4`,
-      [period.from, period.to, period.after ?? null, limit, period.applicationId],
+      [period.from, period.to, period.after ?? null, limit, period.platformId],
     );
     return result.rows.map((row) => ({
       id: row.id,
       tenantId: row.tenant_id,
+      agentId: row.agent_id,
       endedAt: row.ended_at.toISOString(),
       machineSeconds: row.seconds,
     }));
