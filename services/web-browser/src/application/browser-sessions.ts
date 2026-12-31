@@ -58,6 +58,7 @@ export interface SessionActed
   readonly status: "DONE";
   readonly page: string;
   readonly sent: boolean;
+  readonly httpStatus?: number;
   readonly content?: PageText;
   readonly form?: FormDescriptor;
 }
@@ -358,11 +359,12 @@ export class BrowserSessions implements SessionHolder
             : new SessionFailure("SITE_ERROR", "The site took too long"),
       );
       this.line(caller, "ACTION", result.sent ? "SENT" : "DONE", started);
-      const { content, form } = result;
+      const { content, form, httpStatus } = result;
       return {
         status: "DONE",
         page: withoutSecrets(result.page, entry.secrets),
         sent: result.sent,
+        ...(httpStatus === undefined ? {} : { httpStatus }),
         ...(content === undefined ? {} : {
           content: {
             address: withoutSecrets(content.address, entry.secrets),

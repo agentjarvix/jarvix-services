@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  type ActionResult,
   type IBrowserSession,
   NotSentError,
   SessionFailure,
@@ -196,6 +197,25 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
     );
   }
   else if (path === "/plain") html(response, "<p>Nothing to sign in to</p>");
+  else if (path === "/links")
+  {
+    html(
+      response,
+      `<a href="/gone">Old notice</a> <a href="#end">End</a> <a href="/moved">Moved</a><p id="end">End</p>`,
+    );
+  }
+  else if (path === "/gone")
+  {
+    response.writeHead(410, { "content-type": "text/html" });
+    response.end("<h1>This notice was taken down</h1>");
+  }
+  else if (path === "/moved") redirect(response, "/gone");
+  else if (path === "/shell")
+  {
+    // A page of a single address that draws itself: the server knows no such page, and the script goes on to another.
+    response.writeHead(404, { "content-type": "text/html" });
+    response.end(`<h1>Notices</h1><script>history.replaceState(null, "", "/notices");</script>`);
+  }
   else
   {
     response.writeHead(404, { "content-type": "text/plain" });
@@ -610,6 +630,33 @@ describe("A site with no sign-in", () =>
         await expect(session.act({ action: "open", url }, never)).rejects.toMatchObject({ code: "OFF_SITE" });
       }
       expect((await session.act({ action: "open", url: own("/portal") }, never)).page).toContain("City hall");
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
+  it("tells the status that the site answered for the address asked, with the page, and nothing when it is of another", async () =>
+  {
+    const { session, page } = await visited("/links");
+    const open = (url: string): Promise<ActionResult> =>
+      session.act({ action: "open", url: own(url) }, never);
+    try
+    {
+      const gone = await session.act({ action: "follow", ref: refOf(page, "link", "Old notice") }, never);
+      expect(gone).toMatchObject({ httpStatus: 410 });
+      expect(gone.page).toContain("This notice was taken down");
+      expect(await open("/missing")).toMatchObject({ httpStatus: 404 });
+      const links = await open("/links");
+      expect(links.httpStatus).toBe(200);
+      // A place of the same document, an address that leads to another, and a page that goes on by itself.
+      const place = await session.act({ action: "follow", ref: refOf(links.page, "link", "End") }, never);
+      for (const other of [place, await open("/moved"), await open("/shell")])
+      {
+        expect(other).not.toHaveProperty("httpStatus");
+      }
+      expect(await session.act({ action: "read" }, never)).not.toHaveProperty("httpStatus");
     }
     finally
     {

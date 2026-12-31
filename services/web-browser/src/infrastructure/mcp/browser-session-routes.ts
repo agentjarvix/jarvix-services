@@ -240,8 +240,12 @@ export async function answerSessionCall(
       refuse(response, done);
       return;
     }
-    const { status: _status, sent, ...body } = done;
-    send(response, 200, sent ? { ...body, sent } : body);
+    const { status: _status, sent, httpStatus, ...body } = done;
+    send(response, 200, {
+      ...body,
+      ...(httpStatus === undefined ? {} : { status: httpStatus }),
+      ...(sent ? { sent } : {}),
+    });
     return;
   }
   if (path.id !== null && path.step === null && method === "DELETE")

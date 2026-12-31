@@ -60,6 +60,8 @@ Plain JSON over HTTP, for a client that is trusted, with `x-jarvix-platform` and
 - **A session stays in its site:** the domain of its address, by the public list of domain endings, and of where that
   address led.
 - `read` also gives `content`, the page to keep: its address, and its text without the numbers and the values of boxes.
+- `open` and `follow` also give `status`, the HTTP status that the site answered for that very address. It is left out
+  when the site sent the page to another address, when no document was loaded, and when the page moved on by itself.
 - A session opens at most `WEB_BROWSER_SESSION_PAGES` pages, 50 to begin with, and then answers `PAGE_LIMIT`.
 
 ## What keeps it safe

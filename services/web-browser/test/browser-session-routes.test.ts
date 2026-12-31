@@ -276,6 +276,21 @@ describe("The calls of the sessions", () =>
     expect(sessions.count).toBe(0);
   });
 
+  it("tells the status that the site answered with, beside the page", async () =>
+  {
+    const sessionId = await openSession();
+    const normal = FakeSession.nextAction;
+    FakeSession.nextAction = () => Promise.resolve({ page: "Not here", sent: false, httpStatus: 404 });
+    const gone = await call("POST", `/sessions/${sessionId}/actions`, {
+      action: "open",
+      url: "https://city.example.com/old",
+    });
+    expect(gone.status).toBe(200);
+    expect(await gone.json()).toEqual({ page: "Not here", status: 404 });
+    FakeSession.nextAction = normal;
+    await call("DELETE", `/sessions/${sessionId}`);
+  });
+
   it("tells a form that was not sent with its reason, and one that was sent with sent: true", async () =>
   {
     const sessionId = await openSession();

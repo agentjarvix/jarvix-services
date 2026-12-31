@@ -8,6 +8,7 @@ import {
   type Locator,
   type Page,
   type Request,
+  type Response,
   type Route,
 } from "playwright-core";
 import {
@@ -90,6 +91,21 @@ type BoxKind = "select" | "check" | "text";
 function hostOf(address: string): string
 {
   return new URL(address).hostname.toLowerCase();
+}
+
+/** The address of a document: what comes after `#` is a place in it. */
+function documentOf(address: string): string
+{
+  const url = new URL(address);
+  url.hash = "";
+  return url.href;
+}
+
+/** What the site answered for the address that was asked, while the page is still of that address; otherwise null. */
+function statusOf(answer: Response | null, page: Page): number | null
+{
+  if (answer === null || answer.request().redirectedFrom() !== null) return null;
+  return documentOf(answer.url()) === documentOf(page.url()) ? answer.status() : null;
 }
 
 /**
@@ -289,23 +305,31 @@ class ChromiumBrowserSession implements IBrowserSession
     }
   }
 
-  /** Goes to an address, as whoever clicks a link of the page `from`. */
-  private async goTo(page: Page, address: string, from?: string): Promise<void>
+  /** Goes to an address, as whoever clicks a link of the page `from`. Gives null when no document was loaded. */
+  private async goTo(page: Page, address: string, from?: string): Promise<Response | null>
   {
     this.beginLoad();
-    const answer = await page.goto(address, {
-      waitUntil: "load",
-      timeout: this.options.navigationMs,
-      ...(from === undefined ? {} : { referer: from }),
-    }).catch((error: unknown) =>
+    let answer: Response | null;
+    try
+    {
+      answer = await page.goto(address, {
+        waitUntil: "load",
+        timeout: this.options.navigationMs,
+        ...(from === undefined ? {} : { referer: from }),
+      });
+    }
+    catch (error)
     {
       if (!this.wentInside) throw error;
-      throw new SessionFailure("OFF_SITE", "The site leads to an address that is not public", { cause: error });
-    });
+      throw new SessionFailure("OFF_SITE", "The site leads to an address that is not public", {
+        cause: error,
+      });
+    }
     if (answer !== null && !this.allowRequest(answer.url()))
     {
       throw new SessionFailure("OFF_SITE", "The site leads to an address that is not public");
     }
+    return answer;
   }
 
   private current(): Page
@@ -473,7 +497,8 @@ class ChromiumBrowserSession implements IBrowserSession
         const form = await readForm(await this.existing(page, action.button.ref));
         return { page: (await this.after(page, true)).text, sent: false, form };
       }
-      if (action.action === "open") await this.openAddress(page, action.url);
+      let answer: Response | null = null;
+      if (action.action === "open") answer = await this.openAddress(page, action.url);
       else if (action.action === "back")
       {
         this.beginLoad();
@@ -483,14 +508,16 @@ class ChromiumBrowserSession implements IBrowserSession
       else
       {
         const target = await this.existing(page, action.ref);
-        if (action.action === "follow") await this.follow(page, target);
+        if (action.action === "follow") answer = await this.follow(page, target);
         else if (action.action === "type")
         {
           await target.fill(action.text, { timeout: this.options.navigationMs });
         }
         else await this.choose(target, action.option);
       }
-      return { page: (await this.after(page)).text, sent: false };
+      const { text } = await this.after(page);
+      const httpStatus = statusOf(answer, page);
+      return { page: text, sent: false, ...(httpStatus === null ? {} : { httpStatus }) };
     }
     catch (error)
     {
@@ -502,24 +529,24 @@ class ChromiumBrowserSession implements IBrowserSession
     }
   }
 
-  private async openAddress(page: Page, address: string): Promise<void>
+  private openAddress(page: Page, address: string): Promise<Response | null>
   {
     if (!URL.canParse(address) || !this.allowStart(address) || !this.isOfSite(address))
     {
       throw new SessionFailure("OFF_SITE", "The address is not of the site");
     }
-    await this.goTo(page, address);
+    return this.goTo(page, address);
   }
 
   /** Goes where a link leads, without a click: a script on the link never runs. */
-  private async follow(page: Page, link: Locator): Promise<void>
+  private async follow(page: Page, link: Locator): Promise<Response | null>
   {
     const address = await link.evaluate((element: Element): string | null =>
       element instanceof HTMLAnchorElement ? element.href : null
     );
     if (address === null) throw new SessionFailure("UNKNOWN_REF", "That place is not a link");
     if (!this.isOfSite(address)) throw new SessionFailure("OFF_SITE", "The link leads away from the site");
-    await this.goTo(page, address, page.url());
+    return await this.goTo(page, address, page.url());
   }
 
   /**

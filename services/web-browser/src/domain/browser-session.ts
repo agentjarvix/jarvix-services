@@ -157,6 +157,11 @@ export interface ActionResult
 {
   readonly page: string;
   readonly sent: boolean;
+  /**
+   * Of an `open` and of a `follow`: the HTTP status that the site answered for that very address. Left out when it sent
+   * the page to another address, when no document was loaded, and when the page has moved on by itself since.
+   */
+  readonly httpStatus?: number;
   /** Of a `read`: the page as it is kept. */
   readonly content?: PageText;
   /** Of a `form` and of a `submit`: the form of the button. */
