@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "database:types": "node persistence/postgresql/scripts/generate-database-types.ts",
     "start": "node --import tsx src/main.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p persistence/postgresql/tsconfig.json"
   },
