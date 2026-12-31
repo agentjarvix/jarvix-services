@@ -29,6 +29,8 @@ export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
     dueTime: z.iso.time({ precision: -1 }).nullable().optional(),
     /** The Group that owns the Reminder's list; null for a personal list. */
     groupId: ApplicationIdSchema.nullable().optional(),
+    /** Who created the Reminder, told only for a Group's alert with no assignee, so the application tells them. */
+    createdById: ApplicationIdSchema.nullable().optional(),
   }).refine(
     ({ recipientId, groupId }) => recipientId !== null || (groupId !== undefined && groupId !== null),
     { error: "A Group's alert names its Group", path: ["groupId"] },

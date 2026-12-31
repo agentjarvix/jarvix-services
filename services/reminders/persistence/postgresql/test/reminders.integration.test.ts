@@ -769,6 +769,29 @@ it("tells a daily summary kept on a Group's list to its creator alone, never to 
   expect(due.map((item) => item.recipientId)).toEqual([personId]);
 });
 
+it("names the creator in the notice of a Group's alert with no assignee, and in no other", async () =>
+{
+  const own = freshScope();
+  const alerts = [{ kind: "AT" as const, at: "2999-09-01T09:00", insistUntilConfirmed: false }];
+  const orphan = await save(group, { title: "Sem responsável", alerts }, own);
+  const assigned = await save(group, { title: "Com responsável", alerts, assigneeId: memberId }, own);
+  const alone = await save(person, { title: "Pessoal", alerts }, own);
+  expect(await reminders.sweep(own, "2999-09-01T12:00:01Z", 100)).toBeGreaterThanOrEqual(3);
+  const notices = await reminders.noticesDue(own, "2999-09-01T12:00:01Z", 10, 0);
+  const created = (reminderId: string) =>
+  {
+    const event = notices.map((notice) => ReminderEventSchema.parse(JSON.parse(notice.body))).find((
+      candidate,
+    ) => candidate.event === "reminder.due" && candidate.payload.reminderId === reminderId);
+    if (event === undefined || event.event !== "reminder.due") throw new Error("The notice is missing");
+    return event.payload.createdById ?? null;
+  };
+  // The creator of a Reminder is the person who saved it, whom the Group's alert then tells in private.
+  expect(created(orphan.id)).toBe(personId);
+  expect(created(assigned.id)).toBeNull();
+  expect(created(alone.id)).toBeNull();
+});
+
 it("turns the unsent alerts kept for each member into the Group's one, at the creator's moment, and leaves the others", async () =>
 {
   const own = freshScope();
