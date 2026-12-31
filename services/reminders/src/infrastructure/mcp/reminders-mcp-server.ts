@@ -11,9 +11,11 @@ import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
+import type { IRoutineRepository } from "../../domain/repositories/routine/i-routine-repository.ts";
 import { registerReminderResources } from "./reminder-resources.ts";
 import { registerApplicationReminderTools, registerReminderTools } from "./reminder-tools.ts";
 import { reminderApplicationAudience, reminderAudience } from "./reminders-audience.ts";
+import { registerApplicationRoutineTools, registerRoutineTools } from "./routine-tools.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
@@ -30,6 +32,9 @@ export interface RemindersMcpDependencies
   readonly trustedClients: ReadonlySet<string>;
   readonly log: ResultLog;
   readonly reminders: IReminderRepository;
+  readonly routines: IRoutineRepository;
+  /** How many routines a person, or a Group, may have active at once. */
+  readonly maximumActiveRoutines: number;
   readonly now: () => Date;
   /** The time zone of local dates and times when the application gives none. */
   readonly timeZone: string;
@@ -53,14 +58,14 @@ export function createRemindersMcpServer(
   const server = new McpServer({ name: "reminders", version: "0.1.0" });
   if (surface === "APPLICATION")
   {
-    registerApplicationReminderTools(server, reminderApplicationAudience(caller), dependencies, {
-      applicationId: caller.applicationId,
-      tenantId: caller.tenantId,
-    });
+    const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
+    registerApplicationReminderTools(server, reminderApplicationAudience(caller), dependencies, scope);
+    registerApplicationRoutineTools(server, dependencies, scope);
     return server;
   }
   const audience = reminderAudience(caller);
   registerReminderTools(server, audience, dependencies);
+  registerRoutineTools(server, audience, dependencies);
   registerReminderResources(server, audience, dependencies);
   return server;
 }

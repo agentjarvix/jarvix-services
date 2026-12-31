@@ -18,7 +18,7 @@ const schemaConstructors =
 const entitiesByModule = {
   "cities-of-world": ["Region"],
   providers: ["Provider"],
-  reminders: ["Reminder", "ReminderList"],
+  reminders: ["Reminder", "ReminderList", "Routine"],
   finances: [],
 };
 

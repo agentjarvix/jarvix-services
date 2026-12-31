@@ -5,6 +5,7 @@ import type { z } from "zod";
 import { remindersMcpHttpServer } from "../../src/infrastructure/mcp/reminders-mcp-server.ts";
 import type { ToolResultSize } from "../../src/infrastructure/mcp/tool-result-size.ts";
 import { InMemoryReminders } from "./in-memory-reminders.ts";
+import { noRoutines } from "./no-routines.ts";
 
 /** Accesses made for this run, each naming the application it was issued to. */
 const applicationOf = new Map<string, string>([
@@ -71,6 +72,8 @@ export async function startHarness(): Promise<McpHarness>
     trustedClients: new Set(["jarvix-runtime"]),
     log: (size) => logged.push(size),
     reminders: store,
+    routines: noRoutines,
+    maximumActiveRoutines: 10,
     now: () => fixedNow,
     timeZone: "America/Sao_Paulo",
   });
@@ -94,6 +97,7 @@ const applicationTools: ReadonlySet<string> = new Set([
   "erase_person",
   "erase_tenant",
   "link_work_reminder",
+  "record_routine_run",
   "set_work_reminders_open",
 ]);
 

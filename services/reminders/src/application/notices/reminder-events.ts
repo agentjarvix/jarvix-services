@@ -106,12 +106,59 @@ export const DailySummaryDueEventSchema = EventEnvelopeSchema.extend({
   }),
 });
 
+/**
+ * A run of a routine is due: the application does the work on behalf of `createdById`, sends its result to the Group, or
+ * to `recipientId` alone when there is one, and tells what came of it with `record_routine_run`. After `deadline` it is too
+ * late to.
+ */
+export const RoutineDueEventSchema = EventEnvelopeSchema.extend({
+  event: z.literal("routine.due"),
+  payload: z.strictObject({
+    routineId: z.uuid(),
+    runId: z.uuid(),
+    name: z.string().min(1),
+    instructions: z.string().min(1),
+    createdById: ApplicationIdSchema,
+    /** Who the result goes to in private; null when it goes to the Group. */
+    recipientId: ApplicationIdSchema.nullable(),
+    /** The Group that owns the routine; null for a person's. */
+    groupId: ApplicationIdSchema.nullable(),
+    dueAt: z.iso.datetime(),
+    deadline: z.iso.datetime(),
+    /** What the last run kept for this one to compare with; null when there is none. */
+    lastResult: z.string().nullable(),
+    lastRunAt: z.iso.datetime().nullable(),
+    idempotencyKey: z.string().min(1),
+  }),
+});
+
+/**
+ * A routine changed out of sight of who follows it: a member changed the Group's from another conversation (`byId`), or the
+ * service did by itself (`byId` null), when a run had no answer or the routine had to stop.
+ */
+export const RoutineChangedEventSchema = EventEnvelopeSchema.extend({
+  event: z.literal("routine.changed"),
+  payload: z.strictObject({
+    routineId: z.uuid(),
+    name: z.string().min(1),
+    action: z.enum(["CHANGED", "PAUSED", "RESUMED", "DELETED", "RUN_FAILED"]),
+    byId: ApplicationIdSchema.nullable(),
+    /** Why a paused one stopped; null for every other action. */
+    pauseReason: z.enum(["ASKED", "FAILURES", "CREATOR_LEFT"]).nullable(),
+    recipientId: ApplicationIdSchema.nullable(),
+    groupId: ApplicationIdSchema.nullable(),
+    idempotencyKey: z.string().min(1),
+  }),
+});
+
 export const ReminderEventSchema = z.discriminatedUnion("event", [
   ReminderDueEventSchema,
   DailySummaryDueEventSchema,
   ReminderOfferedEventSchema,
   ReminderTalkAlertFiredEventSchema,
   ReminderAssignedEventSchema,
+  RoutineDueEventSchema,
+  RoutineChangedEventSchema,
 ]);
 
 export type ReminderEvent = z.infer<typeof ReminderEventSchema>;

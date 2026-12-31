@@ -6,6 +6,7 @@ import pino from "pino";
 import { remindersMcpHttpServer } from "../../infrastructure/mcp/reminders-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlReminders } from "../../infrastructure/postgresql/reminder/postgresql-reminders.ts";
+import { PostgreSqlRoutines } from "../../infrastructure/postgresql/routine/postgresql-routines.ts";
 import {
   readReminderNoticeTargets,
   readWebhookInternalUrls,
@@ -37,6 +38,7 @@ function positiveInteger(name: string, fallback: number): number
 interface ReminderStore
 {
   readonly store: PostgreSqlReminders;
+  readonly routines: PostgreSqlRoutines;
   readonly pool: pg.Pool;
 }
 
@@ -47,7 +49,7 @@ function reminderStore(): ReminderStore
     dialect: new PostgresDialect({ pool }),
     plugins: [new CamelCasePlugin()],
   });
-  return { store: new PostgreSqlReminders(database), pool };
+  return { store: new PostgreSqlReminders(database), routines: new PostgreSqlRoutines(database), pool };
 }
 
 /**
@@ -57,7 +59,7 @@ function reminderStore(): ReminderStore
 export async function runServe(shutdown: AbortSignal): Promise<void>
 {
   const logger = pino({ name: "reminders-mcp", level: optionalVariable("LOG_LEVEL") ?? "info" });
-  const { store, pool } = reminderStore();
+  const { store, routines, pool } = reminderStore();
   const server = remindersMcpHttpServer({
     verify: createAccessVerifier({
       issuer: requiredVariable("REMINDERS_ACCESS_ISSUER"),
@@ -69,6 +71,8 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     ),
     log: (size) => logger.info(size, "tool result"),
     reminders: store,
+    routines,
+    maximumActiveRoutines: positiveInteger("ROUTINES_MAX_ACTIVE", 10),
     now: () => new Date(),
     timeZone: optionalVariable("REMINDERS_TIME_ZONE") ?? "America/Sao_Paulo",
   });

@@ -476,6 +476,9 @@ export class PostgreSqlReminders implements IReminderRepository
           await sql`SELECT reminder_reschedule_recipient(${facts.personId}, ${
             JSON.stringify(recipients)
           }::jsonb)`.execute(transaction);
+          await sql`SELECT routine_follow_zone(${facts.personId}, ${facts.timeZone}, now())`.execute(
+            transaction,
+          );
         }
       }
       if (facts.groupId !== undefined && facts.groupMemberIds !== undefined)
@@ -490,6 +493,9 @@ export class PostgreSqlReminders implements IReminderRepository
         {
           await sql`DELETE FROM reminder_group_member
             WHERE group_id = ${facts.groupId} AND person_id = ANY(${removed}::text[])`.execute(transaction);
+          await sql`SELECT routine_members_left(${facts.groupId}, ${removed}::text[], now())`.execute(
+            transaction,
+          );
         }
         if (added.length > 0)
         {
@@ -660,8 +666,8 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<NotifiedRow>`SELECT reminder_notify_due_alerts(${now}::timestamptz,
-        ${limit}) AS notified`.execute(transaction);
+      const { rows } = await sql<NotifiedRow>`SELECT reminder_notify_due_alerts(${now}::timestamptz, ${limit})
+        + routine_start_due_runs(${now}::timestamptz, ${limit}) AS notified`.execute(transaction);
       return rows[0]?.notified ?? 0;
     });
   }

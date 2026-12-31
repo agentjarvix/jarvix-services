@@ -96,10 +96,37 @@ export interface ReminderTalkAlert {
   tenantId: Generated<string>;
 }
 
+export interface Routine {
+  applicationId: Generated<string>;
+  createdAt: Generated<Timestamp>;
+  createdById: string | null;
+  failures: Generated<number>;
+  id: Generated<string>;
+  instructions: string;
+  lastOutcome: string | null;
+  lastResult: string | null;
+  lastRunAt: Timestamp | null;
+  name: string;
+  nextRunAt: Timestamp | null;
+  ownerId: string;
+  ownerKind: string;
+  pausedAt: Timestamp | null;
+  pauseReason: string | null;
+  recurrence: Json;
+  resultsInPrivate: boolean | null;
+  runId: string | null;
+  runTime: string;
+  runUntil: Timestamp | null;
+  startsOn: Timestamp;
+  tenantId: Generated<string>;
+  timeZone: string;
+}
+
 export interface DB {
   reminder: Reminder;
   reminderAlert: ReminderAlert;
   reminderList: ReminderList;
   reminderNotice: ReminderNotice;
   reminderTalkAlert: ReminderTalkAlert;
+  routine: Routine;
 }

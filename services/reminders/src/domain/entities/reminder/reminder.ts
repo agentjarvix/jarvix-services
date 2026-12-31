@@ -1,31 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ApplicationIdSchema } from "../../services/reminder/application-id.ts";
+import { ReminderRecurrenceSchema } from "../../services/reminder/reminder-recurrence.ts";
 
 const reminderPriorities = ["LOW", "MEDIUM", "HIGH"] as const;
 const reminderAlertKinds = ["AT", "BEFORE_DUE", "WHEN_TALKING"] as const;
-const reminderFrequencies = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as const;
-
-/**
- * How a Reminder repeats: every interval days, weeks, months or years, a weekly one on given weekdays (1 Monday … 7
- * Sunday), until an optional last day. Completing an occurrence creates the next one.
- */
-const ReminderRecurrenceSchema = z.strictObject({
-  frequency: z.enum(reminderFrequencies),
-  interval: z.int().min(1).max(999_999_999),
-  weekdays: z.array(z.int().min(1).max(7)).min(1).readonly().optional(),
-  until: z.iso.date().optional(),
-}).superRefine((recurrence, context) =>
-{
-  if (recurrence.weekdays !== undefined && recurrence.frequency !== "WEEKLY")
-  {
-    context.addIssue({
-      code: "custom",
-      path: ["weekdays"],
-      message: "Only a weekly recurrence has weekdays.",
-    });
-  }
-});
 
 /**
  * When a Reminder alerts: at a local moment ("sexta às 9h"), a number of minutes before its due date and time ("1 dia

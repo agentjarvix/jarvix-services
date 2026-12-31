@@ -380,7 +380,7 @@ it("creates the group's list for an offer only when the offer is made, and in a 
   expect(created.reminder?.list).toBe("Pendências");
 });
 
-it("offers exactly these five tools on /mcp and fire_talk_alerts alone on /mcp/application, and these two resources and these two resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>
+it("offers exactly these tools on /mcp and on /mcp/application, and these two resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>
 {
   const { connect } = await import("./support/mcp-harness.ts");
   const client = await connect(harness, person());
@@ -389,10 +389,16 @@ it("offers exactly these five tools on /mcp and fire_talk_alerts alone on /mcp/a
     expect((await client.listTools()).tools.map((item) => item.name).sort()).toEqual([
       "complete_reminder",
       "delete_reminder",
+      "delete_routine",
       "find_reminders",
+      "find_routines",
       "insist_again",
       "offer_reminder",
+      "pause_routine",
+      "resume_routine",
+      "run_routine_now",
       "save_reminder",
+      "save_routine",
     ]);
     expect((await client.listResources()).resources.map((item) => item.uri).sort()).toEqual([
       "reminders://lists",
@@ -413,6 +419,7 @@ it("offers exactly these five tools on /mcp and fire_talk_alerts alone on /mcp/a
       "erase_tenant",
       "fire_talk_alerts",
       "link_work_reminder",
+      "record_routine_run",
       "set_work_reminders_open",
     ]);
     expect((await application.listResources().then((listed) => listed.resources, () => [])).length).toBe(0);

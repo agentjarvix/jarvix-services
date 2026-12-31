@@ -56,7 +56,7 @@ const ReminderTalkAlertInputSchema = z.strictObject({
 
 const ReminderAlertInputSchema = z.union([ReminderMomentAlertInputSchema, ReminderTalkAlertInputSchema]);
 
-const ReminderRecurrenceInputSchema = z.strictObject({
+export const ReminderRecurrenceInputSchema = z.strictObject({
   frequency: z.enum(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"]),
   interval: z.int().min(1).max(999_999_999).describe(
     "Every how many days, weeks, months or years, such as 6 with MONTHLY for every six months.",
@@ -221,7 +221,7 @@ function talkTargetOf(reference: string | undefined): TalkTarget
 }
 
 /** A value the caller may send as null, since strict tool schemas require every key: null means not given. */
-function given<Value>(value: Value | null | undefined): Value | undefined
+export function given<Value>(value: Value | null | undefined): Value | undefined
 {
   return value ?? undefined;
 }
@@ -256,7 +256,7 @@ function reminderAlert(alert: ReminderAlertInput): ReminderAlert
 }
 
 /** A recurrence as the entity takes it, without the fields the caller left null. */
-function reminderRecurrence(recurrence: ReminderRecurrenceInput): NonNullable<Reminder["recurrence"]>
+export function reminderRecurrence(recurrence: ReminderRecurrenceInput): NonNullable<Reminder["recurrence"]>
 {
   const weekdays = given(recurrence.weekdays);
   const until = given(recurrence.until);
@@ -590,7 +590,7 @@ function reminderContent(
 }
 
 /** The time zone of the person speaking, as the application last told it; the service's own only where it never did. */
-function zoneOf(recipients: readonly ReminderRecipient[], actorId: string, fallback: string): string
+export function zoneOf(recipients: readonly ReminderRecipient[], actorId: string, fallback: string): string
 {
   return recipients.find((recipient) => recipient.recipientId === actorId)?.timeZone ?? fallback;
 }
@@ -950,7 +950,7 @@ export function registerApplicationReminderTools(
 
   server.registerTool("erase_person", {
     description:
-      "A person was erased: their lists, alerts, talk alerts, zone and group memberships leave, and Reminders others made lose only the link to them. Other people's and groups' lists stay. Calling again changes nothing.",
+      "A person was erased: their lists, routines, alerts, talk alerts, zone and group memberships leave, a Group's routine they created is paused, and Reminders others made lose only the link to them. Other people's and groups' lists stay. Calling again changes nothing.",
     inputSchema: ErasePersonInputSchema,
     outputSchema: ErasePersonOutputSchema,
   }, (input) =>
@@ -962,7 +962,7 @@ export function registerApplicationReminderTools(
 
   server.registerTool("erase_tenant", {
     description:
-      "A tenant was deleted: every list, Reminder, alert, talk alert, notice, zone and group member it holds leaves. Another tenant's stay. Calling again changes nothing, so the application repeats it until it is done.",
+      "A tenant was deleted: every list, Reminder, routine, alert, talk alert, notice, zone and group member it holds leaves. Another tenant's stay. Calling again changes nothing, so the application repeats it until it is done.",
     inputSchema: EraseTenantInputSchema,
     outputSchema: EraseTenantOutputSchema,
   }, () =>
@@ -974,7 +974,7 @@ export function registerApplicationReminderTools(
 
   server.registerTool("erase_group", {
     description:
-      "A group was deleted: the lists it owns leave with their Reminders and alerts, and so do the members the application told of it. Other people's and groups' lists stay. Calling again changes nothing.",
+      "A group was deleted: the lists it owns leave with their Reminders and alerts, its routines too, and so do the members the application told of it. Other people's and groups' lists stay. Calling again changes nothing.",
     inputSchema: EraseGroupInputSchema,
     outputSchema: EraseGroupOutputSchema,
   }, (input) =>

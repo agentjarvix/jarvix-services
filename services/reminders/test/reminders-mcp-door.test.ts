@@ -2,6 +2,7 @@ import { AccessKeysUnavailable, AccessRefused, type AccessVerifier } from "@agen
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { remindersMcpHttpServer } from "../src/infrastructure/mcp/reminders-mcp-server.ts";
 import { InMemoryReminders } from "./support/in-memory-reminders.ts";
+import { noRoutines } from "./support/no-routines.ts";
 
 /** Accesses made for this run, each naming the application it was issued to, so none is written in the code. */
 const applicationOf = new Map<string, string>([
@@ -28,6 +29,8 @@ beforeAll(async () =>
     trustedClients: new Set(["jarvix-runtime"]),
     log: () => undefined,
     reminders: new InMemoryReminders(),
+    routines: noRoutines,
+    maximumActiveRoutines: 10,
     now: () => new Date(),
     timeZone: "America/Sao_Paulo",
   });

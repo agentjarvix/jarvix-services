@@ -46,10 +46,16 @@ describe.each(["modern", "legacy"] as const)(
         expect(tools.map((item) => item.name).sort()).toEqual([
           "complete_reminder",
           "delete_reminder",
+          "delete_routine",
           "find_reminders",
+          "find_routines",
           "insist_again",
           "offer_reminder",
+          "pause_routine",
+          "resume_routine",
+          "run_routine_now",
           "save_reminder",
+          "save_routine",
         ]);
         for (const item of tools) expect(item.inputSchema).toMatchObject({ additionalProperties: false });
       }

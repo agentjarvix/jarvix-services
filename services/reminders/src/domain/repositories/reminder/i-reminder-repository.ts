@@ -226,11 +226,11 @@ export interface IReminderRepository
     recipientId: string,
     recipients: readonly ReminderRecipient[],
   ): Promise<number>;
-  /** Every application and tenant that has an alert due, for a sweep that starts from nobody. */
+  /** Every application and tenant that has an alert or a routine due, for a sweep that starts from nobody. */
   scopesDue(now: string): Promise<readonly ReminderScope[]>;
   /**
-   * Tell the application of every alert due at `now` of the scope: each is marked notified and its notice is kept, in
-   * the same transaction, so a restart neither loses nor repeats it. How many alerts it notified.
+   * Tell the application of every alert and every routine's run due at `now` of the scope: each is marked and its notice
+   * is kept, in the same transaction, so a restart neither loses nor repeats it. How many it notified.
    */
   sweep(scope: ReminderScope, now: string, limit: number): Promise<number>;
   /**

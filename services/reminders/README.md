@@ -17,6 +17,10 @@ Tools, for the model and the application: `save_reminder`, `find_reminders`, `co
 `offer_reminder`, `insist_again`, `link_work_reminder`, `complete_work_reminders`, `set_work_reminders_open`,
 `fire_talk_alerts`, and `erase_person` and `erase_group` for the right to be forgotten.
 
+Routines, work the application does by itself at a set time: `save_routine`, `find_routines`, `pause_routine`,
+`resume_routine`, `run_routine_now` and `delete_routine` for the model. The sweep sends `routine.due` for each run, and the
+application answers with `record_routine_run`. `ROUTINES_MAX_ACTIVE` (10) limits how many a person, or a group, has active.
+
 ## Run
 
 You need Node.js 26.15 or newer, pnpm and a PostgreSQL database.

@@ -12,6 +12,7 @@ import { sweepDueReminders } from "../../../src/application/notices/reminder-swe
 import { remindersMcpHttpServer } from "../../../src/infrastructure/mcp/reminders-mcp-server.ts";
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlReminders } from "../../../src/infrastructure/postgresql/reminder/postgresql-reminders.ts";
+import { PostgreSqlRoutines } from "../../../src/infrastructure/postgresql/routine/postgresql-routines.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
 /** The door of the service on its real store: what a tool writes is what the sweep later notifies. */
@@ -56,6 +57,8 @@ beforeAll(async () =>
     trustedClients: new Set(),
     log: () => undefined,
     reminders: store,
+    routines: new PostgreSqlRoutines(database),
+    maximumActiveRoutines: 10,
     now: () => new Date(),
     timeZone: defaultZone,
   });
