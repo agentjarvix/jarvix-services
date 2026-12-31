@@ -503,8 +503,10 @@ const LinkWorkReminderOutputSchema = z.discriminatedUnion("status", [
 ]);
 export const InsistAgainInputSchema = z.strictObject({
   reminderId: z.uuid().describe("The id of the Reminder whose insisting alert just went off."),
-  at: z.iso.datetime({ local: true, precision: -1 }).describe(
-    "The local date and time, in the person's timezone, such as 2026-12-25T09:00, when to remind again: at least 15 minutes and at most 7 days from now.",
+  at: z.iso.datetime({ local: true, precision: -1 }).refine((at) => !at.endsWith("Z"), {
+    error: "Give the local date and time in the person's timezone, with no Z and no offset.",
+  }).describe(
+    "The local date and time, in the person's timezone, with no Z and no offset, such as 2026-12-25T09:00, when to remind again: at least 15 minutes and at most 7 days from now.",
   ),
 });
 const InsistAgainOutputSchema = z.discriminatedUnion("status", [

@@ -89,7 +89,15 @@ it("takes a moment from 15 minutes to 7 days ahead, and moves nothing for any ot
   const client = await connect(harness, appAPerson);
   try
   {
-    for (const at of ["amanhã cedo", "2026-13-45T99:99", "", 15, null])
+    for (const at of [
+      "amanhã cedo",
+      "2026-13-45T99:99",
+      "2026-12-25T09:00Z",
+      "2026-12-25T09:00-03:00",
+      "",
+      15,
+      null,
+    ])
     {
       const result = await client.callTool({ name: "insist_again", arguments: { reminderId: id, at } });
       expect(result.isError).toBe(true);
