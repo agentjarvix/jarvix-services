@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 import type { KnowledgeScope, PassageToSave } from "../../domain/repositories/i-knowledge-repository.ts";
 import type { ClaimedSource } from "../../domain/repositories/i-knowledge-schedule.ts";
 import {
+  notConvertedReason,
+  problemReasons,
+  tooManyPagesReason,
+} from "../../domain/services/problem-reasons.ts";
+import {
   type PdfConversion,
   PdfConversionError,
 } from "../../infrastructure/docling/docling-pdf-conversion.ts";
@@ -87,11 +92,6 @@ function contentTypeOf(body: Buffer, upload: boolean): string | null
   return null;
 }
 
-const nothingSaidReason = "The file says nothing a reader can use";
-
-/** The link is no good any more: the storage answers 403 for a link past its day. */
-const expiredLinkReason = "O arquivo expirou. Envie de novo.";
-
 /** Trying again can help only when the link or the converter was not there; a refusal of the file itself is final. */
 function isTransient(error: unknown): boolean
 {
@@ -107,14 +107,14 @@ function isGone(error: unknown): boolean
 
 function fetchReason(error: unknown): string
 {
-  return error instanceof FetchRefusedError ? error.message : "The file could not be fetched";
+  return error instanceof FetchRefusedError ? error.message : problemReasons.fileNotFetched;
 }
 
 function conversionReason(error: unknown): string
 {
   return error instanceof PdfConversionError
-    ? `The file could not be read: ${error.message}`
-    : "The file could not be read";
+    ? notConvertedReason(error.message)
+    : problemReasons.fileNotRead;
 }
 
 function hashOfPassages(passages: readonly PassageToSave[]): string
@@ -151,7 +151,7 @@ export async function readFileSource(
   };
   if (dependencies.convert === null)
   {
-    return { ...(await problem("PDF reading is not set up in this service")), retrySoon: true };
+    return { ...(await problem(problemReasons.readingNotSetUp)), retrySoon: true };
   }
   const upload = source.uploadLink !== null;
   let fetched: PublicFetchResult;
@@ -165,16 +165,17 @@ export async function readFileSource(
   {
     if (upload)
     {
-      // Nothing to remove: a file that it replaces goes on answering. An expired link says so and is not tried again.
+      // Nothing to remove: a file that it replaces goes on answering. An expired link, to which the storage answers 403,
+      // says so and is not tried again.
       const expired = error instanceof FetchRefusedError && error.httpStatus === 403;
-      const reason = expired ? expiredLinkReason : fetchReason(error);
+      const reason = expired ? problemReasons.linkExpired : fetchReason(error);
       return { ...(await problem(reason)), retrySoon: !expired && isTransient(error) };
     }
     if (isGone(error))
     {
       // The site says the file is gone: it stops answering, as a page that is gone does.
       await knowledge.removeUnseen(scope, source.id, [], "");
-      return problem("The file is not there any more");
+      return problem(problemReasons.fileGone);
     }
     return { ...(await problem(fetchReason(error))), retrySoon: true };
   }
@@ -183,7 +184,7 @@ export async function readFileSource(
   const contentType = transcript ? transcriptType : contentTypeOf(fetched.body, upload);
   if (contentType === null)
   {
-    return problem(upload ? "The file is not a PDF, a JPEG or a PNG" : "The address did not give a PDF file");
+    return problem(upload ? problemReasons.fileNotAccepted : problemReasons.addressNotPdf);
   }
   const bytes = new Uint8Array(fetched.body);
   const original = createHash("sha256").update(bytes).digest("hex");
@@ -210,7 +211,7 @@ export async function readFileSource(
   if (transcript)
   {
     const passages = transcriptPassages(fetched.body.toString("utf8"));
-    return passages.length === 0 ? problem(nothingSaidReason) : save(null, passages);
+    return passages.length === 0 ? problem(problemReasons.fileSaysNothing) : save(null, passages);
   }
   let converted: PdfConversion;
   try
@@ -232,17 +233,18 @@ export async function readFileSource(
   const lastPage = Math.max(converted.pageCount, ...blocks.map((block) => block.page));
   if (lastPage > limits.maxPages)
   {
-    return problem(`The file has more than ${String(limits.maxPages)} pages, which is the most that is read`);
+    return problem(tooManyPagesReason(limits.maxPages));
   }
   // A photo is always read by OCR: its text is always for the team to confirm, as a scanned page's is.
   const photo = contentType !== "application/pdf";
-  const passages = pdfPassages(blocks, new Set(photo ? [1] : converted.scannedPages));
+  const read = pdfPassages(blocks, new Set(photo ? [1] : converted.scannedPages));
+  const passages = photo ? read.map(({ page: _none, ...passage }): PassageToSave => passage) : read;
   if (passages.length === 0)
   {
     return problem(
       converted.scannedPages.length > 0
-        ? "The file is a scan and no text could be read from it"
-        : nothingSaidReason,
+        ? problemReasons.scanWithoutText
+        : problemReasons.fileSaysNothing,
     );
   }
   return save(pdfTitleOf(blocks), passages);

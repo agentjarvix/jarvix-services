@@ -185,7 +185,7 @@ function once(
         reject(
           signal.aborted
             ? new FetchRefusedError("TIMEOUT", "The fetch took too long")
-            : new FetchRefusedError("NETWORK", cause.message),
+            : new FetchRefusedError("NETWORK", `The site could not be reached: ${cause.message}`),
         );
       });
     });
@@ -194,7 +194,7 @@ function once(
       reject(
         signal.aborted
           ? new FetchRefusedError("TIMEOUT", "The fetch took too long")
-          : new FetchRefusedError("NETWORK", cause.message),
+          : new FetchRefusedError("NETWORK", `The site could not be reached: ${cause.message}`),
       );
     });
     outgoing.end();

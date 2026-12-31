@@ -774,6 +774,8 @@ it("reads a PDF with Docling, keeps its bytes, divides a law by article and para
   const paragraph = await store.search(scope, "feriados nacionais", 5);
   const read = paragraph[0] === undefined ? null : await store.read(scope, paragraph[0].key);
   expect(read?.parents.map((parent) => parent.heading)).toEqual(["Art. 1"]);
+  expect(read?.page).toBe(1);
+  expect((await store.search(scope, "visita guiada", 1))[0]?.page).toBe(2);
   const originals = await owner.query<OriginalRow>(
     `SELECT o.content_type AS "contentType", length(o.content)::int AS size FROM document_original o
      JOIN document_version v ON v.id = o.version_id JOIN document d ON d.id = v.document_id WHERE d.source_id = $1`,
@@ -1167,7 +1169,7 @@ it("reads a photo with OCR and marks it scanned, to be confirmed", async () =>
   });
   expect(files.convertedTypes).toEqual(["image/jpeg"]);
   const hits = await store.search(scope, "prato do dia", 5);
-  expect(hits[0]).toMatchObject({ address: "cardapio.jpg", scanned: true });
+  expect(hits[0]).toMatchObject({ address: "cardapio.jpg", scanned: true, page: null });
 });
 
 it("keeps what was said in an audio without Docling, marked to be confirmed, and says that it came from one", async () =>
@@ -1348,6 +1350,7 @@ it("puts a file in the place of another, which answers until the new one is read
   const scope = scopeOf();
   const upload = { name: "tabela.pdf", link: uploadLink, language: "portuguese" } as const;
   const { sourceId } = await store.addUpload(scope, upload);
+  expect((await store.listSources(scope))[0]).toMatchObject({ waits: true, hasText: false });
   const files = new FakeFiles();
   const web = new FakeWeb();
   files.uploads.set(uploadLink, pdfOf("vinte"));
@@ -1361,7 +1364,9 @@ it("puts a file in the place of another, which answers until the new one is read
   expect((await sourceOf(sourceId)).uploadLink).toBeNull();
 
   const replacement = { ...upload, link: otherLink, replacesSourceId: sourceId };
+  expect((await store.listSources(scope))[0]).toMatchObject({ waits: false, hasText: true, text: null });
   expect(await store.addUpload(scope, replacement)).toEqual({ sourceId, added: true });
+  expect((await store.listSources(scope))[0]).toMatchObject({ waits: true, hasText: true });
   expect(await said()).toContain("vinte");
   files.uploads.set(otherLink, Buffer.from("<html>not a file</html>"));
   web.time += 60_000;

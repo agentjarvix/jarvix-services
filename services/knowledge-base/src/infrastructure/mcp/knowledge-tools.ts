@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { type PassageHit, replacedStates } from "../../domain/entities/passage.ts";
 import type {
   IKnowledgeRepository,
   KnowledgeScope,
@@ -28,6 +29,23 @@ const SearchInputSchema = z.strictObject({
   ),
 });
 
+/** Which passage a note corrects, and how it is now. */
+export const ReplacedPassageSchema = z.strictObject({
+  key: z.string(),
+  version: z.int().describe("The version of the passage that the owner read."),
+  state: z.enum(replacedStates).describe(
+    "SAME: the passage still says what the owner read. CHANGED: it says something else now. GONE: it does not answer any more.",
+  ),
+});
+
+const CorrectedBySchema = z.array(z.strictObject({ sourceId: z.string(), key: z.string() })).describe(
+  "The owner's notes that correct this passage. A note holds for what it says, and the passage for everything else.",
+);
+
+const PageSchema = z.int().nullable().describe(
+  "The page of the file where the passage starts; null when that is not known or there are no pages.",
+);
+
 const PassageSchema = z.strictObject({
   key: z.string().describe("The passage's key. Quote the passage by this key."),
   address: z.string().describe("Where the document is: its address."),
@@ -44,6 +62,11 @@ const PassageSchema = z.strictObject({
   saidAt: z.string().nullable().describe(
     "For a note: when this version of it was written; null when it is not a note.",
   ),
+  page: PageSchema,
+  replaces: ReplacedPassageSchema.nullable().describe(
+    "For a note of the owner that corrects a passage: which one. Null for anything else.",
+  ),
+  correctedBy: CorrectedBySchema,
 });
 
 const NeighbourSchema = z.strictObject({
@@ -65,6 +88,7 @@ const ReadOutputSchema = z.strictObject({
   parents: z.array(z.strictObject({ key: z.string(), heading: z.string().nullable() })).describe(
     "The headings above the passage, from the top of the document.",
   ),
+  corrections: z.array(PassageSchema).describe("The owner's notes that correct the passage, in full."),
   previous: NeighbourSchema.nullable(),
   next: NeighbourSchema.nullable(),
 });
@@ -85,6 +109,8 @@ const DocumentPassageSchema = z.strictObject({
   scanned: z.boolean().describe(
     "The text came from a scanned page, a photo or an audio, and may need checking.",
   ),
+  page: PageSchema,
+  correctedBy: CorrectedBySchema,
 });
 
 const ReadDocumentOutputSchema = z.strictObject({
@@ -118,6 +144,11 @@ const ListDocumentsOutputSchema = z.strictObject({
   nextCursor: z.string().nullable().describe("Give it back as cursor for the next page; null at the end."),
 });
 
+function givenPassage(passage: PassageHit): z.infer<typeof PassageSchema>
+{
+  return { ...passage, correctedBy: [...passage.correctedBy] };
+}
+
 /** The tools of the model's path: both only read, and both for the tenant the call names, never one the model picks. */
 export function registerKnowledgeTools(
   server: McpServer,
@@ -127,7 +158,7 @@ export function registerKnowledgeTools(
 {
   server.registerTool("search", {
     description:
-      "Find the passages of the business's own documents that answer a question. Answer only from the passages found, and name the passage by its key. When no passage answers it, say so: never complete the answer with what you know in general. When two passages disagree, show both.",
+      "Find the passages of the business's own documents that answer a question. Answer only from the passages found, and name the passage by its key. When no passage answers it, say so: never complete the answer with what you know in general. When two passages disagree, show both, unless one is the owner's note that corrects the other: the note, which comes right before the passage, holds for what it says, and the passage for everything else.",
     inputSchema: SearchInputSchema,
     outputSchema: SearchOutputSchema,
     annotations: { readOnlyHint: true },
@@ -136,12 +167,12 @@ export function registerKnowledgeTools(
     sized(log, "search", async () =>
     {
       const passages = await knowledge.search(scope, input.question, input.limit ?? defaultSearchResults);
-      return { passages: [...passages] };
+      return { passages: passages.map(givenPassage) };
     }, (result) => result.passages.length));
 
   server.registerTool("read", {
     description:
-      "Read one passage by its key, with the headings above it and the passage before and after it, such as the article that a paragraph belongs to.",
+      "Read one passage by its key, with the headings above it and the passage before and after it, such as the article that a paragraph belongs to. The owner's notes that correct the passage come with it: each holds for what it says, and the passage for everything else.",
     inputSchema: ReadInputSchema,
     outputSchema: ReadOutputSchema,
     annotations: { readOnlyHint: true },
@@ -150,14 +181,24 @@ export function registerKnowledgeTools(
     sized(log, "read", async () =>
     {
       const read = await knowledge.read(scope, input.key);
-      if (read === null) return { found: false, passage: null, parents: [], previous: null, next: null };
-      const { parents, previous, next, ...passage } = read;
-      return { found: true, passage, parents: [...parents], previous, next };
+      if (read === null)
+      {
+        return { found: false, passage: null, parents: [], corrections: [], previous: null, next: null };
+      }
+      const { parents, corrections, previous, next, ...passage } = read;
+      return {
+        found: true,
+        passage: givenPassage(passage),
+        parents: [...parents],
+        corrections: corrections.map(givenPassage),
+        previous,
+        next,
+      };
     }, (result) => result.found ? 1 : 0));
 
   server.registerTool("read_document", {
     description:
-      "Read a whole document of the business, page by page in its order: each page has whole passages, and nextCursor gives the next one until it is null. Use it when a passage is not enough, such as a page that must be read in full.",
+      "Read a whole document of the business, page by page in its order: each page has whole passages, and nextCursor gives the next one until it is null. Use it when a passage is not enough, such as a page that must be read in full. When a passage has correctedBy, read those keys too: the owner corrected something it says.",
     inputSchema: ReadDocumentInputSchema,
     outputSchema: ReadDocumentOutputSchema,
     annotations: { readOnlyHint: true },
@@ -179,7 +220,11 @@ export function registerKnowledgeTools(
           totalPassages: 0,
         };
       }
-      return { found: true, ...page, passages: [...page.passages] };
+      return {
+        found: true,
+        ...page,
+        passages: page.passages.map((passage) => ({ ...passage, correctedBy: [...passage.correctedBy] })),
+      };
     }, (result) => result.passages.length));
 
   server.registerTool("list_documents", {

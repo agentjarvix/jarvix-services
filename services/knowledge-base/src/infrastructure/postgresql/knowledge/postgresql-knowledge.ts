@@ -2,14 +2,19 @@ import { type Kysely, sql } from "kysely";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type {
+  Correction,
   DocumentList,
   DocumentPage,
   PassageHit,
+  PassageInVersion,
   PassageNeighbour,
   PassageParent,
   PassageRead,
+  ReplacedPassage,
+  ReplacedState,
 } from "../../../domain/entities/passage.ts";
-import { type SourceLanguage, sourceLanguages } from "../../../domain/entities/passage.ts";
+import { replacedStates, type SourceLanguage, sourceLanguages } from "../../../domain/entities/passage.ts";
+import { PassageNotInVersionError } from "../../../domain/exceptions/passage-not-in-version-error.ts";
 import type {
   AddedUpload,
   IKnowledgeRepository,
@@ -112,6 +117,7 @@ interface DocumentPassageRow
   readonly heading: string | null;
   readonly text: string;
   readonly scanned: boolean;
+  readonly page: number | null;
 }
 
 interface FirstLoadRow
@@ -142,7 +148,32 @@ interface PassageRow
   /** Only a note has them: who said it, and when this version of it was written. */
   readonly saidById: string | null;
   readonly saidAt: Date | string | null;
+  readonly page: number | null;
+  /** Only a note that corrects a passage has them. */
+  readonly replacesKey: string | null;
+  readonly replacesVersion: number | null;
+  readonly replacedState: string | null;
 }
+
+/** A note that corrects a passage. */
+interface CorrectionRow extends PassageRow
+{
+  readonly sourceId: string;
+  readonly replacesKey: string;
+}
+
+/** What a list of sources says of a note. */
+interface NoteRow
+{
+  readonly sourceId: string;
+  readonly text: string;
+  readonly replacesKey: string | null;
+  readonly replacesVersion: number | null;
+  readonly replacedState: string | null;
+}
+
+/** The columns that say what a note corrects. */
+type ReplacedColumns = Pick<PassageRow, "replacedState" | "replacesKey" | "replacesVersion">;
 
 /** The hash of the bytes a version was read from. */
 interface OriginalHashRow
@@ -209,7 +240,96 @@ function cut(text: string, limit: number): CutText
   return { text: text.slice(0, end > limit / 2 ? end : limit).trimEnd(), truncated: true };
 }
 
-function hitOf(row: PassageRow, limit: number): PassageHit
+/**
+ * How the passage that the note `s` corrects is now: the text that answers at its path against the text the owner read.
+ * A key is `d_`, the id of the document, a slash and the path, and only a key read that way is ever kept.
+ */
+const replacedState = sql<string | null>`CASE WHEN s.replaces_key IS NULL THEN NULL ELSE coalesce((
+    SELECT CASE WHEN now_there.text = as_read.text THEN 'SAME' ELSE 'CHANGED' END
+    FROM document rd
+    JOIN source rs ON rs.id = rd.source_id AND rs.removed_at IS NULL
+    JOIN document_version open_one ON open_one.document_id = rd.id AND open_one.closed_at IS NULL
+    JOIN passage now_there ON now_there.version_id = open_one.id AND now_there.path = substr(s.replaces_key, 40)
+    LEFT JOIN document_version read_one ON read_one.document_id = rd.id AND read_one.number = s.replaces_version
+    LEFT JOIN passage as_read ON as_read.version_id = read_one.id AND as_read.path = now_there.path
+    WHERE rd.id = substr(s.replaces_key, 3, 36)::uuid AND rd.removed_at IS NULL
+      AND rd.application_id = s.application_id AND rd.tenant_id = s.tenant_id
+  ), 'GONE') END`;
+
+/** The columns of a passage `p`, with its version `v`, its document `d` and its source `s`, as PassageRow names them. */
+const passageColumns =
+  sql`p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
+  p.page, d.address, v.number AS version,
+  CASE WHEN s.kind = 'NOTE' THEN s.said_by_id END AS said_by_id,
+  CASE WHEN s.kind = 'NOTE' THEN v.fetched_at END AS said_at,
+  s.replaces_key, s.replaces_version, ${replacedState} AS replaced_state`;
+
+function replacedStateOf(state: string): ReplacedState
+{
+  const known = replacedStates.find((candidate) => candidate === state);
+  if (known === undefined) throw new Error(`Unknown state of a corrected passage ${state}`);
+  return known;
+}
+
+function replacedOf(
+  { replacedState: state, replacesKey, replacesVersion }: ReplacedColumns,
+): ReplacedPassage | null
+{
+  if (replacesKey === null || replacesVersion === null || state === null) return null;
+  return { key: replacesKey, version: replacesVersion, state: replacedStateOf(state) };
+}
+
+/** The notes in force that correct each of these passages, by the passage's key, the oldest first. */
+async function correctionsOf(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  keys: readonly string[],
+): Promise<ReadonlyMap<string, readonly CorrectionRow[]>>
+{
+  const byKey = new Map<string, CorrectionRow[]>();
+  if (keys.length === 0) return byKey;
+  const { rows } = await sql<CorrectionRow>`
+    SELECT s.id AS source_id, ${passageColumns}
+    FROM source s
+    JOIN document d ON d.source_id = s.id AND d.removed_at IS NULL
+    JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
+    JOIN passage p ON p.version_id = v.id
+    WHERE s.application_id = ${scope.applicationId} AND s.tenant_id = ${scope.tenantId}
+      AND s.replaces_key IN (${sql.join(keys)}) AND s.removed_at IS NULL
+    ORDER BY s.created_at, s.id`.execute(transaction);
+  for (const row of rows) byKey.set(row.replacesKey, [...byKey.get(row.replacesKey) ?? [], row]);
+  return byKey;
+}
+
+function correctionOf(row: CorrectionRow): Correction
+{
+  return { sourceId: row.sourceId, key: passageKey(row.documentId, row.path) };
+}
+
+/**
+ * The passage that a note corrects, checked: it was in that version of its document, which may be closed by now. A note
+ * never corrects itself.
+ */
+async function assertReplaceable(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  { key, version }: PassageInVersion,
+  noteId: string | null,
+): Promise<void>
+{
+  const parsed = parsePassageKey(key);
+  if (parsed === null) throw new PassageNotInVersionError();
+  const found = await transaction.selectFrom("passage")
+    .innerJoin("documentVersion", "documentVersion.id", "passage.versionId")
+    .innerJoin("document", "document.id", "documentVersion.documentId")
+    .select("document.sourceId")
+    .where("document.applicationId", "=", scope.applicationId).where("document.tenantId", "=", scope.tenantId)
+    .where("document.id", "=", parsed.documentId).where("documentVersion.number", "=", version)
+    .where("passage.path", "=", parsed.path).executeTakeFirst();
+  if (found === undefined || found.sourceId === noteId) throw new PassageNotInVersionError();
+}
+
+function hitOf(row: PassageRow, limit: number, corrections: readonly CorrectionRow[]): PassageHit
 {
   const { text, truncated } = cut(row.text, limit);
   return {
@@ -222,6 +342,9 @@ function hitOf(row: PassageRow, limit: number): PassageHit
     scanned: row.scanned,
     saidBy: row.saidById,
     saidAt: row.saidAt === null ? null : new Date(row.saidAt).toISOString(),
+    page: row.page,
+    replaces: replacedOf(row),
+    correctedBy: corrections.map(correctionOf),
   };
 }
 
@@ -261,10 +384,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         if (words.length === 0) continue;
         const query = sql`(${sql.join(words, sql` || `)})`;
         const rows = await sql<RankedRow>`
-          SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-            d.address, v.number AS version,
-            CASE WHEN s.kind = 'NOTE' THEN s.said_by_id END AS said_by_id,
-            CASE WHEN s.kind = 'NOTE' THEN v.fetched_at END AS said_at, ts_rank_cd(p.tsv, ${query}, 1) AS rank
+          SELECT ${passageColumns}, ts_rank_cd(p.tsv, ${query}, 1) AS rank
           FROM passage p
           JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
           JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
@@ -275,7 +395,27 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         for (const row of rows.rows) hits.push({ rank: row.rank, row });
       }
       hits.sort((first, second) => second.rank - first.rank);
-      return hits.slice(0, limit).map(({ row }) => hitOf(row, searchTextLimit));
+      const found = hits.slice(0, limit).map(({ row }) => row);
+      const corrections = await correctionsOf(
+        transaction,
+        scope,
+        found.map((row) => passageKey(row.documentId, row.path)),
+      );
+      // A note comes once, right before the first passage it corrects, though its own words matched too.
+      const given = new Map<string, PassageHit>();
+      const moved = new Set([...corrections.values()].flat().map((row) => correctionOf(row).key));
+      for (const row of found)
+      {
+        const key = passageKey(row.documentId, row.path);
+        const ofPassage = corrections.get(key) ?? [];
+        for (const note of ofPassage)
+        {
+          const { key: noteKey } = correctionOf(note);
+          if (!given.has(noteKey)) given.set(noteKey, hitOf(note, searchTextLimit, []));
+        }
+        if (ofPassage.length > 0 || !moved.has(key)) given.set(key, hitOf(row, searchTextLimit, ofPassage));
+      }
+      return [...given.values()];
     });
   }
 
@@ -286,10 +426,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       const found = await sql<PassageRow>`
-        SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-          d.address, v.number AS version,
-          CASE WHEN s.kind = 'NOTE' THEN s.said_by_id END AS said_by_id,
-          CASE WHEN s.kind = 'NOTE' THEN v.fetched_at END AS said_at
+        SELECT ${passageColumns}
         FROM passage p
         JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL
         JOIN document d ON d.id = p.document_id AND d.removed_at IS NULL
@@ -311,15 +448,18 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       }
       const around = await sql<PassageRow>`
         SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-          d.address, v.number AS version, NULL::text AS said_by_id, NULL::timestamptz AS said_at
+          p.page, d.address, v.number AS version, NULL::text AS said_by_id, NULL::timestamptz AS said_at,
+          NULL::text AS replaces_key, NULL::integer AS replaces_version, NULL::text AS replaced_state
         FROM passage p
         JOIN document_version v ON v.id = p.version_id
         JOIN document d ON d.id = p.document_id
         WHERE p.version_id = ${row.versionId} AND p.ordinal IN (${row.ordinal - 1}, ${row.ordinal + 1})`
         .execute(transaction);
+      const corrections = (await correctionsOf(transaction, scope, [key])).get(key) ?? [];
       return {
-        ...hitOf(row, readTextLimit),
+        ...hitOf(row, readTextLimit, corrections),
         parents,
+        corrections: corrections.map((note) => hitOf(note, readTextLimit, [])),
         previous: neighbourOf(around.rows.find((neighbour) => neighbour.ordinal === row.ordinal - 1)),
         next: neighbourOf(around.rows.find((neighbour) => neighbour.ordinal === row.ordinal + 1)),
       };
@@ -349,7 +489,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       if (row === undefined) return null;
       const after = position?.ordinal ?? -1;
       const rows = await sql<DocumentPassageRow>`
-        SELECT path, ordinal, heading, text, scanned FROM passage
+        SELECT path, ordinal, heading, text, scanned, page FROM passage
         WHERE version_id = ${row.versionId} AND ordinal > ${after}
         ORDER BY ordinal LIMIT ${documentPagePassages + 1}`.execute(transaction);
       const given: DocumentPassageRow[] = [];
@@ -364,6 +504,11 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       const last = given.at(-1);
       const total = await sql<CountRow>`
         SELECT count(*)::int AS total FROM passage WHERE version_id = ${row.versionId}`.execute(transaction);
+      const corrections = await correctionsOf(
+        transaction,
+        scope,
+        given.map((passage) => passageKey(documentId, passage.path)),
+      );
       return {
         address: row.address,
         title: row.title,
@@ -374,6 +519,8 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           heading: passage.heading,
           text: passage.text,
           scanned: passage.scanned,
+          page: passage.page,
+          correctedBy: (corrections.get(passageKey(documentId, passage.path)) ?? []).map(correctionOf),
         })),
         nextCursor: last !== undefined && rows.rows.length > given.length
           ? encodeCursor(row.versionId, last.ordinal)
@@ -494,25 +641,38 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
+      if (note.replaces !== undefined) await assertReplaceable(transaction, scope, note.replaces, null);
       const address = `note:${randomUUID()}`;
       const sourceId = await insertSource(transaction, {
         kind: "NOTE",
         address,
         language: note.language,
         ...(note.saidById === undefined ? {} : { saidById: note.saidById }),
-      });
+      }, note.replaces);
       await insertVersion(transaction, noteVersion(sourceId, address, note.text));
       return sourceId;
     });
   }
 
-  public correctNote(scope: KnowledgeScope, sourceId: string, text: string): Promise<boolean>
+  public correctNote(
+    scope: KnowledgeScope,
+    sourceId: string,
+    text: string,
+    replaces?: PassageInVersion,
+  ): Promise<boolean>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
       const note = await transaction.selectFrom("source").select("address").where("id", "=", sourceId)
         .where("kind", "=", "NOTE").where("removedAt", "is", null).executeTakeFirst();
       if (note === undefined) return false;
+      if (replaces !== undefined)
+      {
+        await assertReplaceable(transaction, scope, replaces, sourceId);
+        await transaction.updateTable("source")
+          .set({ replacesKey: replaces.key, replacesVersion: replaces.version })
+          .where("id", "=", sourceId).execute();
+      }
       await insertVersion(transaction, noteVersion(sourceId, note.address, text));
       return true;
     });
@@ -533,7 +693,26 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           .select("documentOriginal.contentType").whereRef("document.sourceId", "=", "source.id")
           .where("document.removedAt", "is", null).where("documentVersion.closedAt", "is", null).limit(1)
           .as("contentType")
+      ).select((select) =>
+        select.exists(
+          select.selectFrom("document").innerJoin(
+            "documentVersion",
+            "documentVersion.documentId",
+            "document.id",
+          )
+            .select("document.id").whereRef("document.sourceId", "=", "source.id")
+            .where("document.removedAt", "is", null).where("documentVersion.closedAt", "is", null),
+        ).as("hasText")
       ).orderBy("createdAt").orderBy("id").execute();
+      const notes = await sql<NoteRow>`
+        SELECT s.id AS source_id, p.text, s.replaces_key, s.replaces_version, ${replacedState} AS replaced_state
+        FROM source s
+        JOIN document d ON d.source_id = s.id AND d.removed_at IS NULL
+        JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
+        JOIN passage p ON p.version_id = v.id
+        WHERE s.application_id = ${scope.applicationId} AND s.tenant_id = ${scope.tenantId}
+          AND s.kind = 'NOTE' AND s.removed_at IS NULL`.execute(transaction);
+      const noteOf = new Map(notes.rows.map((note) => [note.sourceId, note]));
       return rows.map((row): SourceSummary => ({
         id: row.id,
         kind: sourceKindOf(row.kind),
@@ -545,6 +724,9 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         lastCheckedAt: row.lastCheckedAt === null ? null : new Date(row.lastCheckedAt).toISOString(),
         lastError: row.lastError,
         removed: row.removedAt !== null,
+        waits: row.uploadLink !== null && row.removedAt === null,
+        hasText: Boolean(row.hasText) && row.removedAt === null,
+        ...noteFieldsOf(noteOf.get(row.id)),
       }));
     });
   }
@@ -905,6 +1087,13 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   }
 }
 
+function noteFieldsOf(note: NoteRow | undefined): Pick<SourceSummary, "replaces" | "text">
+{
+  return note === undefined
+    ? { text: null, replaces: null }
+    : { text: note.text, replaces: replacedOf(note) };
+}
+
 function sourceKindOf(kind: string): SourceSummary["kind"]
 {
   if (kind === "SITE" || kind === "FILE" || kind === "NOTE") return kind;
@@ -1009,7 +1198,11 @@ async function addOrRestore(
   return { sourceId: existing.id, added: true };
 }
 
-async function insertSource(transaction: Kysely<DB>, source: SourceToAdd): Promise<string>
+async function insertSource(
+  transaction: Kysely<DB>,
+  source: SourceToAdd,
+  replaces?: PassageInVersion,
+): Promise<string>
 {
   const inserted = await transaction.insertInto("source").values({
     kind: source.kind,
@@ -1019,6 +1212,8 @@ async function insertSource(transaction: Kysely<DB>, source: SourceToAdd): Promi
       ? {}
       : { checkIntervalSeconds: source.checkIntervalSeconds }),
     saidById: source.saidById ?? null,
+    replacesKey: replaces?.key ?? null,
+    replacesVersion: replaces?.version ?? null,
   }).returning("id").executeTakeFirstOrThrow();
   return inserted.id;
 }
@@ -1080,6 +1275,7 @@ async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): P
       language: source.language,
       text: passage.text,
       scanned: passage.scanned,
+      page: passage.page ?? null,
     }).execute();
     ordinal += 1;
   }

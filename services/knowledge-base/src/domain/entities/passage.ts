@@ -2,6 +2,31 @@
 export const sourceLanguages = ["portuguese", "english", "simple"] as const;
 export type SourceLanguage = typeof sourceLanguages[number];
 
+/** Whether the passage that a note takes the place of still says what the owner read when they corrected it. */
+export const replacedStates = ["SAME", "CHANGED", "GONE"] as const;
+/** GONE is a passage that does not answer any more: its path, its document or its source is not there. */
+export type ReplacedState = typeof replacedStates[number];
+
+/** A passage in a version: the one that the owner read. */
+export interface PassageInVersion
+{
+  readonly key: string;
+  readonly version: number;
+}
+
+/** The passage that a note takes the place of, and how it is now. */
+export interface ReplacedPassage extends PassageInVersion
+{
+  readonly state: ReplacedState;
+}
+
+/** A note that takes the place of what a passage says. */
+export interface Correction
+{
+  readonly sourceId: string;
+  readonly key: string;
+}
+
 /** A passage as a search gives it: what the agent needs to quote it, and nothing of how the search works. */
 export interface PassageHit
 {
@@ -19,6 +44,12 @@ export interface PassageHit
   readonly saidBy: string | null;
   /** For a note: when this version of it was written, so a correction moves it; null for a page or a file. */
   readonly saidAt: string | null;
+  /** The page of the file where it starts; null for what has no pages, and for a file read before pages were kept. */
+  readonly page: number | null;
+  /** For a note of the owner that corrects a passage: which one. Null for anything else. */
+  readonly replaces: ReplacedPassage | null;
+  /** The notes that correct this passage. Each one holds for what it says, and the passage for the rest. */
+  readonly correctedBy: readonly Correction[];
 }
 
 /** A heading above a passage, in the order from the top of the document. */
@@ -41,6 +72,8 @@ export interface PassageNeighbour
 export interface PassageRead extends PassageHit
 {
   readonly parents: readonly PassageParent[];
+  /** The notes that correct the passage, in full. */
+  readonly corrections: readonly PassageHit[];
   readonly previous: PassageNeighbour | null;
   readonly next: PassageNeighbour | null;
 }
@@ -52,6 +85,8 @@ export interface DocumentPassage
   readonly heading: string | null;
   readonly text: string;
   readonly scanned: boolean;
+  readonly page: number | null;
+  readonly correctedBy: readonly Correction[];
 }
 
 /** One page of a document read from its start, and where the next one begins. */

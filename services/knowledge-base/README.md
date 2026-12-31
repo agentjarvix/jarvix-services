@@ -34,8 +34,8 @@ images. A law (many `Art. 1º` lines) is divided by article, paragraph, item and
 is divided by its headings. A passage is marked as scanned when any page it spans was read by OCR, so an answer can say
 so. The bytes are kept with the version; a file whose bytes did not change is not converted again. A file over 200
 pages (`KNOWLEDGE_FILE_MAX_PAGES`), a link that gives something else than a PDF, and a file with no text become a
-problem the customer can read. The page of a passage comes from the page breaks Docling writes, which is approximate on
-some layouts.
+problem the customer can read, with a code beside it for the application. The page where a passage starts is kept with
+it; it comes from the page breaks Docling writes, which is approximate on some layouts.
 
 A file the person sent comes through `add_upload`: a PDF, a photo of a page, or what was said in an audio. The
 application writes the audio down, because this service has no AI key, and its storage gives the text as `text/plain`.
@@ -45,6 +45,11 @@ It is divided by sentences, without Docling, and marked as scanned, because a wo
 a Docling that other products share is not kept busy, and it sends the whole file in one request, never in slices of
 pages, because a slice would cut an article or a table. If another product or a second `check` starts using the same
 Docling, or its workers are fewer, slices of pages have to come back, and that is to be decided with production data.
+
+The owner corrects what a passage says with a note that names the passage and the version they read (`replaces`, in
+`add_note` and `correct_note`). The document stays as it is. The note comes right before the passage in a search, and
+holds only for what it says. Whether the passage still says what the owner read is worked out at each read: `SAME`,
+`CHANGED` or `GONE`.
 
 Tools, for the model, both read-only: `search`, with a question in words, gives passages with key, address, version and
 exact text; `read`, with a key, gives the passage with the headings above it and the passage before and after it.

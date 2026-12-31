@@ -5,6 +5,12 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
+import type { PassageHit } from "../../../src/domain/entities/passage.ts";
+import { PassageNotInVersionError } from "../../../src/domain/exceptions/passage-not-in-version-error.ts";
+import type {
+  KnowledgeScope,
+  SourceSummary,
+} from "../../../src/domain/repositories/i-knowledge-repository.ts";
 import { knowledgeMcpHttpServer } from "../../../src/infrastructure/mcp/knowledge-mcp-server.ts";
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
@@ -656,6 +662,238 @@ it("erases the question with its message when its person is erased, so the messa
   await manage(tenant, "record_unanswered", told, DoneSchema);
   expect(await manage(tenant, "erase_tenant", {}, ErasedSchema)).toEqual({ erased: 1 });
   expect(await rowsOf(tenant)).toBe(0);
+});
+
+/** A page with two prices, saved as a check saves it. */
+async function savePrices(
+  store: PostgreSqlKnowledge,
+  scope: KnowledgeScope,
+  sourceId: string,
+  cut: string | null,
+): Promise<string>
+{
+  const passage = { parentPath: null, scanned: false };
+  const { documentId } = await store.saveVersion(scope, {
+    sourceId,
+    address: "https://salao.test/precos",
+    title: "Preços",
+    textHash: `precos ${String(cut)}`,
+    scanned: false,
+    passages: [
+      ...cut === null
+        ? []
+        : [{
+          ...passage,
+          path: "corte",
+          heading: "Corte",
+          text: `O corte custa ${cut} e dura uma hora.`,
+          page: 2,
+        }],
+      { ...passage, path: "barba", heading: "Barba", text: "A barba custa trinta reais." },
+    ],
+  });
+  return `d_${documentId}/corte`;
+}
+
+function keysOf(passages: readonly PassageHit[]): readonly string[]
+{
+  return passages.map((passage) => passage.key);
+}
+
+it("gives the owner's note right before the passage it corrects, and says how that passage is now", async () =>
+{
+  const scope = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const store = new PostgreSqlKnowledge(database);
+  const site = await store.addSource(scope, {
+    kind: "SITE",
+    address: "https://salao.test/",
+    language: "portuguese",
+  });
+  const cut = await savePrices(store, scope, site, "cinquenta reais");
+  // None of the words of the question are in the note.
+  const noteId = await store.addNote(scope, {
+    text: "Agora são sessenta.",
+    language: "portuguese",
+    replaces: { key: cut, version: 1 },
+  });
+  const said = async (): Promise<SourceSummary | undefined> =>
+    (await store.listSources(scope)).find((source) => source.id === noteId);
+  const [note, corrected, ...others] = await store.search(scope, "quanto custa o corte", 5);
+  expect(note).toMatchObject({
+    text: "Agora são sessenta.",
+    page: null,
+    replaces: { key: cut, version: 1, state: "SAME" },
+    correctedBy: [],
+  });
+  expect(corrected).toMatchObject({
+    key: cut,
+    page: 2,
+    replaces: null,
+    correctedBy: [{ sourceId: noteId, key: note?.key }],
+  });
+  expect(others.every((passage) => passage.correctedBy.length === 0)).toBe(true);
+  // The limit is of what was found: the note comes beyond it.
+  expect(keysOf(await store.search(scope, "quanto custa o corte", 1))).toEqual([note?.key, cut]);
+  expect(await store.read(scope, cut)).toMatchObject({
+    correctedBy: [{ sourceId: noteId, key: note?.key }],
+    corrections: [{ key: note?.key, text: "Agora são sessenta." }],
+  });
+  const document = await store.readDocument(scope, cut, null);
+  expect(document?.passages.map((passage) => [passage.key, passage.page, passage.correctedBy.length]))
+    .toEqual([
+      [cut, 2, 1],
+      [cut.replace("/corte", "/barba"), null, 0],
+    ]);
+  expect(await said()).toMatchObject({
+    text: "Agora são sessenta.",
+    hasText: true,
+    waits: false,
+    replaces: { key: cut, version: 1, state: "SAME" },
+  });
+
+  // Another passage of the page changed, and then the one that was corrected: the note goes on, and says so.
+  await savePrices(store, scope, site, "setenta reais");
+  expect((await said())?.replaces).toEqual({ key: cut, version: 1, state: "CHANGED" });
+  expect(keysOf(await store.search(scope, "quanto custa o corte", 5)).slice(0, 2)).toEqual([note?.key, cut]);
+  // The same text about the version in force makes no new version of the note.
+  expect(await store.correctNote(scope, noteId, "Agora são sessenta.", { key: cut, version: 2 })).toBe(true);
+  expect((await said())?.replaces).toEqual({ key: cut, version: 2, state: "SAME" });
+  expect((await store.search(scope, "sessenta", 5))[0]).toMatchObject({ version: 1 });
+  // A new text with nothing said of the passage corrects the same one.
+  expect(await store.correctNote(scope, noteId, "Agora são oitenta.")).toBe(true);
+  expect(await said()).toMatchObject({
+    text: "Agora são oitenta.",
+    replaces: { key: cut, version: 2, state: "SAME" },
+  });
+
+  await savePrices(store, scope, site, null);
+  expect((await said())?.replaces?.state).toBe("GONE");
+  expect(await store.read(scope, cut)).toBeNull();
+  await savePrices(store, scope, site, "setenta reais");
+  expect((await said())?.replaces?.state).toBe("SAME");
+  expect(await store.removeSource(scope, site)).toBe(true);
+  expect(await said()).toMatchObject({ removed: false, hasText: true, replaces: { state: "GONE" } });
+});
+
+it("takes several notes for a passage, gives each one once, and gives the passage alone when they are removed", async () =>
+{
+  const scope = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const store = new PostgreSqlKnowledge(database);
+  const site = await store.addSource(scope, {
+    kind: "SITE",
+    address: "https://salao.test/",
+    language: "portuguese",
+  });
+  const cut = await savePrices(store, scope, site, "cinquenta reais");
+  await savePrices(store, scope, site, "setenta reais");
+  const replaces = { key: cut, version: 1 };
+  // The version the owner read is closed by now, and its text is not the one that answers.
+  const price = await store.addNote(scope, {
+    text: "O corte custa sessenta reais.",
+    language: "portuguese",
+    replaces,
+  });
+  const time = await store.addNote(scope, {
+    text: "O corte dura quarenta minutos.",
+    language: "portuguese",
+    replaces,
+  });
+  const found = await store.search(scope, "quanto custa o corte", 5);
+  const at = found.findIndex((passage) => passage.key === cut);
+  expect(new Set(keysOf(found)).size).toBe(found.length);
+  expect(found.slice(at - 2, at).map((passage) => passage.text)).toEqual([
+    "O corte custa sessenta reais.",
+    "O corte dura quarenta minutos.",
+  ]);
+  expect(found[at]?.correctedBy.map((note) => note.sourceId)).toEqual([price, time]);
+  expect(found[at - 1]?.replaces).toEqual({ ...replaces, state: "CHANGED" });
+  await store.removeSource(scope, price);
+  await store.removeSource(scope, time);
+  const alone = await store.search(scope, "quanto custa o corte", 5);
+  expect(alone[0]).toMatchObject({ key: cut, correctedBy: [] });
+  expect((await store.listSources(scope)).find((source) => source.id === price)).toMatchObject({
+    removed: true,
+    hasText: false,
+    text: null,
+    replaces: null,
+  });
+});
+
+it("refuses a note about a passage that was never there, of another tenant, or that is itself", async () =>
+{
+  const scope = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const other = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const store = new PostgreSqlKnowledge(database);
+  const site = await store.addSource(other, {
+    kind: "SITE",
+    address: "https://salao.test/",
+    language: "portuguese",
+  });
+  const theirs = await savePrices(store, other, site, "cinquenta reais");
+  const mine = await store.addNote(scope, { text: "O salão fecha às segundas.", language: "portuguese" });
+  const [own] = await store.search(scope, "segundas", 1);
+  const note = { text: "Agora são sessenta.", language: "portuguese" } as const;
+  for (
+    const replaces of [
+      { key: theirs, version: 1 },
+      { key: `d_${randomUUID()}/corte`, version: 1 },
+      { key: "corte", version: 1 },
+    ]
+  )
+  {
+    await expect(store.addNote(scope, { ...note, replaces })).rejects.toThrow(PassageNotInVersionError);
+  }
+  for (const replaces of [{ key: theirs, version: 2 }, { key: `${theirs}s`, version: 1 }])
+  {
+    await expect(store.addNote(other, { ...note, replaces })).rejects.toThrow(PassageNotInVersionError);
+  }
+  await expect(store.correctNote(scope, mine, note.text, { key: own?.key ?? "", version: 1 })).rejects
+    .toThrow(
+      PassageNotInVersionError,
+    );
+  // Refused whole: the note says what it said, and no other was kept.
+  expect(await store.listSources(scope)).toMatchObject([{
+    id: mine,
+    text: "O salão fecha às segundas.",
+    replaces: null,
+  }]);
+});
+
+it("takes the passage a note corrects through the tools, and gives it back in each of them", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const text = { language: "portuguese", text: "A entrega leva três dias." };
+  await manage(tenant, "add_note", text, SourceIdSchema);
+  const wrong = (await search(tenant, "entrega")).passages[0];
+  const replaces = { key: wrong?.key ?? "", version: 1 };
+  const note = await manage(tenant, "add_note", { ...text, text: "Leva dois.", replaces }, SourceIdSchema);
+  expect((await search(tenant, "entrega")).passages).toMatchObject([
+    { text: "Leva dois.", replaces: { ...replaces, state: "SAME" } },
+    { key: replaces.key, correctedBy: [{ sourceId: note.sourceId }] },
+  ]);
+  expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources[1]).toMatchObject({
+    id: note.sourceId,
+    text: "Leva dois.",
+    replaces: { ...replaces, state: "SAME" },
+    waits: false,
+    hasText: true,
+  });
+  const client = await connect(tenant, "/mcp");
+  try
+  {
+    const read = await client.callTool({ name: "read", arguments: { key: replaces.key } });
+    expect(read.structuredContent).toMatchObject({
+      passage: { correctedBy: [{ sourceId: note.sourceId }] },
+      corrections: [{ text: "Leva dois." }],
+    });
+  }
+  finally
+  {
+    await client.close();
+  }
+  await expect(
+    manage(tenant, "add_note", { ...text, replaces: { ...replaces, version: 9 } }, SourceIdSchema),
+  ).rejects.toThrow("The passage to correct is not in that version");
 });
 
 interface UntouchedRow

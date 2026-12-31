@@ -14,6 +14,33 @@ const itemStart = /^([IVXLCDM]+)\s*[-–—.)]\s/u;
 const subitemStart = /^([a-z])\)\s/u;
 const divisionStart = /^(?:LIVRO|T[ÍI]TULO|CAP[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O|PARTE)\b/iu;
 
+/** The characters that a cut into pieces never adds or drops. */
+function inkOf(text: string): number
+{
+  return text.replace(/\s/gu, "").length;
+}
+
+/**
+ * The page where each text starts. The texts are the blocks' own, in their order and with nothing left out, but cut and
+ * joined in other places, so the count of what came before says in which block each one starts.
+ */
+function startPages(texts: readonly string[], blocks: readonly PdfBlock[]): readonly number[]
+{
+  let block = 0;
+  let endOfBlock = inkOf(blocks[0]?.text ?? "");
+  let before = 0;
+  return texts.map((text) =>
+  {
+    while (before >= endOfBlock && block < blocks.length - 1)
+    {
+      block += 1;
+      endOfBlock += inkOf(blocks[block]?.text ?? "");
+    }
+    before += inkOf(text);
+    return blocks[block]?.page ?? 1;
+  });
+}
+
 /** A Roman numeral as a number; 0 when it is not one. */
 export function romanNumber(roman: string): number
 {
@@ -99,8 +126,7 @@ interface OpenPassage
   heading: string;
   /** The headings above it and its own label, for the line each passage starts with. */
   chain: string;
-  lines: string[];
-  pages: Set<number>;
+  blocks: PdfBlock[];
 }
 
 /**
@@ -147,8 +173,7 @@ export function lawPassages(
       chain: parent === null
         ? [divisionChain(), label].filter((part) => part !== "").join(chainSeparator)
         : `${parent.chain}${chainSeparator}${label}`,
-      lines: [block.text],
-      pages: new Set([block.page]),
+      blocks: [block],
     };
     open.push(own);
     return own;
@@ -178,8 +203,7 @@ export function lawPassages(
       }
       else
       {
-        current.lines.push(block.text);
-        current.pages.add(block.page);
+        current.blocks.push(block);
       }
       continue;
     }
@@ -195,11 +219,7 @@ export function lawPassages(
       // A paragraph or an item with no article above it cannot be named by its number alone.
       const current = preamble ?? start("preamble", null, "Preamble", block);
       preamble = current;
-      if (current.lines[0] !== block.text)
-      {
-        current.lines.push(block.text);
-        current.pages.add(block.page);
-      }
+      if (current.blocks[0]?.text !== block.text) current.blocks.push(block);
     }
     else if (step.kind === "paragraph")
     {
@@ -219,15 +239,17 @@ export function lawPassages(
   }
   return open.flatMap((passage): readonly PassageToSave[] =>
   {
-    const scanned = [...passage.pages].some((page) => scannedPages.has(page));
+    const scanned = passage.blocks.some((block) => scannedPages.has(block.page));
     const head = `${passage.chain}\n`;
-    const pieces = piecesOf(passage.lines, passageTextLimit - head.length);
+    const pieces = piecesOf(passage.blocks.map((block) => block.text), passageTextLimit - head.length);
+    const pages = startPages(pieces, passage.blocks);
     return pieces.map((piece, index): PassageToSave => ({
       path: pieces.length === 1 ? passage.path : free(`${passage.path}/p-${String(index + 1)}`),
       parentPath: passage.parentPath,
       heading: passage.heading,
       text: `${head}${piece}`,
       scanned,
+      page: pages[index] ?? 1,
     }));
   });
 }
@@ -250,9 +272,16 @@ export function documentPassages(
   const probes = blocks.filter((block) => block.level === null && scannedPages.has(block.page)).map((block) =>
     block.text.slice(0, 40)
   );
-  return passagesOf(sections).map((passage): PassageToSave => ({
+  const passages = passagesOf(sections);
+  // A passage under a heading starts with a line of the headings above it, which is not one of the blocks it holds.
+  const bodies = passages.map(({ heading, text }) =>
+    heading === null ? text : text.slice(text.indexOf("\n") + 1)
+  );
+  const pages = startPages(bodies, blocks.filter((block) => block.level === null));
+  return passages.map((passage, index): PassageToSave => ({
     ...passage,
     scanned: probes.some((probe) => passage.text.includes(probe)),
+    page: pages[index] ?? 1,
   }));
 }
 

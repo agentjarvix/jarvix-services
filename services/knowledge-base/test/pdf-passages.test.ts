@@ -129,6 +129,33 @@ describe("The passages of a law", () =>
     ]);
   });
 
+  it("says the page where each passage starts, also for the pieces of an article that goes on for pages", () =>
+  {
+    const passages = lawPassages([
+      { level: null, text: "Art. 1º Começa na segunda página.", page: 2 },
+      { level: null, text: "palavra ".repeat(280).trim(), page: 3 },
+      { level: null, text: "outra ".repeat(390).trim(), page: 5 },
+      { level: null, text: "Art. 2º Dois. Art. 3º Três.", page: 6 },
+    ], new Set());
+    expect(passages.map(({ page, path }) => [path, page])).toEqual([
+      ["art-1/p-1", 2],
+      ["art-1/p-2", 5],
+      ["art-2", 6],
+      ["art-3", 6],
+    ]);
+    expect(
+      documentPassages([
+        { level: null, text: "Antes de qualquer título.", page: 1 },
+        { level: 1, text: "Preços", page: 2 },
+        { level: 2, text: "Corte", page: 2 },
+        { level: null, text: "Corte: R$ 50.", page: 3 },
+        { level: null, text: "Corte: R$ 50.", page: 4 },
+        { level: 2, text: "Barba", page: 4 },
+        { level: null, text: "Barba: R$ 30.", page: 4 },
+      ], new Set()).map(({ page, path }) => [path, page]),
+    ).toEqual([["p-1", 1], ["precos/corte", 3], ["precos/barba", 4]]);
+  });
+
   it("cuts a long article into pieces that name their article", () =>
   {
     const long = `Art. 1º ${"palavra ".repeat(700)}`;

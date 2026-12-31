@@ -4,6 +4,7 @@ import type {
   KnowledgeScope,
 } from "../../domain/repositories/i-knowledge-repository.ts";
 import type { ClaimedSource, IKnowledgeSchedule } from "../../domain/repositories/i-knowledge-schedule.ts";
+import { problemReasons } from "../../domain/services/problem-reasons.ts";
 import {
   followedAddress,
   insideScope,
@@ -82,8 +83,8 @@ function isGone(error: unknown): boolean
 function failureReason(error: unknown): string
 {
   if (error instanceof FetchRefusedError || error instanceof BrowserNotAvailableError) return error.message;
-  if (error instanceof RangeError) return "The page is too deeply nested to be read";
-  return "The page could not be read";
+  if (error instanceof RangeError) return problemReasons.pageTooNested;
+  return problemReasons.pageNotRead;
 }
 
 /** What the browser draws at an address, read; null when the browser could not give it. A failure here is never the page's. */
@@ -167,7 +168,7 @@ export async function crawlSite(
   const siteScope: SiteScope | null = first.status === "OK" ? scopeOfStart(first.finalUrl) : null;
   if (siteScope === null)
   {
-    const reason = "The address did not give a page";
+    const reason = problemReasons.addressNotPage;
     await problem(source.address, reason);
     return {
       complete: false,
@@ -274,7 +275,7 @@ export async function crawlSite(
       const version = pageVersion(source.id, kept, read);
       if (version === null)
       {
-        await problem(kept, "The page says nothing a reader can use");
+        await problem(kept, problemReasons.pageSaysNothing);
       }
       else
       {

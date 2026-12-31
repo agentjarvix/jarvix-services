@@ -7,7 +7,9 @@ import {
   unansweredKinds,
   type UnansweredToRecord,
 } from "../../domain/repositories/i-knowledge-repository.ts";
+import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
 import { isFromUploadHost } from "../web/upload-fetch.ts";
+import { ReplacedPassageSchema } from "./knowledge-tools.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
 
 /** What the management tools need besides the caller: the store and where results are logged. */
@@ -59,12 +61,20 @@ const AddUploadOutputSchema = z.strictObject({
 });
 const ErasedOutputSchema = z.strictObject({ erased: z.int() });
 
+const ReplacesInputSchema = z.strictObject({
+  key: z.string().min(1).max(600),
+  version: z.int().min(1),
+}).describe(
+  "The passage that the note corrects, by its key and the version the owner read, which may not be the one in force any more. The note then comes with that passage and holds for what it says.",
+);
+
 const AddNoteInputSchema = z.strictObject({
   text: NoteTextSchema,
   language: LanguageSchema,
   saidById: z.string().min(1).max(200).optional().describe(
     "The person who said it, as the application knows them. Erasing the person keeps the note as a fact of the business, with no author.",
   ),
+  replaces: ReplacesInputSchema.optional(),
 });
 
 const AddSourceInputSchema = z.strictObject({
@@ -74,7 +84,11 @@ const AddSourceInputSchema = z.strictObject({
   checkIntervalSeconds: IntervalSecondsSchema.optional().describe("One day when not given."),
 });
 
-const CorrectNoteInputSchema = z.strictObject({ sourceId: z.uuid(), text: NoteTextSchema });
+const CorrectNoteInputSchema = z.strictObject({
+  sourceId: z.uuid(),
+  text: NoteTextSchema,
+  replaces: ReplacesInputSchema.optional(),
+});
 const SetIntervalInputSchema = z.strictObject({ sourceId: z.uuid(), seconds: IntervalSecondsSchema });
 
 const SourceSummarySchema = z.strictObject({
@@ -90,6 +104,14 @@ const SourceSummarySchema = z.strictObject({
   lastCheckedAt: z.string().nullable(),
   lastError: z.string().nullable(),
   removed: z.boolean(),
+  waits: z.boolean().describe(
+    "A file that was sent, or the one that takes its place, is still to be read. With hasText, the old one answers meanwhile.",
+  ),
+  hasText: z.boolean().describe("Something of it answers now."),
+  text: z.string().nullable().describe("What a note in force says; null for anything else."),
+  replaces: ReplacedPassageSchema.nullable().describe(
+    "For a note of the owner that corrects a passage: which one, and how it is now. Null for anything else.",
+  ),
 });
 const ListSourcesOutputSchema = z.strictObject({ sources: z.array(SourceSummarySchema) });
 
@@ -98,6 +120,9 @@ const ProblemSchema = z.strictObject({
   sourceId: z.string(),
   address: z.string(),
   reason: z.string(),
+  code: z.enum(problemCodes).describe(
+    "The reason in a word, for a text of the application's own: it was not reached or is not something that is read, no text came out of it, it is larger than what is read, or anything else.",
+  ),
   createdAt: z.string(),
 });
 const ListProblemsOutputSchema = z.strictObject({ problems: z.array(ProblemSchema) });
@@ -213,7 +238,7 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("add_note", {
     description:
-      "Keep a short note the team taught, a fact and not a rule, as a source of its own. It answers at once. A note is corrected or removed like any other source.",
+      "Keep a short note the team taught, a fact and not a rule, as a source of its own. It answers at once. A note is corrected or removed like any other source. With replaces, it corrects what a passage says: refused when the passage was never in that version.",
     inputSchema: AddNoteInputSchema,
     outputSchema: SourceIdOutputSchema,
   }, (input) =>
@@ -222,6 +247,7 @@ export function registerKnowledgeManagementTools(
         text: input.text,
         language: input.language,
         ...(input.saidById === undefined ? {} : { saidById: input.saidById }),
+        ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
       }),
     })));
 
@@ -229,13 +255,13 @@ export function registerKnowledgeManagementTools(
     "correct_note",
     {
       description:
-        "Replace the text of a note with a new version. The old one is kept and no longer answers.",
+        "Replace the text of a note with a new version. The old one is kept and no longer answers. With replaces, the note corrects that passage from now on, and the same text makes no new version; without it, what the note corrects stays.",
       inputSchema: CorrectNoteInputSchema,
       outputSchema: DoneOutputSchema,
     },
     (input) =>
       sized(log, "correct_note", async () => ({
-        done: await knowledge.correctNote(scope, input.sourceId, input.text),
+        done: await knowledge.correctNote(scope, input.sourceId, input.text, input.replaces),
       })),
   );
 
@@ -290,7 +316,10 @@ export function registerKnowledgeManagementTools(
     },
     () =>
       sized(log, "list_source_problems", async () => ({
-        problems: [...await knowledge.listProblems(scope)],
+        problems: (await knowledge.listProblems(scope)).map((problem) => ({
+          ...problem,
+          code: problemCodeOf(problem.reason),
+        })),
       })),
   );
 

@@ -2,7 +2,9 @@ import type {
   DocumentList,
   DocumentPage,
   PassageHit,
+  PassageInVersion,
   PassageRead,
+  ReplacedPassage,
   SourceLanguage,
 } from "../entities/passage.ts";
 
@@ -21,6 +23,8 @@ export interface PassageToSave
   readonly heading: string | null;
   readonly text: string;
   readonly scanned: boolean;
+  /** The page of the file where it starts, counted from 1; left out for what has no pages. */
+  readonly page?: number;
 }
 
 /** A source to start from. */
@@ -105,6 +109,14 @@ export interface SourceSummary
   readonly lastCheckedAt: string | null;
   readonly lastError: string | null;
   readonly removed: boolean;
+  /** A file that was sent, or the one that takes its place, is still to be read. */
+  readonly waits: boolean;
+  /** Something of it answers now. */
+  readonly hasText: boolean;
+  /** For a note in force: what it says. */
+  readonly text: string | null;
+  /** For a note that corrects a passage: which one, and how it is now. */
+  readonly replaces: ReplacedPassage | null;
 }
 
 /** A file or a page that could not be read, for the customer to see. */
@@ -168,6 +180,8 @@ export interface NoteToAdd
   readonly language: SourceLanguage;
   /** The person who said it, as the application knows them: erasing the person keeps the note, with no author. */
   readonly saidById?: string;
+  /** The passage it corrects, as the owner read it. A version that is closed by now is as good. */
+  readonly replaces?: PassageInVersion;
 }
 
 /** What the agent's tools read, and what a reading of a source writes. */
@@ -176,6 +190,7 @@ export interface IKnowledgeRepository
   /**
    * The passages of the versions in force that match the question, best first, at most `limit`. A question is words:
    * a passage matches when it has some of them, accents ignored, and the more of them it has the better it ranks.
+   * The notes that correct a passage come right before it, whatever their words, and beyond `limit`.
    */
   search(scope: KnowledgeScope, question: string, limit: number): Promise<readonly PassageHit[]>;
   /** The passage a key names in the version in force, with its headings and one neighbour on each side; null when it is not in force. */
@@ -202,10 +217,22 @@ export interface IKnowledgeRepository
    * removed file may be used again, and nothing of the removed one answers.
    */
   addUpload(scope: KnowledgeScope, upload: UploadToAdd): Promise<AddedUpload>;
-  /** Keeps a note as a source of its own, answering at once; returns the id of the source. */
+  /**
+   * Keeps a note as a source of its own, answering at once; returns the id of the source. Throws
+   * PassageNotInVersionError when the passage it corrects was never in that version.
+   */
   addNote(scope: KnowledgeScope, note: NoteToAdd): Promise<string>;
-  /** Replaces the text of a note with a new version; false when there is no such note in force. */
-  correctNote(scope: KnowledgeScope, sourceId: string, text: string): Promise<boolean>;
+  /**
+   * Replaces the text of a note with a new version; the same text makes none. With `replaces`, the note corrects that
+   * passage from now on; without it, what it corrects stays. False when there is no such note in force. Throws as
+   * `addNote` does.
+   */
+  correctNote(
+    scope: KnowledgeScope,
+    sourceId: string,
+    text: string,
+    replaces?: PassageInVersion,
+  ): Promise<boolean>;
   listSources(scope: KnowledgeScope): Promise<readonly SourceSummary[]>;
   /** The three below say false when the source does not exist. */
   setCheckInterval(scope: KnowledgeScope, sourceId: string, seconds: number): Promise<boolean>;
