@@ -67,7 +67,14 @@ class ProcessComputers implements IComputers
     {
       return Promise.resolve(true);
     }
-    process.kill(-child.pid, "SIGKILL");
+    try
+    {
+      process.kill(-child.pid, "SIGKILL");
+    }
+    catch
+    {
+      // It is ending by itself, and is seen to have ended the next time.
+    }
     return Promise.resolve(false);
   }
 
@@ -336,6 +343,14 @@ describe.concurrent("a piece of work, from the application to its result", () =>
       files: [{ name: "parte.txt" }],
     });
     expect(await (await ask("GET", `/works/${work}/files/parte.txt`)).text()).toBe("metade");
+  });
+
+  it("says that it failed, and keeps the reason out of the computer's log", async ({ expect, onTestFinished }) =>
+  {
+    const { computers, give, result, runtime } = await serve(onTestFinished);
+    runtime.model = ["SOMETHING_ELSE"];
+    expect(await result(await give("Faça tudo"))).toEqual({ outcome: "FAILED", text: "", files: [] });
+    expect(computers.output).toContain("The specialist failed\n");
   });
 
   it("leaves nothing of a person who is erased while their computer works", async ({ expect, onTestFinished }) =>

@@ -18,9 +18,10 @@ const fileLimitBytes = 50 * 1024 * 1024;
 /** Does the one piece of work of this computer, in `root`, the only folder where it may write. */
 export async function runComputerCommand(root: string): Promise<void>
 {
+  // Only the name of an error: what it says, or the name of a file, may be of the person.
   const logError = (message: string, error: unknown): void =>
   {
-    process.stderr.write(`${message}: ${String(error)}\n`);
+    process.stderr.write(error instanceof Error ? `${message}: ${error.name}\n` : `${message}\n`);
   };
   const token = requiredVariable("CODING_WORK_TOKEN");
   const url = requiredVariable("CODING_DOOR_URL").replace(/\/+$/u, "");
