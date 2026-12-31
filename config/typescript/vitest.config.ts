@@ -36,6 +36,13 @@ const knowledgePostgresql = fileURLToPath(
   ),
 );
 
+const codingPostgresql = fileURLToPath(
+  new URL(
+    "../../services/coding/persistence/postgresql/support/postgresql-test-service.ts",
+    import.meta.url,
+  ),
+);
+
 const financesPostgresql = fileURLToPath(
   new URL(
     "../../services/finances/persistence/postgresql/support/postgresql-test-service.ts",
@@ -127,6 +134,29 @@ export default defineConfig({
           include: ["persistence/postgresql/test/**/*.test.ts"],
           environment: "node",
           hookTimeout: 300000,
+          testTimeout: 60000,
+        },
+      },
+      {
+        test: {
+          name: "coding",
+          globalSetup: [codingPostgresql],
+          // Files share the run's PostgreSQL, each file with its own database.
+          fileParallelism: false,
+          root: "services/coding",
+          include: ["persistence/postgresql/test/**/*.test.ts"],
+          environment: "node",
+          hookTimeout: 300000,
+          testTimeout: 60000,
+        },
+      },
+      {
+        test: {
+          // What needs no database: the settings, and the serving of the line against an in-memory one.
+          name: "coding-unit",
+          root: "services/coding",
+          include: ["test/**/*.test.ts"],
+          environment: "node",
           testTimeout: 60000,
         },
       },

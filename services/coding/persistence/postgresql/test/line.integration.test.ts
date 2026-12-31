@@ -1,0 +1,248 @@
+import { CamelCasePlugin, Kysely, PostgresDialect, sql } from "kysely";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import type { WorkLimits, WorkRequestReference } from "../../../src/domain/entities/line/work-request.ts";
+import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
+import { PostgreSqlLineBell } from "../../../src/infrastructure/postgresql/postgresql-line-bell.ts";
+import { PostgreSqlWorkLine } from "../../../src/infrastructure/postgresql/postgresql-work-line.ts";
+import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
+
+const limits: WorkLimits = { tenantMost: 10, timeLimitSeconds: 3600, moneyLimitUsd: 3 };
+
+let environment: DatabaseEnvironment;
+let database: Kysely<DB>;
+/** Sees every row and moves the times, which only the database gives. */
+let owner: pg.Pool;
+let line: PostgreSqlWorkLine;
+
+beforeAll(async () =>
+{
+  environment = await startDatabaseEnvironment();
+  database = new Kysely<DB>({
+    dialect: new PostgresDialect({
+      pool: new pg.Pool({ connectionString: environment.connectionUrl("coding"), max: 20 }),
+    }),
+    plugins: [new CamelCasePlugin()],
+  });
+  owner = new pg.Pool({ connectionString: environment.connectionUrl("coding_owner"), max: 2 });
+  line = new PostgreSqlWorkLine(database);
+});
+
+beforeEach(async () =>
+{
+  await owner.query("DELETE FROM coding_request");
+  await owner.query("DELETE FROM coding_tenant_turn");
+});
+
+afterAll(async () =>
+{
+  await database.destroy();
+  await owner.end();
+  await environment.stop();
+});
+
+async function add(
+  tenantId: string,
+  personId: string,
+  other: Partial<WorkLimits> = {},
+): Promise<WorkRequestReference>
+{
+  const reference = { scope: { applicationId: "app", tenantId }, id: randomUUID() };
+  const added = await line.add({
+    ...reference,
+    personId,
+    limits: { ...limits, ...other },
+    longestWaitSeconds: 600,
+  });
+  expect(added).toMatchObject({ state: "WAITING", endReason: null, machineSeconds: null });
+  return reference;
+}
+
+/** Puts the times of a request in the past, as if they had gone by. */
+async function goBack({ id }: WorkRequestReference, column: string, seconds: number): Promise<void>
+{
+  await owner.query(
+    `UPDATE coding_request SET ${column} = ${column} - make_interval(secs => $2) WHERE id = $1`,
+    [id, seconds],
+  );
+}
+
+async function taken(places: number): Promise<string | undefined>
+{
+  return (await line.takePlace(places))?.scope.tenantId;
+}
+
+it("serves the tenants in turns, however many requests one of them has", async () =>
+{
+  for (const person of ["1", "2", "3"]) await add("busy", person);
+  await add("small", "1");
+  await add("other", "1");
+  expect([await taken(9), await taken(9), await taken(9), await taken(9), await taken(9), await taken(9)])
+    .toEqual(["busy", "small", "other", "busy", "busy", undefined]);
+});
+
+it("keeps a tenant at its most waiting while another one goes in", async () =>
+{
+  await add("full", "1", { tenantMost: 1 });
+  await add("full", "2", { tenantMost: 1 });
+  const first = await line.takePlace(9);
+  await add("next", "1");
+  expect(await taken(9)).toBe("next");
+  expect(await taken(9)).toBeUndefined();
+  if (first === null) throw new Error("Nobody got the first place");
+  await line.end(first);
+  expect(await taken(9)).toBe("full");
+});
+
+it("gives a person one place at a time, and another person of the tenant goes ahead", async () =>
+{
+  const first = await add("tenant", "ana");
+  const second = await add("tenant", "ana");
+  const third = await add("tenant", "bia");
+  expect((await line.takePlace(9))?.id).toBe(first.id);
+  expect((await line.takePlace(9))?.id).toBe(third.id);
+  expect(await line.takePlace(9)).toBeNull();
+  await line.end(first);
+  expect((await line.takePlace(9))?.id).toBe(second.id);
+});
+
+it("never gives more places than there are, nor more than the most, when many pods ask at once", async () =>
+{
+  for (let person = 0; person < 12; person++)
+  {
+    await add("a", String(person), { tenantMost: 3 });
+    await add("b", String(person), { tenantMost: 3 });
+    await add("c", String(person), { tenantMost: 3 });
+  }
+  const places = await Promise.all(Array.from({ length: 20 }, () => line.takePlace(7)));
+  const tenants = places.flatMap((place) => place === null ? [] : [place.scope.tenantId]);
+  expect(tenants).toHaveLength(7);
+  for (const tenant of ["a", "b", "c"])
+  {
+    expect(tenants.filter((name) => name === tenant).length).toBeLessThanOrEqual(3);
+  }
+});
+
+it("counts a request that is asked for again once, with its first limits", async () =>
+{
+  const reference = await add("tenant", "ana");
+  await line.takePlace(9);
+  const again = await line.add({
+    ...reference,
+    personId: "ana",
+    limits: { ...limits, moneyLimitUsd: 99 },
+    longestWaitSeconds: 600,
+  });
+  expect(again).toMatchObject({ state: "RUNNING", limits });
+});
+
+it("counts the machine from its start to its end, rounded up, and never the time in the line", async () =>
+{
+  const reference = await add("tenant", "ana");
+  await goBack(reference, "requested_at", 500);
+  await line.takePlace(9);
+  expect(await line.start(reference)).toBe(true);
+  expect(await line.start(reference)).toBe(false);
+  await goBack(reference, "started_at", 100);
+  expect(await line.end(reference)).toMatchObject({ state: "DONE", endReason: "ENDED", machineSeconds: 101 });
+  await delay(1100);
+  expect(await line.end(reference)).toMatchObject({ endReason: "ENDED", machineSeconds: 101 });
+});
+
+it("counts nothing for a computer that never started", async () =>
+{
+  const reference = await add("tenant", "ana");
+  await line.takePlace(9);
+  expect(await line.end(reference)).toMatchObject({ endReason: "ENDED", machineSeconds: 0 });
+});
+
+it("tells a computer to stop at its time limit, and when its place is gone", async () =>
+{
+  const reference = await add("tenant", "ana", { timeLimitSeconds: 60 });
+  expect(await line.signOfLife(reference)).toBe("STOP");
+  await line.takePlace(9);
+  expect(await line.signOfLife(reference)).toBe("GO_ON");
+  await line.start(reference);
+  expect(await line.signOfLife(reference)).toBe("GO_ON");
+  await goBack(reference, "started_at", 60);
+  expect(await line.signOfLife(reference)).toBe("STOP");
+  await line.end(reference);
+  expect(await line.signOfLife(reference)).toBe("STOP");
+});
+
+it("ends a computer that died at its last sign of life, once, and frees its place", async () =>
+{
+  const dead = await add("tenant", "ana");
+  await add("tenant", "bia");
+  await line.takePlace(1);
+  await line.start(dead);
+  await goBack(dead, "started_at", 400);
+  await goBack(dead, "seen_at", 100);
+  expect(await line.takePlace(1)).toBeNull();
+  expect(await line.endOverdue(200)).toEqual([]);
+  const ended = (await Promise.all([line.endOverdue(90), line.endOverdue(90), line.endOverdue(90)])).flat();
+  expect(ended).toHaveLength(1);
+  expect(ended[0]).toMatchObject({ id: dead.id, state: "DONE", endReason: "LOST" });
+  expect(ended[0]?.machineSeconds).toBeGreaterThanOrEqual(300);
+  expect(ended[0]?.machineSeconds).toBeLessThanOrEqual(301);
+  expect((await line.takePlace(1))?.personId).toBe("bia");
+});
+
+it("ends a request that waited too long, which then never gets a place", async () =>
+{
+  const reference = await add("tenant", "ana");
+  await goBack(reference, "waits_until", 600);
+  expect(await line.takePlace(9)).toBeNull();
+  expect(await line.endOverdue(90)).toMatchObject([{
+    id: reference.id,
+    endReason: "WAITED_TOO_LONG",
+    machineSeconds: 0,
+  }]);
+  expect(await line.read(reference)).toMatchObject({ state: "DONE" });
+});
+
+it("shows a tenant nothing of another one", async () =>
+{
+  const { id } = await add("tenant", "ana");
+  expect(await line.read({ scope: { applicationId: "app", tenantId: "other" }, id })).toBeNull();
+  expect(await line.read({ scope: { applicationId: "another", tenantId: "tenant" }, id })).toBeNull();
+  expect(await line.end({ scope: { applicationId: "app", tenantId: "other" }, id })).toBeNull();
+  expect((await sql`SELECT id FROM coding_request`.execute(database)).rows).toEqual([]);
+  await expect(sql`SELECT * FROM coding_tenant_turn`.execute(database)).rejects.toThrow("permission denied");
+});
+
+it("rings when a request comes in and when a place is freed, and comes back alone when nothing happens", async () =>
+{
+  const failures: unknown[] = [];
+  const bell = new PostgreSqlLineBell(
+    environment.connectionUrl("coding"),
+    (_message, error) => failures.push(error),
+  );
+  const { signal } = new AbortController();
+  const elapsed = async (milliseconds: number): Promise<number> =>
+  {
+    const since = Date.now();
+    await bell.wait(milliseconds, signal);
+    return Date.now() - since;
+  };
+  try
+  {
+    // The first one comes back at once, because something may have changed before it listened.
+    await bell.wait(30_000, signal);
+    expect(await elapsed(300)).toBeGreaterThanOrEqual(290);
+    const waiting = elapsed(30_000);
+    const reference = await add("tenant", "ana");
+    expect(await waiting).toBeLessThan(10_000);
+    await line.takePlace(9);
+    const freed = elapsed(30_000);
+    await line.end(reference);
+    expect(await freed).toBeLessThan(10_000);
+    expect(failures).toEqual([]);
+  }
+  finally
+  {
+    await bell.close();
+  }
+});
