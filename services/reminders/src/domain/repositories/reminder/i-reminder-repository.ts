@@ -1,14 +1,18 @@
 import type { ReminderList } from "../../entities/reminder/reminder-list.ts";
 import type { Reminder } from "../../entities/reminder/reminder.ts";
 
-/** Whom every call acts for: the application that asked and the tenant it names. Nothing outside it is visible. */
+/**
+ * Whom every call acts for: the platform that asked, the customer it names and that customer's agent. An agent's id is its
+ * own only within its customer. Nothing outside the three is visible.
+ */
 export interface ReminderScope
 {
-  readonly applicationId: string;
+  readonly platformId: string;
   readonly tenantId: string;
+  readonly agentId: string;
 }
 
-/** The owner of a list: one person or one group, as the application names it. */
+/** The owner of a list: one person or one group, as the platform names it. */
 export interface ReminderOwner
 {
   readonly id: string;
@@ -16,7 +20,7 @@ export interface ReminderOwner
 }
 
 /**
- * Whom an alert may reach and in which time zone, as the application says it: the owner of a list, and who receives its
+ * Whom an alert may reach and in which time zone, as the platform says it: the owner of a list, and who receives its
  * alerts. For a person's list that is the owner itself. For a group's it is the group, with the zone that counts where
  * that of the Reminder's creator is not kept, and each member, for an alert that reaches one of them in private.
  */
@@ -28,7 +32,7 @@ export interface ReminderRecipient
 }
 
 /**
- * What a call says about its caller, as the application last knew it. A time zone, groups or members that the call
+ * What a call says about its caller, as the platform last knew it. A time zone, groups or members that the call
  * does not give were not told, which keeps what is already kept; an empty list of members says the group has none.
  */
 export interface ReminderCallerFacts
@@ -97,7 +101,7 @@ export interface ReminderTalkTarget
   readonly providerId: string | null;
 }
 
-/** A WHEN_TALKING alert that fired, and the notice that tells the application. */
+/** A WHEN_TALKING alert that fired, and the notice that tells the platform. */
 export interface FiredTalkAlert
 {
   readonly reminderId: string;
@@ -134,7 +138,7 @@ export interface ReminderWindow
 
 /**
  * Every call names its scope and the owners it acts for: a list or a Reminder of another owner is as absent as one of
- * another tenant. Nothing here schedules or delivers an alert.
+ * another agent. Nothing here schedules or delivers an alert.
  */
 export interface IReminderRepository
 {
@@ -143,7 +147,7 @@ export interface IReminderRepository
   listNamed(scope: ReminderScope, owner: ReminderOwner, name: string): Promise<ReminderList>;
   /**
    * Create or update a Reminder on a list of one of the owners. Its alerts are worked out now, for the recipients the
-   * application names, and replace the unsent ones. A new proposal has none: a notice of it is kept for the application
+   * platform names, and replace the unsent ones. A new proposal has none: a notice of it is kept for the platform
    * instead. Saving never asks about a proposal, accepts it or proposes a Reminder again.
    */
   save(
@@ -170,7 +174,7 @@ export interface IReminderRepository
   ): Promise<CompletedReminder>;
   /**
    * Whether a person can be assigned on a list: only a group's list, and only a member of that group, as the
-   * application last told its members; a group whose members were never told accepts any assignee.
+   * platform last told its members; a group whose members were never told accepts any assignee.
    */
   canAssign(scope: ReminderScope, listId: string, assigneeId: string): Promise<boolean>;
   /**
@@ -184,7 +188,7 @@ export interface IReminderRepository
     at: string,
     timeZone: string,
   ): Promise<boolean>;
-  /** Keep a notice that a Reminder was assigned to its assignee, to be sent to the application; whether it was kept. */
+  /** Keep a notice that a Reminder was assigned to its assignee, to be sent to the platform; whether it was kept. */
   notifyAssignee(scope: ReminderScope, reminderId: string): Promise<boolean>;
   /** Delete a Reminder with its subtasks. */
   delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>;
@@ -219,7 +223,7 @@ export interface IReminderRepository
     window: ReminderWindow,
   ): Promise<readonly ReminderAlert[]>;
   /**
-   * Offer what an input of a group shows as a pending item to its sender: a notice to the application, which asks them.
+   * Offer what an input of a group shows as a pending item to its sender: a notice to the platform, which asks them.
    * Offered again before it is delivered, it is rewritten; an input already offered offers nothing more.
    */
   offer(scope: ReminderScope, offer: ReminderOffer): Promise<boolean>;
@@ -246,10 +250,10 @@ export interface IReminderRepository
     recipientId: string,
     recipients: readonly ReminderRecipient[],
   ): Promise<number>;
-  /** Every application and tenant with an alert or a routine due, or a proposal to delete, for a sweep that starts from nobody. */
+  /** Every platform and agent with an alert or a routine due, or a proposal to delete, for a sweep that starts from nobody. */
   scopesDue(now: string): Promise<readonly ReminderScope[]>;
   /**
-   * Tell the application of every alert and every routine's run due at `now` of the scope: each is marked and its notice
+   * Tell the platform of every alert and every routine's run due at `now` of the scope: each is marked and its notice
    * is kept, in the same transaction, so a restart neither loses nor repeats it. How many it notified. It also deletes the
    * proposals asked 24 hours before with no answer, and those never asked in 48.
    */
@@ -286,7 +290,7 @@ export interface IReminderRepository
   ): Promise<readonly ReminderTalkAlert[]>;
   /**
    * Fire, once each, the alerts of a person that are waiting for whom they talked with: each is marked fired and kept
-   * as a notice for the application, together. An alert that fired is not fired again until its target changes.
+   * as a notice for the platform, together. An alert that fired is not fired again until its target changes.
    * In a group's conversation (its id given) a person talked with fires the alerts waiting for them for every other
    * member of the group, not only for the caller; a provider talking in a group fires for every member.
    */
@@ -300,6 +304,6 @@ export interface IReminderRepository
   erasePerson(scope: ReminderScope, personId: string): Promise<number>;
   /** Erase a deleted group: the lists it owns with their Reminders and the members told of it. How many lists went. */
   eraseGroup(scope: ReminderScope, groupId: string): Promise<number>;
-  /** Erase a tenant: every list, Reminder, alert, notice, zone and group member it holds. How many rows went; asking again changes nothing. */
-  eraseTenant(scope: ReminderScope): Promise<number>;
+  /** Erase an agent: every list, Reminder, alert, notice, zone and group member it holds. How many rows went; asking again changes nothing. */
+  eraseAgent(scope: ReminderScope): Promise<number>;
 }

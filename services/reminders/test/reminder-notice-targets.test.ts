@@ -34,21 +34,22 @@ afterAll(async () =>
   await rm(directory, { recursive: true, force: true });
 });
 
-it("has a sender for an application with a target, which reads its secret file and sends through the SDK, and none for another", async () =>
+it("has a sender for a platform with a target, which reads its secret file and sends through the SDK, and none for another", async () =>
 {
   const secretsFile = join(directory, "secret");
   await writeFile(secretsFile, `${secret}\n`);
   const targetsFile = join(directory, "targets.json");
-  const application = randomUUID();
-  await writeFile(targetsFile, JSON.stringify({ [application]: { url, secretsFile } }));
+  const platform = randomUUID();
+  await writeFile(targetsFile, JSON.stringify({ [platform]: { url, secretsFile } }));
   const targets = await readReminderNoticeTargets(targetsFile);
   expect(reminderNoticeSenderFor(targets, randomUUID())).toBeNull();
-  const send = reminderNoticeSenderFor(targets, application);
+  const send = reminderNoticeSenderFor(targets, platform);
   if (send === null) throw new Error("The target has no sender");
   const body = JSON.stringify({
     id: uuidV7(),
     event: "reminder.offered",
-    externalTenantId: "t-1",
+    externalTenantId: "customer-1",
+    externalAgentId: "t-1",
     sequence: null,
     createdAt: "2026-12-24T12:00:00Z",
     payload: {
@@ -91,15 +92,16 @@ it("hands the internal URLs to the SDK, which still refuses a loopback address e
   const secretsFile = join(directory, "secret-internal");
   await writeFile(secretsFile, `${secret}\n`);
   const targetsFile = join(directory, "targets-internal.json");
-  const application = randomUUID();
-  await writeFile(targetsFile, JSON.stringify({ [application]: { url, secretsFile } }));
+  const platform = randomUUID();
+  await writeFile(targetsFile, JSON.stringify({ [platform]: { url, secretsFile } }));
   const targets = await readReminderNoticeTargets(targetsFile);
-  const send = reminderNoticeSenderFor(targets, application, readWebhookInternalUrls(url));
+  const send = reminderNoticeSenderFor(targets, platform, readWebhookInternalUrls(url));
   if (send === null) throw new Error("The target has no sender");
   const body = JSON.stringify({
     id: uuidV7(),
     event: "reminder.offered",
-    externalTenantId: "t-1",
+    externalTenantId: "customer-1",
+    externalAgentId: "t-1",
     sequence: null,
     createdAt: "2026-12-24T12:00:00Z",
     payload: {

@@ -15,8 +15,8 @@ import type {
   RoutineTerms,
 } from "../../../domain/repositories/routine/i-routine-repository.ts";
 import { outcomeToRecord } from "../../../domain/services/routine/routine-run-outcome.ts";
+import { inScope } from "../agent-transaction.ts";
 import type { DB } from "../generated/database.ts";
-import { inScope } from "../tenant-transaction.ts";
 
 /** A routine as one query returns it; its dates and times are read as the local text they are. */
 interface RoutineRow
@@ -85,7 +85,7 @@ function routineEntry(row: RoutineRow): RoutineEntry
   };
 }
 
-/** The routines in PostgreSQL, for the application and tenant of each call. */
+/** The routines in PostgreSQL, for the platform and agent of each call. */
 export class PostgreSqlRoutines implements IRoutineRepository
 {
   constructor(private readonly database: Kysely<DB>)
@@ -285,8 +285,9 @@ export class PostgreSqlRoutines implements IRoutineRepository
    */
   private async isFull(transaction: Kysely<DB>, routine: Routine, terms: RoutineTerms): Promise<boolean>
   {
-    await sql`SELECT pg_advisory_xact_lock(hashtextextended('routine:' || current_setting('app.application_id')
-      || ':' || current_setting('app.tenant_id') || ':' || ${routine.ownerId}, 0))`.execute(transaction);
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended('routine:' || current_setting('app.platform_id')
+      || ':' || current_setting('app.tenant_id') || ':' || current_setting('app.agent_id') || ':' || ${routine.ownerId}, 0))`
+      .execute(transaction);
     const { rows } = await sql<
       ActiveRow
     >`SELECT count(*) FILTER (WHERE id <> ${routine.id})::integer AS active,

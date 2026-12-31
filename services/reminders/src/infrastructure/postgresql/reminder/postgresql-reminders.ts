@@ -19,8 +19,8 @@ import type {
   ReminderTalkTarget,
   ReminderWindow,
 } from "../../../domain/repositories/reminder/i-reminder-repository.ts";
+import { inScope } from "../agent-transaction.ts";
 import type { DB } from "../generated/database.ts";
-import { inScope } from "../tenant-transaction.ts";
 
 /** A Reminder with its list as one query returns them; dates and times are read as the local text they are. */
 interface ReminderEntryRow
@@ -56,8 +56,8 @@ interface ReminderEntryRow
   readonly listCreatedAt: Date | string;
 }
 
-/** What erasing a tenant returns: how many rows went. */
-interface ErasedTenantRow
+/** What erasing an agent returns: how many rows went. */
+interface ErasedAgentRow
 {
   readonly removed: number;
 }
@@ -147,8 +147,9 @@ interface RescheduledRow
 
 interface ScopeRow
 {
-  readonly applicationId: string;
+  readonly platformId: string;
   readonly tenantId: string;
+  readonly agentId: string;
 }
 
 interface NotifiedRow
@@ -526,7 +527,7 @@ export class PostgreSqlReminders implements IReminderRepository
       {
         const changed = await sql<ChangedRow>`INSERT INTO reminder_person_zone (person_id, time_zone)
           VALUES (${facts.personId}, ${facts.timeZone})
-          ON CONFLICT (application_id, tenant_id, person_id) DO UPDATE
+          ON CONFLICT (platform_id, tenant_id, agent_id, person_id) DO UPDATE
           SET time_zone = EXCLUDED.time_zone, updated_at = now()
           WHERE reminder_person_zone.time_zone IS DISTINCT FROM EXCLUDED.time_zone
           RETURNING person_id AS "personId"`.execute(transaction);
@@ -724,7 +725,8 @@ export class PostgreSqlReminders implements IReminderRepository
 
   async scopesDue(now: string): Promise<readonly ReminderScope[]>
   {
-    const { rows } = await sql<ScopeRow>`SELECT application_id AS "applicationId", tenant_id AS "tenantId"
+    const { rows } = await sql<ScopeRow>`SELECT platform_id AS "platformId", tenant_id AS "tenantId",
+        agent_id AS "agentId"
       FROM reminder_scopes_due(${now}::timestamptz)`.execute(this.database);
     return rows;
   }
@@ -868,11 +870,11 @@ export class PostgreSqlReminders implements IReminderRepository
     });
   }
 
-  eraseTenant(scope: ReminderScope): Promise<number>
+  eraseAgent(scope: ReminderScope): Promise<number>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const { rows } = await sql<ErasedTenantRow>`SELECT reminder_erase_tenant() AS removed`.execute(
+      const { rows } = await sql<ErasedAgentRow>`SELECT reminder_erase_agent() AS removed`.execute(
         transaction,
       );
       return rows[0]?.removed ?? 0;

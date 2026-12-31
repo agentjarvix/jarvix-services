@@ -10,14 +10,14 @@ const delivered: ReminderNoticeSender = () =>
   Promise.resolve({ delivery: { failure: null, status: 200 }, retryAt: null });
 const now = new Date("2026-12-24T12:00:00Z");
 
-it("notifies and sends for each tenant that is due, and one tenant's failure never stops the others", async () =>
+it("notifies and sends for each agent that is due, and one agent's failure never stops the others", async () =>
 {
   const reminders = new InMemoryReminders();
   reminders.dueScopes = [
-    { applicationId: "app-a", tenantId: "t-2" },
-    { applicationId: "app-a", tenantId: "t-1" },
+    { platformId: "app-a", tenantId: "customer-1", agentId: "t-2" },
+    { platformId: "app-a", tenantId: "customer-1", agentId: "t-1" },
   ];
-  reminders.failingTenant = "t-2";
+  reminders.failingAgent = "t-2";
   reminders.dueNotices = [{ id: "event-1", body: "{}", attempts: 0 }];
   const failures: string[] = [];
   const result = await sweepDueReminders(
@@ -26,7 +26,7 @@ it("notifies and sends for each tenant that is due, and one tenant's failure nev
     now,
     100,
     "America/Sao_Paulo",
-    (scope) => failures.push(scope.tenantId),
+    (scope) => failures.push(scope.agentId),
     () => undefined,
   );
   expect(result).toEqual({ scopes: 2, notified: 2, sent: 1, failed: 1, withoutTarget: 0 });
@@ -34,23 +34,23 @@ it("notifies and sends for each tenant that is due, and one tenant's failure nev
   expect(reminders.attempted).toEqual(["t-1:event-1"]);
 });
 
-it("keeps the notices of an application with no target undelivered, reports its ids, and still serves the others", async () =>
+it("keeps the notices of a platform with no target undelivered, reports its ids, and still serves the others", async () =>
 {
   const reminders = new InMemoryReminders();
   reminders.dueScopes = [
-    { applicationId: "app-without", tenantId: "t-1" },
-    { applicationId: "app-a", tenantId: "t-1" },
+    { platformId: "app-without", tenantId: "customer-1", agentId: "t-1" },
+    { platformId: "app-a", tenantId: "customer-1", agentId: "t-1" },
   ];
   reminders.dueNotices = [{ id: "event-1", body: "{}", attempts: 0 }];
   const reported: string[] = [];
   const result = await sweepDueReminders(
     reminders,
-    (applicationId) => applicationId === "app-a" ? delivered : null,
+    (platformId) => platformId === "app-a" ? delivered : null,
     now,
     100,
     "America/Sao_Paulo",
     () => undefined,
-    (scope) => reported.push(`${scope.applicationId}/${scope.tenantId}`),
+    (scope) => reported.push(`${scope.platformId}/${scope.agentId}`),
   );
   expect(result).toMatchObject({ sent: 1, failed: 0, withoutTarget: 1 });
   expect(reported).toEqual(["app-without/t-1"]);

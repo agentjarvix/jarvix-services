@@ -59,7 +59,7 @@ it("reads the same rows in a direct call and through the Runtime", async () =>
   expect(through).toEqual(direct);
 });
 
-it("never returns another application's data, even with the same tenant and person ids", async () =>
+it("never returns another platform's data, even with the same agent and person ids", async () =>
 {
   const own = (await find(appAPerson)).reminders[0];
   if (own === undefined) throw new Error("The reminder is missing");

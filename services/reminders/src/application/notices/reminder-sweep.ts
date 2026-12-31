@@ -11,19 +11,19 @@ export interface ReminderSweepResult
   readonly notified: number;
   readonly sent: number;
   readonly failed: number;
-  /** Scopes whose notices were kept undelivered because their application has no target. */
+  /** Scopes whose notices were kept undelivered because their platform has no target. */
   readonly withoutTarget: number;
 }
 
 /**
- * One pass: for each application and tenant with something due at `now`, notify the alerts that are due, which keeps
- * their notices, and send the notices that are due to their application's target. An application with no target keeps
+ * One pass: for each platform and agent with something due at `now`, notify the alerts that are due, which keeps
+ * their notices, and send the notices that are due to their platform's target. A platform with no target keeps
  * its notices undelivered, as they are, and is reported by its ids; it is neither dropped nor given attempts it could
- * not make. One tenant's failure is reported and never stops the others.
+ * not make. One agent's failure is reported and never stops the others.
  */
 export async function sweepDueReminders(
   reminders: IReminderRepository,
-  senderFor: (applicationId: string) => ReminderNoticeSender | null,
+  senderFor: (platformId: string) => ReminderNoticeSender | null,
   now: Date,
   limit: number,
   defaultZone: string,
@@ -41,7 +41,7 @@ export async function sweepDueReminders(
     try
     {
       notified += await reminders.sweep(scope, now.toISOString(), limit);
-      const send = senderFor(scope.applicationId);
+      const send = senderFor(scope.platformId);
       if (send === null)
       {
         untargeted += 1;

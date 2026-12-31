@@ -1,7 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { appAPerson, type McpHarness, startHarness } from "./support/mcp-harness.ts";
+import { appAPerson, type McpHarness, newKindHeaders, startHarness } from "./support/mcp-harness.ts";
 
 const SavedSchema = z.object({ reminder: z.object({ title: z.string() }).optional() });
 
@@ -25,7 +25,9 @@ async function connectOf(era: "modern" | "legacy", authenticated = true): Promis
   await client.connect(
     new StreamableHTTPClientTransport(harness.url, {
       requestInit: {
-        headers: authenticated ? { authorization: `Bearer ${appAPerson.access}`, ...appAPerson.headers } : {},
+        headers: authenticated
+          ? { authorization: `Bearer ${appAPerson.access}`, ...newKindHeaders(appAPerson) }
+          : {},
       },
     }),
   );

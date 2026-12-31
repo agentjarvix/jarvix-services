@@ -37,7 +37,7 @@ const titles = async (caller: Caller): Promise<readonly string[]> =>
     item.title
   ).sort();
 const keyOf = (...parts: readonly string[]): string =>
-  JSON.stringify([JSON.stringify(["app-a", "t-1"]), ...parts]);
+  JSON.stringify([JSON.stringify(["app-a", "customer-of-t-1", "t-1"]), ...parts]);
 
 it("keeps the latest time zone of the person, and none when the header is absent", async () =>
 {
@@ -133,7 +133,7 @@ it("shows a person in two groups the lists of both in a direct call, and only th
   );
 });
 
-it("reads the same rows in a direct call and through the Runtime with the same headers, and never another application's", async () =>
+it("reads the same rows in a direct call and through the Runtime with the same headers, and never another platform's", async () =>
 {
   const facts = {
     "x-jarvix-time-zone": "Europe/Lisbon",

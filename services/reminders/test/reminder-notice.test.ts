@@ -12,6 +12,7 @@ const event: ReminderEvent = {
   id: "0199d2c0-7b1e-7c2a-8f3d-1a2b3c4d5e6f",
   event: "reminder.due",
   externalTenantId: randomUUID(),
+  externalAgentId: randomUUID(),
   sequence: null,
   createdAt: "2026-12-24T12:00:00Z",
   payload: {
@@ -33,7 +34,7 @@ function notice(attempts: number): ReminderNotice
   return { id: event.id, body: JSON.stringify(event), attempts };
 }
 
-it("signs an event the application can verify and read back as the same event", () =>
+it("signs an event the platform can verify and read back as the same event", () =>
 {
   const body = JSON.stringify(event);
   const headers = signWebhook({ id: event.id, body, secrets: [secret], sentAt: new Date() });
@@ -96,6 +97,7 @@ it("reads a daily summary with its Reminders, or one kept before they were told,
     id: event.id,
     event: "reminder.daily_summary_due",
     externalTenantId: event.externalTenantId,
+    externalAgentId: event.externalAgentId,
     sequence: null,
     createdAt: event.createdAt,
     payload: {

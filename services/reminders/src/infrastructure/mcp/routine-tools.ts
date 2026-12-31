@@ -363,8 +363,8 @@ export function registerRoutineTools(
     }));
 }
 
-/** The tool only the application calls, at /mcp/application, when the work of a run ends. */
-export function registerApplicationRoutineTools(
+/** The tool only the platform calls, at /mcp/platform, when the work of a run ends. */
+export function registerPlatformRoutineTools(
   server: McpServer,
   dependencies: RoutineToolDependencies,
   scope: ReminderScope,

@@ -46,7 +46,7 @@ export interface RefusedRoutine
   readonly status: "MAXIMUM_ACTIVE" | "NEVER_RUNS";
 }
 
-/** What came of a run, as the application tells it. */
+/** What came of a run, as the platform tells it. */
 export interface RoutineRunResult
 {
   readonly routineId: string;
@@ -75,7 +75,7 @@ export interface RoutineRunRecorded
   readonly groupId: string | null;
 }
 
-/** The routines of the people and Groups of an application's tenants. The sweep of the Reminders opens their runs. */
+/** The routines of the people and Groups of a platform's agents. The sweep of the Reminders opens their runs. */
 export interface IRoutineRepository
 {
   /** Create or change a routine. Changing one that is paused leaves it paused. */

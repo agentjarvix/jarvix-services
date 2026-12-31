@@ -20,7 +20,7 @@ import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/d
 
 /** A task heard in a Group, from its proposal to the yes, the no or the silence, on the real store. */
 const defaultZone = "America/Sao_Paulo";
-const applicationId = `app-${randomUUID()}`;
+const platformId = `app-${randomUUID()}`;
 const ana = "person-ana";
 const bia = "person-bia";
 const team = "group-team";
@@ -69,14 +69,14 @@ let reminders: PostgreSqlReminders;
 let owner: pg.Pool;
 let url: URL;
 let close: () => Promise<void>;
-let tenant: string;
+let agent: string;
 /** Friday, 2027-01-01, 09:00 in São Paulo. */
 const friday = "2027-01-01T12:00:00.000Z";
 let clock = new Date(friday);
 
 const verify: AccessVerifier = (access) =>
   access === "access-of-app"
-    ? Promise.resolve(applicationId)
+    ? Promise.resolve(platformId)
     : Promise.reject(new AccessRefused("signature"));
 
 beforeAll(async () =>
@@ -117,7 +117,7 @@ afterAll(async () =>
 
 beforeEach(() =>
 {
-  tenant = `tenant-${randomUUID()}`;
+  agent = `tenant-${randomUUID()}`;
   clock = new Date(friday);
 });
 
@@ -136,20 +136,26 @@ const alone = (personId: string): Headers => ({
   "x-jarvix-person-groups": team,
 });
 
-/** The application's own call about a Group, which names no person. */
+/** The platform's own call about a Group, which names no person. */
 const aboutGroup = (groupId = team): Headers => ({ "x-jarvix-group": groupId });
 
 async function connected<Result>(
   headers: Headers,
-  surface: "MODEL" | "APPLICATION",
+  surface: "MODEL" | "PLATFORM",
   use: (client: Client) => Promise<Result>,
 ): Promise<Result>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
-    new StreamableHTTPClientTransport(surface === "APPLICATION" ? new URL("/mcp/application", url) : url, {
+    new StreamableHTTPClientTransport(surface === "PLATFORM" ? new URL("/mcp/platform", url) : url, {
       requestInit: {
-        headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": tenant, ...headers },
+        headers: {
+          authorization: "Bearer access-of-app",
+          "x-jarvix-platform": platformId,
+          "x-jarvix-tenant": `customer-of-${agent}`,
+          "x-jarvix-agent": agent,
+          ...headers,
+        },
       },
     }),
   );
@@ -168,7 +174,7 @@ const tool = <Schema extends z.ZodType>(
   name: string,
   input: Record<string, unknown>,
   schema: Schema,
-  surface: "MODEL" | "APPLICATION" = "MODEL",
+  surface: "MODEL" | "PLATFORM" = "MODEL",
 ): Promise<z.infer<Schema>> =>
   connected(
     headers,
@@ -205,12 +211,12 @@ async function proposed(input: Record<string, unknown> = {}, headers = inGroup(a
 }
 
 const ask = (askedAt: string, headers = aboutGroup()) =>
-  tool(headers, "ask_proposals", { askedAt }, AskedSchema, "APPLICATION");
+  tool(headers, "ask_proposals", { askedAt }, AskedSchema, "PLATFORM");
 
 const titles = async (status: string, headers = inGroup(ana)): Promise<readonly string[]> =>
   (await tool(headers, "find_reminders", { status }, FoundSchema)).reminders.map((item) => item.title).sort();
 
-/** What the application of this test's tenant is sent by one sweep at that moment. */
+/** What the platform of this test's agent is sent by one sweep at that moment. */
 async function sweptAt(at: string): Promise<readonly ReminderEvent[]>
 {
   clock = new Date(at);
@@ -218,7 +224,7 @@ async function sweptAt(at: string): Promise<readonly ReminderEvent[]>
   const sender: ReminderNoticeSender = (notice) =>
   {
     const event = ReminderEventSchema.parse(JSON.parse(notice.body));
-    if (event.externalTenantId === tenant) sent.push(event);
+    if (event.externalAgentId === agent) sent.push(event);
     return Promise.resolve({ delivery: { failure: null, status: 200 }, retryAt: null });
   };
   const failures: unknown[] = [];
@@ -241,17 +247,17 @@ const proposedIn = (events: readonly ReminderEvent[]): readonly Proposed[] =>
 /** A moment some minutes after Friday's 09:00. */
 const later = (minutes: number): string => new Date(Date.parse(friday) + minutes * 60 * 1000).toISOString();
 
-/** The proposals a tenant still has, in the table. */
+/** The proposals a agent still has, in the table. */
 async function kept(): Promise<number>
 {
   const { rows } = await owner.query<CountRow>(
-    "SELECT count(*)::integer AS count FROM services_reminders.reminder WHERE tenant_id = $1 AND proposed_at IS NOT NULL",
-    [tenant],
+    "SELECT count(*)::integer AS count FROM services_reminders.reminder WHERE agent_id = $1 AND proposed_at IS NOT NULL",
+    [agent],
   );
   return rows[0]?.count ?? 0;
 }
 
-it("tells the application of each new proposal once, and nobody else: no alert, no assignment, in no list", async () =>
+it("tells the platform of each new proposal once, and nobody else: no alert, no assignment, in no list", async () =>
 {
   const id = await proposed();
   // Said again, it is changed, and there is nothing new to tell.
@@ -383,14 +389,14 @@ it("deletes a proposal 24 hours after the question, and one never asked about 48
   expect(await titles("OPEN")).toEqual(["Café"]);
 });
 
-it("lets the application give up on what it could not ask, only in the Group it names", async () =>
+it("lets the platform give up on what it could not ask, only in the Group it names", async () =>
 {
   const first = await proposed();
   await ask(later(5));
   const second = await proposed({ title: "Reservar a sala" });
   const elsewhere = await proposed({}, inGroup(ana, otherTeam));
   const discard = (reminderIds: readonly string[] | null) =>
-    tool(aboutGroup(), "discard_proposals", { reminderIds }, DiscardedSchema, "APPLICATION");
+    tool(aboutGroup(), "discard_proposals", { reminderIds }, DiscardedSchema, "PLATFORM");
   // With null, those not asked about yet: the ones asked wait for their answer.
   expect(await discard(null)).toEqual({ discarded: [second] });
   expect(await discard([first, elsewhere])).toEqual({ discarded: [first] });
@@ -399,7 +405,7 @@ it("lets the application give up on what it could not ask, only in the Group it 
   const refused = { "x-jarvix-person": ana };
   expect((await ask(later(9), refused)).refused).toBeDefined();
   expect(
-    (await tool(refused, "discard_proposals", { reminderIds: null }, DiscardedSchema, "APPLICATION")).refused,
+    (await tool(refused, "discard_proposals", { reminderIds: null }, DiscardedSchema, "PLATFORM")).refused,
   ).toBeDefined();
 });
 
@@ -477,7 +483,7 @@ it("erases a Group's proposals and what was still to be told of them", async () 
     "erase_group",
     { groupId: team },
     ErasedSchema,
-    "APPLICATION",
+    "PLATFORM",
   );
   expect(await kept()).toBe(0);
   expect(await sweptAt(later(1))).toEqual([]);

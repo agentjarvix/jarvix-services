@@ -19,9 +19,9 @@ import { PostgreSqlReminders } from "../../../src/infrastructure/postgresql/remi
 import { PostgreSqlRoutines } from "../../../src/infrastructure/postgresql/routine/postgresql-routines.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
-/** Routines from the tool a person's words reach to the notice the application gets, on the real store. */
+/** Routines from the tool a person's words reach to the notice the platform gets, on the real store. */
 const defaultZone = "America/Sao_Paulo";
-const applicationId = `app-${randomUUID()}`;
+const platformId = `app-${randomUUID()}`;
 const ana = "person-ana";
 const bia = "person-bia";
 const team = "group-team";
@@ -82,14 +82,14 @@ let reminders: PostgreSqlReminders;
 let owner: pg.Pool;
 let url: URL;
 let close: () => Promise<void>;
-let tenant: string;
+let agent: string;
 /** Friday, 2027-01-01, 09:00 in São Paulo. */
 const friday = new Date("2027-01-01T12:00:00Z");
 let clock = friday;
 
 const verify: AccessVerifier = (access) =>
   access === "access-of-app"
-    ? Promise.resolve(applicationId)
+    ? Promise.resolve(platformId)
     : Promise.reject(new AccessRefused("signature"));
 
 beforeAll(async () =>
@@ -130,7 +130,7 @@ afterAll(async () =>
 
 beforeEach(() =>
 {
-  tenant = `tenant-${randomUUID()}`;
+  agent = `tenant-${randomUUID()}`;
   clock = friday;
 });
 
@@ -160,12 +160,18 @@ async function tool<Schema extends z.ZodType>(
   schema: Schema,
 ): Promise<z.infer<Schema>>
 {
-  const application = name === "record_routine_run" || name.startsWith("erase_");
+  const platform = name === "record_routine_run" || name.startsWith("erase_");
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
-    new StreamableHTTPClientTransport(application ? new URL("/mcp/application", url) : url, {
+    new StreamableHTTPClientTransport(platform ? new URL("/mcp/platform", url) : url, {
       requestInit: {
-        headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": tenant, ...headers },
+        headers: {
+          authorization: "Bearer access-of-app",
+          "x-jarvix-platform": platformId,
+          "x-jarvix-tenant": `customer-of-${agent}`,
+          "x-jarvix-agent": agent,
+          ...headers,
+        },
       },
     }),
   );
@@ -186,7 +192,7 @@ async function created(headers: Headers, input: Record<string, unknown> = {}): P
   return saved.routine?.id ?? "";
 }
 
-/** What the application of this test's tenant is sent by one sweep at that moment. */
+/** What the platform of this test's agent is sent by one sweep at that moment. */
 async function sweptAt(at: string): Promise<readonly ReminderEvent[]>
 {
   clock = new Date(at);
@@ -194,7 +200,7 @@ async function sweptAt(at: string): Promise<readonly ReminderEvent[]>
   const sender: ReminderNoticeSender = (notice) =>
   {
     const event = ReminderEventSchema.parse(JSON.parse(notice.body));
-    if (event.externalTenantId === tenant) sent.push(event);
+    if (event.externalAgentId === agent) sent.push(event);
     return Promise.resolve({ delivery: { failure: null, status: 200 }, retryAt: null });
   };
   const failures: unknown[] = [];
@@ -543,13 +549,13 @@ it("ends with its last day, and refuses one that would never run", async () =>
   expect(await record(last, "FAILED")).toMatchObject({ recorded: true, paused: false, runsAgain: false });
 });
 
-it("erases routines and what they kept with their person, Group and tenant, and keeps tenants apart", async () =>
+it("erases routines and what they kept with their person, Group and agent, and keeps agents apart", async () =>
 {
   const count = async (): Promise<number> =>
     (await owner.query<CountRow>(
-      "SELECT count(*)::integer AS count FROM services_reminders.routine WHERE tenant_id = $1",
+      "SELECT count(*)::integer AS count FROM services_reminders.routine WHERE agent_id = $1",
       [
-        tenant,
+        agent,
       ],
     )).rows[0]?.count ?? 0;
   await created(alone(ana));
@@ -560,19 +566,19 @@ it("erases routines and what they kept with their person, Group and tenant, and 
   expect(await count()).toBe(1);
   expect(
     (await owner.query(
-      "SELECT created_by_id, last_result, pause_reason, results_in_private FROM services_reminders.routine WHERE tenant_id = $1",
-      [tenant],
+      "SELECT created_by_id, last_result, pause_reason, results_in_private FROM services_reminders.routine WHERE agent_id = $1",
+      [agent],
     )).rows,
   ).toEqual([
     { created_by_id: null, last_result: null, pause_reason: "CREATOR_LEFT", results_in_private: null },
   ]);
-  const own = tenant;
-  tenant = `tenant-${randomUUID()}`;
+  const own = agent;
+  agent = `tenant-${randomUUID()}`;
   await created(alone(bia));
   expect((await tool(inTeam(bia), "find_routines", {}, FoundSchema)).routines).toEqual([]);
-  await tool({}, "erase_tenant", {}, ErasedSchema);
+  await tool({}, "erase_agent", {}, ErasedSchema);
   expect(await count()).toBe(0);
-  tenant = own;
+  agent = own;
   expect(await count()).toBe(1);
   await tool({}, "erase_group", { groupId: team }, ErasedSchema);
   expect(await count()).toBe(0);

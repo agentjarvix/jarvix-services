@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApplicationIdSchema } from "../../services/reminder/application-id.ts";
+import { ExternalIdSchema } from "../../services/reminder/external-id.ts";
 
 type ReminderListState = Readonly<z.infer<typeof ReminderList.schema>>;
 
@@ -9,7 +9,7 @@ export class ReminderList implements ReminderListState
   static readonly schema = z.strictObject({
     id: z.uuid(),
     name: z.string().trim().min(1),
-    ownerId: ApplicationIdSchema,
+    ownerId: ExternalIdSchema,
     ownerKind: z.enum(["PERSON", "GROUP"]),
     createdAt: z.iso.datetime({ offset: true }),
   });

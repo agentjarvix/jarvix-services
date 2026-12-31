@@ -21,7 +21,7 @@ afterAll(async () =>
   await harness.close();
 });
 
-/** A person of an application with a tenant of their own, so no test reads another's reminders. */
+/** A person of a platform with an agent of their own, so no test reads another's reminders. */
 function person(headers: Record<string, string> = {}): Caller
 {
   return {
@@ -408,7 +408,7 @@ it("notes with a yes only the tasks the group was asked about, and leaves one he
   expect((await find(caller, "PROPOSED")).reminders).toMatchObject([{ id: later }]);
 });
 
-it("offers exactly these tools on /mcp and on /mcp/application, and these three resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>
+it("offers exactly these tools on /mcp and on /mcp/platform, and these three resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>
 {
   const { connect } = await import("./support/mcp-harness.ts");
   const client = await connect(harness, person());
@@ -441,29 +441,29 @@ it("offers exactly these tools on /mcp and on /mcp/application, and these three 
   {
     await client.close();
   }
-  const application = await connect(harness, person(), "APPLICATION");
+  const platform = await connect(harness, person(), "PLATFORM");
   try
   {
-    expect((await application.listTools()).tools.map((item) => item.name).sort()).toEqual([
+    expect((await platform.listTools()).tools.map((item) => item.name).sort()).toEqual([
       "ask_proposals",
       "complete_work_reminders",
       "discard_proposals",
+      "erase_agent",
       "erase_group",
       "erase_person",
-      "erase_tenant",
       "fire_talk_alerts",
       "link_work_reminder",
       "record_routine_run",
       "set_work_reminders_open",
     ]);
-    expect((await application.listResources().then((listed) => listed.resources, () => [])).length).toBe(0);
-    // A model tool is not served on the application's path.
-    await expect(application.callTool({ name: "find_reminders", arguments: { status: "OPEN" } })).rejects
+    expect((await platform.listResources().then((listed) => listed.resources, () => [])).length).toBe(0);
+    // A model tool is not served on the platform's path.
+    await expect(platform.callTool({ name: "find_reminders", arguments: { status: "OPEN" } })).rejects
       .toMatchObject({ code: -32602 });
   }
   finally
   {
-    await application.close();
+    await platform.close();
   }
 });
 
@@ -485,7 +485,7 @@ it("fires the alerts that wait for whom the caller talked with, once each, only 
   expect((await call(caller, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([]);
   const nobody: Caller = { access: caller.access, headers: { "x-jarvix-tenant": "t-nobody" } };
   expect((await call(nobody, "fire_talk_alerts", talked, FiredSchema)).refused).toEqual(expect.any(String));
-  const client = await (await import("./support/mcp-harness.ts")).connect(harness, caller, "APPLICATION");
+  const client = await (await import("./support/mcp-harness.ts")).connect(harness, caller, "PLATFORM");
   try
   {
     for (const bad of [
@@ -520,11 +520,11 @@ it("returns the undated Reminders with a due range only when asked to include th
 
 it("assigns a group's Reminder only to a member of that group, and a personal one to nobody, checking only when the assignee or the list changes (REM-024)", async () =>
 {
-  const tenant = `t-${randomUUID()}`;
+  const agent = `t-${randomUUID()}`;
   const group = (members: string): Caller => ({
     access: "access-of-app-a",
     headers: {
-      "x-jarvix-tenant": tenant,
+      "x-jarvix-tenant": agent,
       "x-jarvix-person": "person-1",
       "x-jarvix-group": "group-1",
       "x-jarvix-group-members": members,
@@ -532,7 +532,7 @@ it("assigns a group's Reminder only to a member of that group, and a personal on
   });
   const personal: Caller = {
     access: "access-of-app-a",
-    headers: { "x-jarvix-tenant": tenant, "x-jarvix-person": "person-1" },
+    headers: { "x-jarvix-tenant": agent, "x-jarvix-person": "person-1" },
   };
   const refusedPersonal = await save(personal, { title: "Pessoal", assigneeId: "person-2" });
   expect(refusedPersonal.saved).toBe(false);
@@ -567,11 +567,11 @@ it("assigns a group's Reminder only to a member of that group, and a personal on
 
 it("notifies a new assignee other than the speaker once when assigned outside the group, and nobody in the group's own conversation or when the assignee is the speaker or unchanged (REM-026)", async () =>
 {
-  const tenant = `t-${randomUUID()}`;
+  const agent = `t-${randomUUID()}`;
   const group: Caller = {
     access: "access-of-app-a",
     headers: {
-      "x-jarvix-tenant": tenant,
+      "x-jarvix-tenant": agent,
       "x-jarvix-person": "person-1",
       "x-jarvix-group": "group-1",
       "x-jarvix-group-members": "person-1,person-2",
@@ -584,7 +584,7 @@ it("notifies a new assignee other than the speaker once when assigned outside th
   const alone: Caller = {
     access: "access-of-app-a",
     headers: {
-      "x-jarvix-tenant": tenant,
+      "x-jarvix-tenant": agent,
       "x-jarvix-person": "person-1",
       "x-jarvix-person-groups": "group-1",
     },
@@ -608,11 +608,11 @@ it("notifies a new assignee other than the speaker once when assigned outside th
 
 it("in a group, fires every waiting member except the talker, and without the group only the caller (REM-013)", async () =>
 {
-  const tenant = `t-${randomUUID()}`;
+  const agent = `t-${randomUUID()}`;
   const group: Caller = {
     access: "access-of-app-a",
     headers: {
-      "x-jarvix-tenant": tenant,
+      "x-jarvix-tenant": agent,
       "x-jarvix-person": "person-1",
       "x-jarvix-group": "group-1",
       "x-jarvix-group-members": "person-1,person-2,person-3",
@@ -635,7 +635,7 @@ it("in a group, fires every waiting member except the talker, and without the gr
   const talked = { talkedPersonId: "person-1", talkedProviderId: null };
   const direct: Caller = {
     access: group.access,
-    headers: { "x-jarvix-tenant": tenant, "x-jarvix-person": "person-2" },
+    headers: { "x-jarvix-tenant": agent, "x-jarvix-person": "person-2" },
   };
   expect((await call(direct, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([second]);
   harness.store.waitingTalk.push({ recipientId: "person-2", personId: "person-1", alert: second });
@@ -644,11 +644,11 @@ it("in a group, fires every waiting member except the talker, and without the gr
 
 it("in a group's work, a provider talking fires every waiting member, and without the group only the caller (REM-013)", async () =>
 {
-  const tenant = `t-${randomUUID()}`;
+  const agent = `t-${randomUUID()}`;
   const group: Caller = {
     access: "access-of-app-a",
     headers: {
-      "x-jarvix-tenant": tenant,
+      "x-jarvix-tenant": agent,
       "x-jarvix-person": "person-1",
       "x-jarvix-group": "group-1",
       "x-jarvix-group-members": "person-1,person-2,person-3",
@@ -670,7 +670,7 @@ it("in a group's work, a provider talking fires every waiting member, and withou
   const talked = { talkedPersonId: null, talkedProviderId: "provider-7" };
   const direct: Caller = {
     access: group.access,
-    headers: { "x-jarvix-tenant": tenant, "x-jarvix-person": "person-2" },
+    headers: { "x-jarvix-tenant": agent, "x-jarvix-person": "person-2" },
   };
   expect((await call(direct, "fire_talk_alerts", talked, FiredSchema)).fired).toEqual([second]);
   harness.store.waitingTalk.push({
@@ -700,11 +700,11 @@ it("counts today and a past alert in the zone of the person who speaks, not the 
 
 it("changes where a group's Reminder is reminded, in both directions, and refuses to send it to someone other than who asks", async () =>
 {
-  const tenant = `t-${randomUUID()}`;
+  const agent = `t-${randomUUID()}`;
   const member = (id: string): Caller => ({
     access: "access-of-app-a",
     headers: {
-      "x-jarvix-tenant": tenant,
+      "x-jarvix-tenant": agent,
       "x-jarvix-person": id,
       "x-jarvix-group": "group-1",
       "x-jarvix-group-members": "person-1,person-2",

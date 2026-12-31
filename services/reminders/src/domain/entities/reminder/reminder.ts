@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ApplicationIdSchema } from "../../services/reminder/application-id.ts";
+import { ExternalIdSchema } from "../../services/reminder/external-id.ts";
 import { ReminderRecurrenceSchema } from "../../services/reminder/reminder-recurrence.ts";
 
 const reminderPriorities = ["LOW", "MEDIUM", "HIGH"] as const;
@@ -9,7 +9,7 @@ const reminderAlertKinds = ["AT", "BEFORE_DUE", "WHEN_TALKING"] as const;
 /**
  * When a Reminder alerts: at a local moment ("sexta às 9h"), a number of minutes before its due date and time ("1 dia
  * antes"), each reaching its person at that moment in their own timezone; or when the person who set it next talks with
- * someone ("quando eu falar com o Carlos"), a provider the application knows, or a person.
+ * someone ("quando eu falar com o Carlos"), a provider the platform knows, or a person.
  */
 const ReminderAlertSchema = z.strictObject({
   kind: z.enum(reminderAlertKinds),
@@ -18,9 +18,9 @@ const ReminderAlertSchema = z.strictObject({
   /** How many minutes before the due date and time a BEFORE_DUE alert fires. */
   offsetMinutes: z.int().nonnegative().optional(),
   /** The person a WHEN_TALKING alert waits for. */
-  targetPersonId: ApplicationIdSchema.optional(),
+  targetPersonId: ExternalIdSchema.optional(),
   /** The Provider a WHEN_TALKING alert waits for. */
-  targetProviderId: ApplicationIdSchema.optional(),
+  targetProviderId: ExternalIdSchema.optional(),
   /** The name of whom a WHEN_TALKING alert waits for, as the person was shown it. */
   targetName: z.string().trim().min(1).optional(),
   /** Whether the alert repeats until the person confirms it. */
@@ -90,7 +90,7 @@ export class Reminder implements ReminderState
     /** Whether this recurring Reminder is the person's summary of each day's Reminders, sent at its alert. */
     dailySummary: z.boolean(),
     /** The member of the list's group this Reminder is assigned to, whom its alert in the group names; null when unassigned. */
-    assigneeId: ApplicationIdSchema.nullable(),
+    assigneeId: ExternalIdSchema.nullable(),
     /**
      * Whether the alerts of a group's Reminder go in private, to its assignee or, with none, to its creator, and not in
      * the group; false on a person's list, where they always do.
@@ -100,10 +100,10 @@ export class Reminder implements ReminderState
     recipient: z.json().nullable(),
     /** The case this Reminder belongs to; opaque, the caller's id. */
     caseId: z.uuid().nullable(),
-    /** Whether the work of caseId is still going on, as the application last told: kept next to the link, never erased with it. */
+    /** Whether the work of caseId is still going on, as the platform last told: kept next to the link, never erased with it. */
     caseOpen: z.boolean(),
     completedAt: z.iso.datetime({ offset: true }).nullable(),
-    createdById: ApplicationIdSchema.nullable(),
+    createdById: ExternalIdSchema.nullable(),
     createdAt: z.iso.datetime({ offset: true }),
     /** When it was heard in a Group and proposed, until someone there says yes; null on an ordinary Reminder. */
     proposedAt: z.iso.datetime({ offset: true }).nullable(),

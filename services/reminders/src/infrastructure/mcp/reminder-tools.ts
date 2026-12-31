@@ -22,7 +22,7 @@ export interface ReminderToolDependencies
 {
   readonly reminders: IReminderRepository;
   readonly now: () => Date;
-  /** The time zone of a person's local dates and times, as the application did not give one. */
+  /** The time zone of a person's local dates and times, as the platform did not give one. */
   readonly timeZone: string;
   readonly log: ResultLog;
 }
@@ -95,7 +95,7 @@ export const ReminderRecipientInputSchema = z.strictObject({
     "A telephone in international format, such as +5520999990000.",
   ),
   personReference: z.string().min(1).max(200).nullable().optional().describe(
-    "The reference of someone the application already knows, as find_contacts gave it.",
+    "The reference of someone the platform already knows, as find_contacts gave it.",
   ),
 }).refine(
   (recipient) => ((recipient.address ?? null) !== null) !== ((recipient.personReference ?? null) !== null),
@@ -470,7 +470,7 @@ const DiscardProposalsOutputSchema = z.strictObject({
   discarded: z.array(z.uuid()).readonly(),
   refused: z.string().optional(),
 });
-/** A proposal as the application asks the Group about it. */
+/** A proposal as the platform asks the Group about it. */
 const AskedProposalSchema = z.strictObject({
   reminderId: z.uuid(),
   title: z.string(),
@@ -523,12 +523,12 @@ const EraseGroupInputSchema = z.strictObject({
 
 const EraseGroupOutputSchema = z.strictObject({ erased: z.literal(true) });
 
-const EraseTenantInputSchema = z.strictObject({});
+const EraseAgentInputSchema = z.strictObject({});
 
-const EraseTenantOutputSchema = z.strictObject({ erased: z.literal(true) });
+const EraseAgentOutputSchema = z.strictObject({ erased: z.literal(true) });
 
 const ErasePersonInputSchema = z.strictObject({
-  personId: z.string().min(1).max(200).describe("The person who was erased, as the application knows them."),
+  personId: z.string().min(1).max(200).describe("The person who was erased, as the platform knows them."),
 });
 
 const ErasePersonOutputSchema = z.strictObject({ erased: z.literal(true) });
@@ -687,7 +687,7 @@ function reminderContent(
   };
 }
 
-/** The time zone of the person speaking, as the application last told it; the service's own only where it never did. */
+/** The time zone of the person speaking, as the platform last told it; the service's own only where it never did. */
 export function zoneOf(recipients: readonly ReminderRecipient[], actorId: string, fallback: string): string
 {
   return recipients.find((recipient) => recipient.recipientId === actorId)?.timeZone ?? fallback;
@@ -839,7 +839,7 @@ async function saveReminder(
   );
   const entry = await reminders.read(audience.scope, audience.owners, saved.id);
   if (entry === null) throw new Error("The saved Reminder is not available to this caller");
-  // A new assignee other than the speaker is told once, by a notice for the application. In the conversation of the
+  // A new assignee other than the speaker is told once, by a notice for the platform. In the conversation of the
   // group that owns the list there is none: what is answered there already tells the group. A proposal tells nobody.
   const newAssignee = saved.assigneeId !== null
     && saved.proposedAt === null
@@ -1069,7 +1069,7 @@ export function registerReminderTools(
     }));
 }
 
-/** Whom the alerts of the Reminders of an application call reach, for saving them again with the same alerts. */
+/** Whom the alerts of the Reminders of a platform call reach, for saving them again with the same alerts. */
 async function workRecipients(
   audience: ReminderGroupAudience,
   reminders: IReminderRepository,
@@ -1082,10 +1082,10 @@ async function workRecipients(
 }
 
 /**
- * The tool only the application calls, at /mcp/application: it tells the service that the caller talked with a person
+ * The tool only the platform calls, at /mcp/platform: it tells the service that the caller talked with a person
  * or a provider. No model is offered it.
  */
-export function registerApplicationReminderTools(
+export function registerPlatformReminderTools(
   server: McpServer,
   audience: ReminderGroupAudience | null,
   dependencies: ReminderToolDependencies,
@@ -1096,7 +1096,7 @@ export function registerApplicationReminderTools(
 
   server.registerTool("fire_talk_alerts", {
     description:
-      "Fire the \"when talking\" alerts of the caller that wait for the person or provider they just talked with: each fires once, and the application is told in a notice. Call it when the caller exchanges a message with that person or provider, never for the caller's own message. In a group's conversation, talkedPersonId is the person who talked in the group: the alerts waiting for them fire for every other member of the group; a provider's alerts fire for every member of the group.",
+      "Fire the \"when talking\" alerts of the caller that wait for the person or provider they just talked with: each fires once, and the platform is told in a notice. Call it when the caller exchanges a message with that person or provider, never for the caller's own message. In a group's conversation, talkedPersonId is the person who talked in the group: the alerts waiting for them fire for every other member of the group; a provider's alerts fire for every member of the group.",
     inputSchema: FireTalkAlertsInputSchema,
     outputSchema: FireTalkAlertsOutputSchema,
   }, (input) =>
@@ -1164,21 +1164,21 @@ export function registerApplicationReminderTools(
       return { erased: true as const };
     }));
 
-  server.registerTool("erase_tenant", {
+  server.registerTool("erase_agent", {
     description:
-      "A tenant was deleted: every list, Reminder, routine, alert, talk alert, notice, zone and group member it holds leaves. Another tenant's stay. Calling again changes nothing, so the application repeats it until it is done.",
-    inputSchema: EraseTenantInputSchema,
-    outputSchema: EraseTenantOutputSchema,
+      "An agent was deleted: every list, Reminder, routine, alert, talk alert, notice, zone and group member it holds leaves. Another agent's stay. Calling again changes nothing, so the platform repeats it until it is done.",
+    inputSchema: EraseAgentInputSchema,
+    outputSchema: EraseAgentOutputSchema,
   }, () =>
-    sized(log, "erase_tenant", async () =>
+    sized(log, "erase_agent", async () =>
     {
-      await reminders.eraseTenant(scope);
+      await reminders.eraseAgent(scope);
       return { erased: true as const };
     }));
 
   server.registerTool("erase_group", {
     description:
-      "A group was deleted: the lists it owns leave with their Reminders and alerts, its routines too, and so do the members the application told of it. Other people's and groups' lists stay. Calling again changes nothing.",
+      "A group was deleted: the lists it owns leave with their Reminders and alerts, its routines too, and so do the members the platform told of it. Other people's and groups' lists stay. Calling again changes nothing.",
     inputSchema: EraseGroupInputSchema,
     outputSchema: EraseGroupOutputSchema,
   }, (input) =>

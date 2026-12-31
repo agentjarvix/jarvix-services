@@ -5,7 +5,6 @@ import {
   CallerHeaderInvalid,
   CallerRefused,
   readServiceCaller,
-  type ServiceCaller,
 } from "@agentjarvix/sdk/access";
 import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
@@ -13,10 +12,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import type { IRoutineRepository } from "../../domain/repositories/routine/i-routine-repository.ts";
 import { reportError } from "../sentry/error-reports.ts";
+import { type CustomerCaller, withCustomer } from "./customer-caller.ts";
 import { registerReminderResources } from "./reminder-resources.ts";
-import { registerApplicationReminderTools, registerReminderTools } from "./reminder-tools.ts";
-import { reminderApplicationAudience, reminderAudience } from "./reminders-audience.ts";
-import { registerApplicationRoutineTools, registerRoutineTools } from "./routine-tools.ts";
+import { registerPlatformReminderTools, registerReminderTools } from "./reminder-tools.ts";
+import { reminderAudience, reminderPlatformAudience } from "./reminders-audience.ts";
+import { registerPlatformRoutineTools, registerRoutineTools } from "./routine-tools.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
@@ -29,7 +29,7 @@ const maxRequestBodySize = 4 * 1024 * 1024;
 export interface RemindersMcpDependencies
 {
   readonly verify: AccessVerifier;
-  /** The client ids of the callers trusted to name any application, as the Runtime is; from configuration. */
+  /** The client ids of the callers trusted to name any platform, as the Runtime is; from configuration. */
   readonly trustedClients: ReadonlySet<string>;
   readonly log: ResultLog;
   readonly reminders: IReminderRepository;
@@ -37,31 +37,31 @@ export interface RemindersMcpDependencies
   /** How many routines a person, or a Group, may have active at once. */
   readonly maximumActiveRoutines: number;
   readonly now: () => Date;
-  /** The time zone of local dates and times when the application gives none. */
+  /** The time zone of local dates and times when the platform gives none. */
   readonly timeZone: string;
 }
 
-/** Who is served by a path: a run's model at /mcp, the application's own client at /mcp/application. */
-export type RemindersSurface = "MODEL" | "APPLICATION";
+/** Who is served by a path: a run's model at /mcp, the platform's own client at /mcp/platform. */
+export type RemindersSurface = "MODEL" | "PLATFORM";
 
 const surfaces: Readonly<Record<string, RemindersSurface>> = {
   "/mcp": "MODEL",
-  "/mcp/application": "APPLICATION",
+  "/mcp/platform": "PLATFORM",
 };
 
 /** The tools and resources offered to one call on one path, for the person and group the caller names. */
 export function createRemindersMcpServer(
-  caller: ServiceCaller,
+  caller: CustomerCaller,
   dependencies: RemindersMcpDependencies,
   surface: RemindersSurface,
 ): McpServer
 {
   const server = new McpServer({ name: "reminders", version: "0.1.0" });
-  if (surface === "APPLICATION")
+  if (surface === "PLATFORM")
   {
-    const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
-    registerApplicationReminderTools(server, reminderApplicationAudience(caller), dependencies, scope);
-    registerApplicationRoutineTools(server, dependencies, scope);
+    const scope = { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId };
+    registerPlatformReminderTools(server, reminderPlatformAudience(caller), dependencies, scope);
+    registerPlatformRoutineTools(server, dependencies, scope);
     return server;
   }
   const audience = reminderAudience(caller);
@@ -89,17 +89,19 @@ function bearer(request: IncomingMessage): string | undefined
 async function callerOf(
   request: IncomingMessage,
   dependencies: RemindersMcpDependencies,
-): Promise<ServiceCaller | number>
+): Promise<CustomerCaller | number>
 {
   const access = bearer(request);
   if (access === undefined) return 401;
   try
   {
-    const applicationId = await dependencies.verify(access);
-    return readServiceCaller(
+    const platformId = await dependencies.verify(access);
+    const caller = readServiceCaller(
       { get: (name) => header(request, name.toLowerCase()) ?? null },
-      { applicationId, trusted: dependencies.trustedClients.has(applicationId) },
+      { platformId, trusted: dependencies.trustedClients.has(platformId) },
     );
+    // A call of the earlier kind names no customer: refused, never served as the agent's own.
+    return withCustomer(caller) ?? 400;
   }
   catch (error)
   {
@@ -128,7 +130,7 @@ async function answer(
   if (caller.personId !== undefined)
   {
     await dependencies.reminders.noteCaller(
-      { applicationId: caller.applicationId, tenantId: caller.tenantId },
+      { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId },
       {
         personId: caller.personId,
         ...(caller.timeZone === undefined ? {} : { timeZone: caller.timeZone }),
@@ -148,7 +150,7 @@ async function answer(
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
-/** The HTTP server the clients call: the Runtime's run at /mcp, the application itself at /mcp/application. */
+/** The HTTP server the clients call: the Runtime's run at /mcp, the platform itself at /mcp/platform. */
 export function remindersMcpHttpServer(dependencies: RemindersMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>

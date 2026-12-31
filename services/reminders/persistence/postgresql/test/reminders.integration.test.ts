@@ -62,13 +62,17 @@ function duePayloads(notices: readonly ReminderNotice[]): readonly DuePayload[]
   );
 }
 
-/** What a migration does to the rows, from the comment that starts it: its functions may have changed since. */
+/**
+ * What a migration before V21 does to the rows, from the comment that starts it, with the columns as V21 names them: its
+ * functions may have changed since.
+ */
 function rowChangesOf(file: string, from: string): string
 {
   const migration = readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8");
   const start = migration.indexOf(from);
   if (start < 0) throw new Error(`${file} has no such part`);
-  return migration.slice(start).replaceAll("${flyway:defaultSchema}", "services_reminders");
+  return migration.slice(start).replaceAll("${flyway:defaultSchema}", "services_reminders")
+    .replaceAll("application_id", "platform_id").replaceAll("tenant_id", "agent_id");
 }
 
 interface NextDueRow
@@ -81,8 +85,13 @@ let admin: pg.Pool;
 let database: Kysely<DB>;
 let reminders: PostgreSqlReminders;
 
-const scope: ReminderScope = { applicationId: randomUUID(), tenantId: randomUUID() };
-const otherTenant: ReminderScope = { applicationId: scope.applicationId, tenantId: randomUUID() };
+const scope: ReminderScope = { platformId: randomUUID(), tenantId: randomUUID(), agentId: randomUUID() };
+// Another agent of the same customer.
+const otherAgent: ReminderScope = {
+  platformId: scope.platformId,
+  tenantId: scope.tenantId,
+  agentId: randomUUID(),
+};
 const personId = randomUUID();
 const memberId = randomUUID();
 const groupId = randomUUID();
@@ -90,7 +99,7 @@ const person: ReminderOwner = { id: personId, kind: "PERSON" };
 const group: ReminderOwner = { id: groupId, kind: "GROUP" };
 const created = "2026-12-19T12:00:00.000Z";
 
-/** The people the application says an alert reaches, each in their own time zone. */
+/** The people the platform says an alert reaches, each in their own time zone. */
 const recipients: readonly ReminderRecipient[] = [
   { ownerId: personId, recipientId: personId, timeZone: "America/Sao_Paulo" },
   { ownerId: groupId, recipientId: groupId, timeZone: "America/Sao_Paulo" },
@@ -163,7 +172,7 @@ afterAll(async () =>
   await environment.stop();
 }, 300000);
 
-it("shows each owner its lists, names a list once whatever its letters, and nothing to another tenant", async () =>
+it("shows each owner its lists, names a list once whatever its letters, and nothing to another agent", async () =>
 {
   await reminders.listNamed(scope, person, "Casa");
   const shopping = await reminders.listNamed(scope, group, "Compras");
@@ -173,16 +182,16 @@ it("shows each owner its lists, names a list once whatever its letters, and noth
   );
   expect((await reminders.lists(scope, [group])).map((list) => list.name)).toEqual(["Compras"]);
   expect(await reminders.lists(scope, [])).toEqual([]);
-  expect(await reminders.lists(otherTenant, [person, group])).toEqual([]);
-  expect(await reminders.lists({ ...scope, applicationId: randomUUID() }, [person, group])).toEqual([]);
+  expect(await reminders.lists(otherAgent, [person, group])).toEqual([]);
+  expect(await reminders.lists({ ...scope, platformId: randomUUID() }, [person, group])).toEqual([]);
 });
 
-it("hides a Reminder from another owner and another tenant, and refuses their changes", async () =>
+it("hides a Reminder from another owner and another agent, and refuses their changes", async () =>
 {
   const reminder = await save(person, { title: "Só minha" });
   expect((await reminders.read(scope, [person], reminder.id))?.reminder.title).toBe("Só minha");
   expect(await reminders.read(scope, [group], reminder.id)).toBeNull();
-  expect(await reminders.read(otherTenant, [person], reminder.id)).toBeNull();
+  expect(await reminders.read(otherAgent, [person], reminder.id)).toBeNull();
   await expect(
     reminders.save(
       scope,
@@ -193,11 +202,11 @@ it("hides a Reminder from another owner and another tenant, and refuses their ch
   )
     .rejects.toThrow();
   await expect(reminders.complete(scope, [group], reminder.id, "2026-12-19", recipients)).rejects.toThrow();
-  await expect(reminders.delete(otherTenant, [person], reminder.id)).rejects.toThrow();
+  await expect(reminders.delete(otherAgent, [person], reminder.id)).rejects.toThrow();
   expect((await reminders.read(scope, [person], reminder.id))?.reminder.completedAt).toBeNull();
 });
 
-it("keeps rows invisible to a transaction that names no tenant", async () =>
+it("keeps rows invisible to a transaction that names no agent", async () =>
 {
   await save(person, { title: "Escopo" });
   const count = await database.selectFrom("reminder").select(({ fn }) => fn.countAll<string>().as("count"))
@@ -530,7 +539,7 @@ it("keeps a WHEN_TALKING alert's definition and lists it for the one talked with
   }]);
   expect(await reminders.talkAlertsWaiting(scope, [person], { personId: randomUUID(), providerId: null }))
     .toEqual([]);
-  expect(await reminders.talkAlertsWaiting(otherTenant, [person], { personId: target, providerId: null }))
+  expect(await reminders.talkAlertsWaiting(otherAgent, [person], { personId: target, providerId: null }))
     .toEqual([]);
   await reminders.complete(scope, [person], reminder.id, "2026-12-19", recipients);
   expect(await reminders.talkAlertsWaiting(scope, [person], { personId: target, providerId: null })).toEqual(
@@ -643,9 +652,9 @@ const waitingInsistences = async (
 ): Promise<readonly InsistenceRow[]> =>
   (await admin.query<InsistenceQueryRow>(
     `SELECT due_at, idempotency_key, notified_at FROM reminder_alert
-     WHERE reminder_id = $1 AND tenant_id = $2 AND idempotency_key LIKE 'reminder-insist:%'
+     WHERE reminder_id = $1 AND agent_id = $2 AND idempotency_key LIKE 'reminder-insist:%'
      ORDER BY due_at`,
-    [reminderId, own.tenantId],
+    [reminderId, own.agentId],
   )).rows.map((row) => ({
     dueAt: row.due_at,
     idempotencyKey: row.idempotency_key,
@@ -817,8 +826,8 @@ it("turns the unsent alerts kept for each member into the Group's one, at the cr
   const rows = async () =>
     (await admin.query<KeptAlertRow>(
       `SELECT reminder_id AS "reminderId", recipient_id AS "recipientId", idempotency_key AS "idempotencyKey",
-        notified_at IS NOT NULL AS notified FROM reminder_alert WHERE tenant_id = $1 ORDER BY reminder_id, due_at`,
-      [own.tenantId],
+        notified_at IS NOT NULL AS notified FROM reminder_alert WHERE agent_id = $1 ORDER BY reminder_id, due_at`,
+      [own.agentId],
     )).rows;
   const after = await rows();
   // As the service kept them before: one row for each member, a sent one and a repetition waiting.
@@ -828,9 +837,9 @@ it("turns the unsent alerts kept for each member into the Group's one, at the cr
   ]]);
   const keep = (reminderId: string, whom: string, at: string, key: string, notified: string | null) =>
     admin.query(
-      `INSERT INTO reminder_alert (application_id, tenant_id, reminder_id, recipient_id, due_at, idempotency_key,
-        notified_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [own.applicationId, own.tenantId, reminderId, whom, at, `${key}:${whom}:${at}`, notified],
+      `INSERT INTO reminder_alert (platform_id, tenant_id, agent_id, reminder_id, recipient_id, due_at, idempotency_key,
+        notified_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [own.platformId, own.tenantId, own.agentId, reminderId, whom, at, `${key}:${whom}:${at}`, notified],
     );
   const alertOf = (reminderId: string) => `reminder-alert:${reminderId}:0`;
   await keep(shared.id, memberId, "2999-01-05T09:00:00Z", alertOf(shared.id), null);
@@ -864,8 +873,8 @@ it("turns the unsent alert of an assigned Reminder of a Group into the Group's, 
   const rows = async () =>
     (await admin.query<KeptAlertRow>(
       `SELECT reminder_id AS "reminderId", recipient_id AS "recipientId", idempotency_key AS "idempotencyKey",
-        notified_at IS NOT NULL AS notified FROM reminder_alert WHERE tenant_id = $1 ORDER BY reminder_id, due_at`,
-      [own.tenantId],
+        notified_at IS NOT NULL AS notified FROM reminder_alert WHERE agent_id = $1 ORDER BY reminder_id, due_at`,
+      [own.agentId],
     )).rows;
   const after = await rows();
   await admin.query(
@@ -875,9 +884,9 @@ it("turns the unsent alert of an assigned Reminder of a Group into the Group's, 
   );
   const repetition = `reminder-insist:${assigned.id}:${memberId}:2999-01-06T12:00:00Z`;
   await admin.query(
-    `INSERT INTO reminder_alert (application_id, tenant_id, reminder_id, recipient_id, due_at, idempotency_key)
-     VALUES ($1, $2, $3, $4, '2999-01-06T12:00:00Z', $5)`,
-    [own.applicationId, own.tenantId, assigned.id, memberId, repetition],
+    `INSERT INTO reminder_alert (platform_id, tenant_id, agent_id, reminder_id, recipient_id, due_at, idempotency_key)
+     VALUES ($1, $2, $3, $4, $5, '2999-01-06T12:00:00Z', $6)`,
+    [own.platformId, own.tenantId, own.agentId, assigned.id, memberId, repetition],
   );
   await admin.query(
     rowChangesOf("V15__reminder_alerts_in_private.sql", "-- The unsent alerts of the assigned Reminders"),
@@ -1078,7 +1087,7 @@ it("erases a person: their lists, their assignments and the talk alerts they set
       providerId: null,
     }),
   ).toHaveLength(1);
-  expect(await reminders.erasePerson(otherTenant, erased)).toBe(0);
+  expect(await reminders.erasePerson(otherAgent, erased)).toBe(0);
   expect((await reminders.read(scope, [own], mine.id))?.reminder.id).toBe(mine.id);
   expect(await reminders.erasePerson(scope, erased)).toBe(1);
   expect(await reminders.read(scope, [own], mine.id)).toBeNull();
@@ -1128,7 +1137,7 @@ it("erases a deleted group's lists with their Reminders, alerts, unsent notices 
   // An assignment leaves one unsent notice for each group Reminder.
   expect(await reminders.notifyAssignee(own, lost.id)).toBe(true);
   expect(await reminders.notifyAssignee(own, kept.id)).toBe(true);
-  expect(await reminders.eraseGroup(otherTenant, doomed.id)).toBe(0);
+  expect(await reminders.eraseGroup(otherAgent, doomed.id)).toBe(0);
   expect(await reminders.read(own, [doomed], lost.id)).not.toBeNull();
   expect(await reminders.eraseGroup(own, doomed.id)).toBe(1);
   expect(await reminders.read(own, [doomed], lost.id)).toBeNull();
@@ -1146,7 +1155,7 @@ it("erases a deleted group's lists with their Reminders, alerts, unsent notices 
 /** A scope of its own, so a sweep of the test does not take the alerts of the others. */
 function freshScope(): ReminderScope
 {
-  return { applicationId: randomUUID(), tenantId: randomUUID() };
+  return { platformId: randomUUID(), tenantId: randomUUID(), agentId: randomUUID() };
 }
 
 it("never schedules an alert whose moment has passed, and writes none for an edit off the due date and alerts", async () =>
@@ -1216,19 +1225,20 @@ it("sweeps what is due with no recipients passed, notifying each alert once and 
     notes: "contrato assinado, enviar o PDF",
     alerts: [{ kind: "AT", at: "2999-09-01T09:00", insistUntilConfirmed: true }],
   }, own);
-  expect((await reminders.scopesDue("2999-09-01T12:00:01Z")).filter((item) => item.tenantId === own.tenantId))
+  expect((await reminders.scopesDue("2999-09-01T12:00:01Z")).filter((item) => item.agentId === own.agentId))
     .toEqual([own]);
   expect(await reminders.sweep(own, "2999-09-01T11:59:59Z", 100)).toBe(0);
   expect(await reminders.sweep(own, "2999-09-01T12:00:01Z", 100)).toBe(1);
   expect(await reminders.sweep(own, "2999-09-01T12:00:01Z", 100)).toBe(0);
   // Its notice is still to be sent, so the scope is still due until the notice is delivered.
-  expect((await reminders.scopesDue("2999-09-01T12:00:01Z")).filter((item) => item.tenantId === own.tenantId))
+  expect((await reminders.scopesDue("2999-09-01T12:00:01Z")).filter((item) => item.agentId === own.agentId))
     .toEqual([own]);
   const [notice] = await reminders.noticesDue(own, "2999-09-01T12:00:01Z", 10, 0);
   if (notice === undefined) throw new Error("The notice is missing");
   const event = ReminderEventSchema.parse(JSON.parse(notice.body));
   expect(event.id).toBe(notice.id);
   expect(event.event).toBe("reminder.due");
+  expect(event.externalAgentId).toBe(own.agentId);
   expect(event.externalTenantId).toBe(own.tenantId);
   expect(event.payload).toMatchObject({
     reminderId: reminder.id,
@@ -1236,9 +1246,9 @@ it("sweeps what is due with no recipients passed, notifying each alert once and 
     insistUntilConfirmed: true,
     notes: "contrato assinado, enviar o PDF",
   });
-  expect(await reminders.noticesDue(otherTenant, "2999-09-01T12:00:01Z", 10, 0)).toEqual([]);
+  expect(await reminders.noticesDue(otherAgent, "2999-09-01T12:00:01Z", 10, 0)).toEqual([]);
   await reminders.noticeAttempted(own, notice.id, true, "2999-09-01T12:00:02Z", null, defaultZone);
-  expect((await reminders.scopesDue("2999-09-01T12:00:03Z")).filter((item) => item.tenantId === own.tenantId))
+  expect((await reminders.scopesDue("2999-09-01T12:00:03Z")).filter((item) => item.agentId === own.agentId))
     .toEqual([]);
 });
 
@@ -1327,23 +1337,23 @@ it("keeps a notice with no next attempt once the attempts are over", async () =>
   expect(await reminders.noticesDue(own, "3000-01-01T00:00:00Z", 10, 0)).toEqual([]);
 });
 
-it("refuses a subtask or a talk alert that points into another tenant", async () =>
+it("refuses a subtask or a talk alert that points into another agent", async () =>
 {
   const parent = await save(person, { title: "De outro inquilino" });
   const list = await admin.query<IdRow>("SELECT id FROM reminder_list WHERE id = $1", [parent.listId]);
   expect(list.rows).toHaveLength(1);
   const foreign = freshScope();
   const foreignList = await admin.query<IdRow>(
-    "INSERT INTO reminder_list (application_id, tenant_id, owner_id, owner_kind, name) VALUES ($1, $2, $3, 'PERSON', 'X') RETURNING id",
-    [foreign.applicationId, foreign.tenantId, personId],
+    "INSERT INTO reminder_list (platform_id, tenant_id, agent_id, owner_id, owner_kind, name) VALUES ($1, $2, $3, $4, 'PERSON', 'X') RETURNING id",
+    [foreign.platformId, foreign.tenantId, foreign.agentId, personId],
   );
   await expect(admin.query(
-    "INSERT INTO reminder (application_id, tenant_id, list_id, title, parent_reminder_id) VALUES ($1, $2, $3, 'filha', $4)",
-    [foreign.applicationId, foreign.tenantId, foreignList.rows[0]?.id, parent.id],
+    "INSERT INTO reminder (platform_id, tenant_id, agent_id, list_id, title, parent_reminder_id) VALUES ($1, $2, $3, $4, 'filha', $5)",
+    [foreign.platformId, foreign.tenantId, foreign.agentId, foreignList.rows[0]?.id, parent.id],
   )).rejects.toThrow();
   await expect(admin.query(
-    "INSERT INTO reminder_talk_alert (application_id, tenant_id, reminder_id, alert_index, recipient_id, target_person_id) VALUES ($1, $2, $3, 0, $4, $4)",
-    [foreign.applicationId, foreign.tenantId, parent.id, personId],
+    "INSERT INTO reminder_talk_alert (platform_id, tenant_id, agent_id, reminder_id, alert_index, recipient_id, target_person_id) VALUES ($1, $2, $3, $4, 0, $5, $5)",
+    [foreign.platformId, foreign.tenantId, foreign.agentId, parent.id, personId],
   )).rejects.toThrow();
 });
 
@@ -1416,9 +1426,13 @@ it("keeps whether the work is going on next to its link, through closing, reopen
   expect([done.next?.caseId, done.next?.caseOpen]).toEqual([caseId, true]);
 });
 
-it("takes the application's ids as text, so a call made directly and one made through the Runtime see the same rows", async () =>
+it("takes the platform's ids as text, so a call made directly and one made through the Runtime see the same rows", async () =>
 {
-  const text: ReminderScope = { applicationId: "acme-app", tenantId: `tenant ${randomUUID()}` };
+  const text: ReminderScope = {
+    platformId: "acme-app",
+    tenantId: `customer ${randomUUID()}`,
+    agentId: `agent ${randomUUID()}`,
+  };
   const owner: ReminderOwner = { id: "person-ünï-42", kind: "PERSON" };
   const recipientsText: readonly ReminderRecipient[] = [
     { ownerId: owner.id, recipientId: owner.id, timeZone: "America/Sao_Paulo" },
@@ -1444,7 +1458,7 @@ it("takes the application's ids as text, so a call made directly and one made th
     expect(found?.reminder).toEqual(saved);
     expect(found?.list.ownerId).toBe("person-ünï-42");
     expect(found?.reminder.assigneeId).toBe("user:7");
-    expect(await through.read({ ...text, tenantId: "other" }, [owner], saved.id)).toBeNull();
+    expect(await through.read({ ...text, agentId: "other" }, [owner], saved.id)).toBeNull();
   }
   finally
   {
@@ -1455,8 +1469,10 @@ it("takes the application's ids as text, so a call made directly and one made th
 it("refuses an empty id or one that is too long, and never asks for a uuid", async () =>
 {
   const owner: ReminderOwner = { id: "x", kind: "PERSON" };
-  await expect(reminders.lists({ applicationId: "", tenantId: "t" }, [owner])).rejects.toThrow();
-  await expect(reminders.lists({ applicationId: "a", tenantId: "t".repeat(201) }, [owner])).rejects.toThrow();
+  await expect(reminders.lists({ platformId: "", tenantId: "c", agentId: "t" }, [owner])).rejects.toThrow();
+  await expect(reminders.lists({ platformId: "a", tenantId: "", agentId: "t" }, [owner])).rejects.toThrow();
+  await expect(reminders.lists({ platformId: "a", tenantId: "c", agentId: "t".repeat(201) }, [owner])).rejects
+    .toThrow();
   await expect(reminders.listNamed(scope, { id: "", kind: "PERSON" }, "Casa")).rejects.toThrow();
   await expect(reminders.listNamed(scope, { id: "o".repeat(201), kind: "PERSON" }, "Casa")).rejects.toThrow();
   expect((await reminders.listNamed(scope, { id: "not-a-uuid", kind: "PERSON" }, "Casa")).ownerId).toBe(
@@ -1518,7 +1534,7 @@ it("offers a pending item once, rewrites it while it waits to be delivered and o
 
 it("keeps the group's one alert at its creator's zone, whoever joins, leaves or completes, and works an assignee's out again when the members or a zone change", async () =>
 {
-  const told: ReminderScope = { applicationId: randomUUID(), tenantId: randomUUID() };
+  const told: ReminderScope = { platformId: randomUUID(), tenantId: randomUUID(), agentId: randomUUID() };
   const lisbon = "Europe/Lisbon";
   const sao = "America/Sao_Paulo";
   await reminders.noteCaller(told, { personId: memberId, timeZone: lisbon }, defaultZone);
@@ -1594,10 +1610,14 @@ it("keeps the group's one alert at its creator's zone, whoever joins, leaves or 
     ]);
 });
 
-it("keeps what it is told apart by application and tenant, and erases it with the person", async () =>
+it("keeps what it is told apart by platform and agent, and erases it with the person", async () =>
 {
-  const first: ReminderScope = { applicationId: randomUUID(), tenantId: randomUUID() };
-  const second: ReminderScope = { applicationId: randomUUID(), tenantId: first.tenantId };
+  const first: ReminderScope = { platformId: randomUUID(), tenantId: randomUUID(), agentId: randomUUID() };
+  const second: ReminderScope = {
+    platformId: randomUUID(),
+    tenantId: first.tenantId,
+    agentId: first.agentId,
+  };
   await reminders.noteCaller(first, {
     personId,
     timeZone: "Europe/Lisbon",
@@ -1613,6 +1633,56 @@ it("keeps what it is told apart by application and tenant, and erases it with th
   await reminders.erasePerson(first, personId);
   expect((await reminders.recipients(first, [group], memberId, "UTC")).map((item) => item.recipientId))
     .toEqual([groupId, memberId]);
+});
+
+it("keeps two customers of a platform apart when their agents have the same id, erasing included", async () =>
+{
+  const first = freshScope();
+  const second: ReminderScope = { ...first, tenantId: randomUUID() };
+  const due = { alerts: [{ kind: "AT", at: "2999-09-01T09:00", insistUntilConfirmed: false }] } as const;
+  const saved = new Map<ReminderScope, Reminder>();
+  for (const own of [first, second])
+  {
+    // The same person, group, list name and time zone kept twice: none of them collides with the other customer's.
+    await reminders.noteCaller(own, {
+      personId,
+      timeZone: own === first ? "Europe/Lisbon" : "Asia/Tokyo",
+      groupId,
+      groupMemberIds: own === first ? [personId] : [personId, memberId],
+    }, "UTC");
+    saved.set(own, await save(person, due, own));
+  }
+  const zoneOf = async (own: ReminderScope) =>
+    (await reminders.recipients(own, [person], personId, "UTC")).map((item) => item.timeZone);
+  expect([await zoneOf(first), await zoneOf(second)]).toEqual([["Europe/Lisbon"], ["Asia/Tokyo"]]);
+  for (const [own, other] of [[first, second], [second, first]] as const)
+  {
+    const id = saved.get(other)?.id ?? "";
+    expect(await reminders.read(own, [person], id)).toBeNull();
+    expect(await reminders.lists(own, [person])).toHaveLength(1);
+  }
+  const scopes = async () =>
+    (await reminders.scopesDue("2999-09-01T23:00:00Z")).filter((item) => item.agentId === first.agentId)
+      .map((item) => item.tenantId).sort();
+  expect(await scopes()).toEqual([first.tenantId, second.tenantId].sort());
+  expect(await reminders.sweep(first, "2999-09-01T23:00:00Z", 100)).toBe(1);
+  expect(await reminders.noticesDue(second, "2999-09-01T23:00:00Z", 10, 0)).toEqual([]);
+  const [notice] = await reminders.noticesDue(first, "2999-09-01T23:00:00Z", 10, 0);
+  expect(ReminderEventSchema.parse(JSON.parse(notice?.body ?? "{}"))).toMatchObject({
+    externalTenantId: first.tenantId,
+    externalAgentId: first.agentId,
+  });
+
+  await reminders.erasePerson(first, personId);
+  expect(await reminders.lists(first, [person])).toEqual([]);
+  expect(await reminders.lists(second, [person])).toHaveLength(1);
+  expect(await zoneOf(second)).toEqual(["Asia/Tokyo"]);
+  expect(await reminders.eraseAgent(first)).toBeGreaterThanOrEqual(0);
+  expect(await scopes()).toEqual([second.tenantId]);
+  expect((await reminders.read(second, [person], saved.get(second)?.id ?? ""))?.reminder.title)
+    .toBe(saved.get(second)?.title);
+  await reminders.eraseAgent(second);
+  expect(await scopes()).toEqual([]);
 });
 
 it("moves a Reminder's alerts to whom its new list reaches (REM-007)", async () =>
@@ -1824,7 +1894,7 @@ it("cancels the alerts of a Reminder when it is completed or deleted, and of its
   expect(await reminders.alertsDue(own, [person], window)).toEqual([]);
 });
 
-it("fires the alerts waiting for whom the person talked with once each, only the person's own, and tells the application in a notice (REM-013)", async () =>
+it("fires the alerts waiting for whom the person talked with once each, only the person's own, and tells the platform in a notice (REM-013)", async () =>
 {
   const own = freshScope();
   const provider = randomUUID();
@@ -1852,7 +1922,7 @@ it("fires the alerts waiting for whom the person talked with once each, only the
   expect(await reminders.fireTalkAlerts(own, memberId, { personId: null, providerId: provider }, null))
     .toEqual([]);
   expect(
-    await reminders.fireTalkAlerts(otherTenant, personId, { personId: null, providerId: provider }, null),
+    await reminders.fireTalkAlerts(otherAgent, personId, { personId: null, providerId: provider }, null),
   )
     .toEqual([]);
   const fired = await reminders.fireTalkAlerts(own, personId, { personId: null, providerId: provider }, null);
@@ -1893,7 +1963,7 @@ it("can assign only a member of the group that owns the list, and nobody on a pe
   await reminders.noteCaller(own, { personId, groupId, groupMemberIds: [personId] }, "America/Sao_Paulo");
   expect(await reminders.canAssign(own, shared.id, personId)).toBe(true);
   expect(await reminders.canAssign(own, shared.id, memberId)).toBe(false);
-  expect(await reminders.canAssign(otherTenant, shared.id, personId)).toBe(false);
+  expect(await reminders.canAssign(otherAgent, shared.id, personId)).toBe(false);
   const repeating = await reminders.save(
     own,
     [group],
@@ -1915,7 +1985,7 @@ it("can assign only a member of the group that owns the list, and nobody on a pe
   expect(next?.assigneeId).toBeNull();
 });
 
-it("keeps one notice telling the application a Reminder was assigned, and none for a Reminder with no assignee (REM-026)", async () =>
+it("keeps one notice telling the platform a Reminder was assigned, and none for a Reminder with no assignee (REM-026)", async () =>
 {
   const own = freshScope();
   const assigned = await save(
@@ -2398,7 +2468,14 @@ it("goes back from V20 with a notice for each Reminder that waited in one togeth
   await reminders.sweep(own, "2999-09-01T14:00:00Z", 100);
   const before = await reminders.noticesDue(own, "2999-09-01T14:00:00Z", 10, 0);
   await admin.query(
-    readFileSync(new URL("../way-back/V20/split-notices.sql", import.meta.url), "utf8"),
+    // It runs once V21 is undone, which agent-and-platform tests; here, with the columns as V21 names them.
+    readFileSync(new URL("../way-back/V20/split-notices.sql", import.meta.url), "utf8")
+      .replaceAll("tenant_id", "tenant_id, notice.agent_id").replaceAll("application_id", "platform_id")
+      .replace(
+        "INSERT INTO reminder_notice (id, platform_id, tenant_id, notice.agent_id,",
+        "INSERT INTO reminder_notice (id, platform_id, tenant_id, agent_id,",
+      )
+      .replace("single.tenant_id, notice.agent_id", "single.tenant_id, single.agent_id"),
   );
   const after = await reminders.noticesDue(own, "2999-09-01T14:00:00Z", 10, 0);
   const events = after.map((notice) => ReminderEventSchema.parse(JSON.parse(notice.body)));

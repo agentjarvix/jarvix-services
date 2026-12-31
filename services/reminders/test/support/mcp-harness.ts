@@ -7,18 +7,18 @@ import type { ToolResultSize } from "../../src/infrastructure/mcp/tool-result-si
 import { InMemoryReminders } from "./in-memory-reminders.ts";
 import { noRoutines } from "./no-routines.ts";
 
-/** Accesses made for this run, each naming the application it was issued to. */
-const applicationOf = new Map<string, string>([
+/** Accesses made for this run, each naming the platform it was issued to. */
+const platformOf = new Map<string, string>([
   ["access-of-app-a", "app-a"],
   ["access-of-app-b", "app-b"],
   ["access-of-jarvix-runtime", "jarvix-runtime"],
 ]);
 const verify: AccessVerifier = (access) =>
 {
-  const applicationId = applicationOf.get(access);
-  return applicationId === undefined
+  const platformId = platformOf.get(access);
+  return platformId === undefined
     ? Promise.reject(new AccessRefused("signature"))
-    : Promise.resolve(applicationId);
+    : Promise.resolve(platformId);
 };
 
 /** One call of a caller: its access and the headers that say for whom it is made. */
@@ -26,6 +26,23 @@ export interface Caller
 {
   readonly access: string;
   readonly headers: Record<string, string>;
+}
+
+/**
+ * The headers of a call of the new kind. A caller is written with the id of its agent as `x-jarvix-tenant`; the call
+ * names its platform, its customer (an id other than the agent's, so the two are never mistaken for each other) and
+ * its agent. A caller that names its platform already (the Runtime) keeps it.
+ */
+export function newKindHeaders(caller: Caller): Record<string, string>
+{
+  const agent = caller.headers["x-jarvix-tenant"];
+  if (agent === undefined || caller.headers["x-jarvix-agent"] !== undefined) return caller.headers;
+  return {
+    "x-jarvix-platform": caller.access.replace(/^access-of-/u, ""),
+    ...caller.headers,
+    "x-jarvix-tenant": `customer-of-${agent}`,
+    "x-jarvix-agent": agent,
+  };
 }
 
 export const appAPerson: Caller = {
@@ -39,7 +56,7 @@ export const appAGroup: Caller = {
 export const throughRuntime: Caller = {
   access: "access-of-jarvix-runtime",
   headers: {
-    "x-jarvix-application": "app-a",
+    "x-jarvix-platform": "app-a",
     "x-jarvix-tenant": "t-1",
     "x-jarvix-person": "person-1",
     "x-jarvix-run": "CAPTURE",
@@ -56,7 +73,7 @@ export interface McpHarness
   readonly store: InMemoryReminders;
   readonly logged: ToolResultSize[];
   readonly url: URL;
-  readonly applicationUrl: URL;
+  readonly platformUrl: URL;
   close(): Promise<void>;
 }
 
@@ -84,35 +101,35 @@ export async function startHarness(): Promise<McpHarness>
     store,
     logged,
     url: new URL(`http://127.0.0.1:${String(address.port)}/mcp`),
-    applicationUrl: new URL(`http://127.0.0.1:${String(address.port)}/mcp/application`),
+    platformUrl: new URL(`http://127.0.0.1:${String(address.port)}/mcp/platform`),
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }
 
-/** The tools only the application's own client calls, which the service serves at /mcp/application. */
-const applicationTools: ReadonlySet<string> = new Set([
+/** The tools only the platform's own client calls, which the service serves at /mcp/platform. */
+const platformTools: ReadonlySet<string> = new Set([
   "ask_proposals",
   "fire_talk_alerts",
   "complete_work_reminders",
   "erase_group",
   "erase_person",
-  "erase_tenant",
+  "erase_agent",
   "link_work_reminder",
   "record_routine_run",
   "set_work_reminders_open",
 ]);
 
-/** An MCP client of a caller, connected to the harness: to the model's path, or to the application's. */
+/** An MCP client of a caller, connected to the harness: to the model's path, or to the platform's. */
 export async function connect(
   harness: McpHarness,
   caller: Caller,
-  surface: "MODEL" | "APPLICATION" = "MODEL",
+  surface: "MODEL" | "PLATFORM" = "MODEL",
 ): Promise<Client>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
-    new StreamableHTTPClientTransport(surface === "APPLICATION" ? harness.applicationUrl : harness.url, {
-      requestInit: { headers: { authorization: `Bearer ${caller.access}`, ...caller.headers } },
+    new StreamableHTTPClientTransport(surface === "PLATFORM" ? harness.platformUrl : harness.url, {
+      requestInit: { headers: { authorization: `Bearer ${caller.access}`, ...newKindHeaders(caller) } },
     }),
   );
   return client;
@@ -127,7 +144,7 @@ export async function tool<Schema extends z.ZodType>(
   schema: Schema,
 ): Promise<z.infer<Schema>>
 {
-  const client = await connect(harness, caller, applicationTools.has(name) ? "APPLICATION" : "MODEL");
+  const client = await connect(harness, caller, platformTools.has(name) ? "PLATFORM" : "MODEL");
   try
   {
     const result = await client.callTool({ name, arguments: input });

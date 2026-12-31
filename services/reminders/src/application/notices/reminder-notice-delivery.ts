@@ -11,7 +11,7 @@ import type {
 } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import { ReminderEventSchema } from "./reminder-events.ts";
 
-/** Where an application receives its notices; the secret is read from where it is kept, never written here. */
+/** Where a platform receives its notices; the secret is read from where it is kept, never written here. */
 export interface ReminderNoticeTarget
 {
   readonly url: string;
@@ -29,9 +29,9 @@ export interface ReminderNoticeAttempt
 }
 
 /**
- * One attempt to tell the application. The id and the body are the kept notice's, the same in every attempt; the notice stays
+ * One attempt to tell the platform. The id and the body are the kept notice's, the same in every attempt; the notice stays
  * until it is delivered and is sent again at `retryAt`, which is null once the attempts are over. Nothing is
- * said to a person: the application decides that.
+ * said to a person: the platform decides that.
  */
 export async function deliverReminderEvent(
   target: ReminderNoticeTarget,

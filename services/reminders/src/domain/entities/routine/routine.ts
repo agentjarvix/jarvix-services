@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ApplicationIdSchema } from "../../services/reminder/application-id.ts";
+import { ExternalIdSchema } from "../../services/reminder/external-id.ts";
 import { ReminderRecurrenceSchema } from "../../services/reminder/reminder-recurrence.ts";
 
 type RoutineState = Readonly<z.infer<typeof Routine.schema>>;
@@ -8,17 +8,17 @@ type RoutineState = Readonly<z.infer<typeof Routine.schema>>;
 type RoutineContent = Omit<RoutineState, "id" | "ownerId" | "ownerKind" | "createdById">;
 
 /**
- * A piece of work the application does by itself at a set time, again and again, and whose result it sends. It belongs to a
+ * A piece of work the platform does by itself at a set time, again and again, and whose result it sends. It belongs to a
  * person or to a Group, and runs on behalf of who created it.
  */
 export class Routine implements RoutineState
 {
   static readonly schema = z.strictObject({
     id: z.uuid(),
-    ownerId: ApplicationIdSchema,
+    ownerId: ExternalIdSchema,
     ownerKind: z.enum(["PERSON", "GROUP"]),
     /** Null once they were erased. */
-    createdById: ApplicationIdSchema.nullable(),
+    createdById: ExternalIdSchema.nullable(),
     name: z.string().trim().min(1).max(200),
     /** What to do, in the person's own words. */
     instructions: z.string().trim().min(1).max(4000),

@@ -136,12 +136,12 @@ const FiredSchema = z.object({
   refused: z.string().optional(),
 });
 
-function inGroup(tenant: string, person: boolean): Caller
+function inGroup(agent: string, person: boolean): Caller
 {
   return {
     access: "access-of-app-a",
     headers: {
-      "x-jarvix-tenant": tenant,
+      "x-jarvix-tenant": agent,
       ...(person ? { "x-jarvix-person": "person-1" } : {}),
       "x-jarvix-group": "group-1",
       "x-jarvix-group-members": "person-1,person-2",
@@ -151,10 +151,10 @@ function inGroup(tenant: string, person: boolean): Caller
 
 it("completes the open Reminders of a group's case for a call that names only the group", async () =>
 {
-  const tenant = `t-${randomUUID()}`;
+  const agent = `t-${randomUUID()}`;
   const caseId = randomUUID();
-  const member = inGroup(tenant, true);
-  const groupOnly = inGroup(tenant, false);
+  const member = inGroup(agent, true);
+  const groupOnly = inGroup(agent, false);
   const first = await save(member, { title: "Of the group" });
   await linkTo(member, first.reminder?.id, caseId);
   expect(await complete(groupOnly, { reminderId: null, caseId })).toEqual({
@@ -165,7 +165,7 @@ it("completes the open Reminders of a group's case for a call that names only th
 
 it("fires the group's waiting alerts for the other members when the call names only the group, and refuses a group alone on the model's path", async () =>
 {
-  const tenant = `t-${randomUUID()}`;
+  const agent = `t-${randomUUID()}`;
   const alert = {
     reminderId: randomUUID(),
     alertIndex: 0,
@@ -173,17 +173,20 @@ it("fires the group's waiting alerts for the other members when the call names o
     targetName: "Ana",
     noticeId: randomUUID(),
   };
-  harness.store.members.set(JSON.stringify([JSON.stringify(["app-a", tenant]), "group-1"]), [
-    "person-1",
-    "person-2",
-  ]);
+  harness.store.members.set(
+    JSON.stringify([JSON.stringify(["app-a", `customer-of-${agent}`, agent]), "group-1"]),
+    [
+      "person-1",
+      "person-2",
+    ],
+  );
   harness.store.waitingTalk.push({ recipientId: "person-2", personId: "person-1", alert });
   const talked = { talkedPersonId: "person-1", talkedProviderId: null };
-  expect(await tool(harness, inGroup(tenant, false), "fire_talk_alerts", talked, FiredSchema)).toEqual({
+  expect(await tool(harness, inGroup(agent, false), "fire_talk_alerts", talked, FiredSchema)).toEqual({
     fired: [{ title: "Falar" }],
   });
   expect(
-    (await tool(harness, inGroup(tenant, false), "find_reminders", { status: "ALL" }, FiredSchema.partial()))
+    (await tool(harness, inGroup(agent, false), "find_reminders", { status: "ALL" }, FiredSchema.partial()))
       .refused,
   ).toEqual(expect.any(String));
 });

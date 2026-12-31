@@ -17,7 +17,7 @@ import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/d
 
 /** The door of the service on its real store: what a tool writes is what the sweep later notifies. */
 const defaultZone = "America/Sao_Paulo";
-const applicationId = `app-${randomUUID()}`;
+const platformId = `app-${randomUUID()}`;
 const person = "person-door";
 
 const SavedSchema = z.looseObject({
@@ -38,7 +38,7 @@ let close: () => Promise<void>;
 
 const verify: AccessVerifier = (access) =>
   access === "access-of-app"
-    ? Promise.resolve(applicationId)
+    ? Promise.resolve(platformId)
     : Promise.reject(new AccessRefused("signature"));
 
 beforeAll(async () =>
@@ -78,20 +78,22 @@ afterAll(async () =>
 }, 300000);
 
 async function tool<Schema extends z.ZodType>(
-  tenant: string,
+  agent: string,
   name: string,
   input: Record<string, unknown>,
   schema: Schema,
-  surface: "MODEL" | "APPLICATION" = "MODEL",
+  surface: "MODEL" | "PLATFORM" = "MODEL",
 ): Promise<z.infer<Schema>>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
-    new StreamableHTTPClientTransport(surface === "APPLICATION" ? new URL("/mcp/application", url) : url, {
+    new StreamableHTTPClientTransport(surface === "PLATFORM" ? new URL("/mcp/platform", url) : url, {
       requestInit: {
         headers: {
           authorization: "Bearer access-of-app",
-          "x-jarvix-tenant": tenant,
+          "x-jarvix-platform": platformId,
+          "x-jarvix-tenant": `customer-of-${agent}`,
+          "x-jarvix-agent": agent,
           "x-jarvix-person": person,
         },
       },
@@ -107,18 +109,18 @@ async function tool<Schema extends z.ZodType>(
   }
 }
 
-it("keeps what save_reminder wrote, shows it to its tenant only, notifies it once at its alert, and takes it back when completed", async () =>
+it("keeps what save_reminder wrote, shows it to its agent only, notifies it once at its alert, and takes it back when completed", async () =>
 {
-  const tenant = `tenant-${randomUUID()}`;
+  const agent = `tenant-${randomUUID()}`;
   const other = `tenant-${randomUUID()}`;
-  const saved = await tool(tenant, "save_reminder", {
+  const saved = await tool(agent, "save_reminder", {
     newListName: "Casa",
     title: "Pagar o condomínio",
     alerts: [{ kind: "AT", at: "2999-01-05T09:00" }],
   }, SavedSchema);
   expect(saved.saved).toBe(true);
   const id = saved.reminder?.id ?? "";
-  const open = await tool(tenant, "find_reminders", { status: "OPEN" }, FoundSchema);
+  const open = await tool(agent, "find_reminders", { status: "OPEN" }, FoundSchema);
   expect(open.reminders.map((item) => item.title)).toEqual(["Pagar o condomínio"]);
   expect((await tool(other, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders).toEqual([]);
 
@@ -130,7 +132,7 @@ it("keeps what save_reminder wrote, shows it to its tenant only, notifies it onc
   };
   const sweep = (now: Date) =>
     sweepDueReminders(store, () => delivering, now, 50, defaultZone, () => undefined, () => undefined);
-  // Before the alert nothing is due; after it, the tenant's one notice goes out and a second sweep finds none.
+  // Before the alert nothing is due; after it, the agent's one notice goes out and a second sweep finds none.
   expect(await sweep(new Date("2999-01-05T11:00:00Z"))).toMatchObject({ notified: 0, sent: 0 });
   const after = new Date("2999-01-05T13:30:00Z");
   expect(await sweep(after)).toMatchObject({ notified: 1, sent: 1, failed: 0 });
@@ -140,10 +142,10 @@ it("keeps what save_reminder wrote, shows it to its tenant only, notifies it onc
   expect(event.event).toBe("reminder.due");
   expect(sent[0]).toContain(id);
 
-  expect(await tool(tenant, "complete_reminder", { reminderId: id }, CompletedSchema)).toMatchObject({
+  expect(await tool(agent, "complete_reminder", { reminderId: id }, CompletedSchema)).toMatchObject({
     completed: true,
   });
-  expect((await tool(tenant, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders).toEqual([]);
+  expect((await tool(agent, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders).toEqual([]);
 });
 
 interface TotalRow
@@ -153,16 +155,16 @@ interface TotalRow
 
 it("completes the Reminder linked to the work that resolved, with its alert row, and leaves one saved in a conversation open with its row, for this work and for another", async () =>
 {
-  const tenant = `tenant-${randomUUID()}`;
+  const agent = `tenant-${randomUUID()}`;
   const alerts = [{ kind: "AT", at: "2999-01-05T09:00" }];
   const linked = await tool(
-    tenant,
+    agent,
     "save_reminder",
     { newListName: "Casa", title: "Do the work", alerts },
     SavedSchema,
   );
   const plain = await tool(
-    tenant,
+    agent,
     "save_reminder",
     { newListName: "Casa", title: "Beber água", alerts },
     SavedSchema,
@@ -171,11 +173,11 @@ it("completes the Reminder linked to the work that resolved, with its alert row,
   const plainId = plain.reminder?.id ?? "";
   const work = randomUUID();
   await tool(
-    tenant,
+    agent,
     "link_work_reminder",
     { reminderId: linkedId, caseId: work },
     LinkedSchema,
-    "APPLICATION",
+    "PLATFORM",
   );
   const rows = async (reminderId: string): Promise<number> =>
     Number(
@@ -184,10 +186,10 @@ it("completes the Reminder linked to the work that resolved, with its alert row,
       ])).rows[0]?.total,
     );
   const open = async (): Promise<readonly string[]> =>
-    (await tool(tenant, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders.map((item) => item.id)
+    (await tool(agent, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders.map((item) => item.id)
       .sort();
   const resolve = (caseId: string) =>
-    tool(tenant, "complete_work_reminders", { reminderId: null, caseId }, WorkCompletedSchema, "APPLICATION");
+    tool(agent, "complete_work_reminders", { reminderId: null, caseId }, WorkCompletedSchema, "PLATFORM");
   expect([await rows(linkedId), await rows(plainId)]).toEqual([1, 1]);
 
   // A work that is neither Reminder's changes nothing.
@@ -201,14 +203,14 @@ it("completes the Reminder linked to the work that resolved, with its alert row,
   expect([await rows(linkedId), await rows(plainId)]).toEqual([0, 1]);
 });
 
-const ErasedTenantSchema = z.looseObject({ erased: z.literal(true) });
+const ErasedAgentSchema = z.looseObject({ erased: z.literal(true) });
 
 interface CountRow
 {
   readonly count: number;
 }
 
-const tenantTables = [
+const agentTables = [
   "reminder_list",
   "reminder",
   "reminder_alert",
@@ -218,15 +220,15 @@ const tenantTables = [
   "reminder_group_member",
 ] as const;
 
-async function rowsOf(tenant: string): Promise<number>
+async function rowsOf(agent: string): Promise<number>
 {
   let total = 0;
-  for (const table of tenantTables)
+  for (const table of agentTables)
   {
     const counted = await owner.query<CountRow>(
-      `SELECT count(*)::int AS count FROM ${table} WHERE tenant_id = $1`,
+      `SELECT count(*)::int AS count FROM ${table} WHERE agent_id = $1`,
       [
-        tenant,
+        agent,
       ],
     );
     total += counted.rows[0]?.count ?? 0;
@@ -234,41 +236,41 @@ async function rowsOf(tenant: string): Promise<number>
   return total;
 }
 
-it("erases a tenant with everything it holds, leaves the other tenant as it was, and asking again changes nothing", async () =>
+it("erases a agent with everything it holds, leaves the other agent as it was, and asking again changes nothing", async () =>
 {
   const gone = `tenant-${randomUUID()}`;
   const kept = `tenant-${randomUUID()}`;
-  for (const tenant of [gone, kept])
+  for (const agent of [gone, kept])
   {
-    await tool(tenant, "save_reminder", {
+    await tool(agent, "save_reminder", {
       newListName: "Casa",
       title: "Pagar a luz",
       alerts: [{ kind: "AT", at: "2999-01-05T09:00" }],
     }, SavedSchema);
     await owner.query(
-      `INSERT INTO reminder_person_zone (application_id, tenant_id, person_id, time_zone) VALUES ($1, $2, 'person-1', 'America/Sao_Paulo')`,
-      [applicationId, tenant],
+      `INSERT INTO reminder_person_zone (platform_id, tenant_id, agent_id, person_id, time_zone) VALUES ($1, $2, $3, 'person-1', 'America/Sao_Paulo')`,
+      [platformId, `customer-of-${agent}`, agent],
     );
     await owner.query(
-      `INSERT INTO reminder_group_member (application_id, tenant_id, group_id, person_id) VALUES ($1, $2, 'group-1', 'person-1')`,
-      [applicationId, tenant],
+      `INSERT INTO reminder_group_member (platform_id, tenant_id, agent_id, group_id, person_id) VALUES ($1, $2, $3, 'group-1', 'person-1')`,
+      [platformId, `customer-of-${agent}`, agent],
     );
     await owner.query(
-      `INSERT INTO reminder_notice (id, application_id, tenant_id, body) VALUES ($1, $2, $3, '{}')`,
-      [randomUUID(), applicationId, tenant],
+      `INSERT INTO reminder_notice (id, platform_id, tenant_id, agent_id, body) VALUES ($1, $2, $3, $4, '{}')`,
+      [randomUUID(), platformId, `customer-of-${agent}`, agent],
     );
     await owner.query(
-      `INSERT INTO reminder_talk_alert (application_id, tenant_id, reminder_id, alert_index, recipient_id, target_person_id)
-       SELECT application_id, tenant_id, id, 1, 'person-1', 'person-2' FROM reminder WHERE tenant_id = $1`,
-      [tenant],
+      `INSERT INTO reminder_talk_alert (platform_id, tenant_id, agent_id, reminder_id, alert_index, recipient_id, target_person_id)
+       SELECT platform_id, tenant_id, agent_id, id, 1, 'person-1', 'person-2' FROM reminder WHERE agent_id = $1`,
+      [agent],
     );
   }
   const before = await rowsOf(kept);
   expect(before).toBeGreaterThanOrEqual(7);
-  expect(await tool(gone, "erase_tenant", {}, ErasedTenantSchema, "APPLICATION")).toEqual({ erased: true });
+  expect(await tool(gone, "erase_agent", {}, ErasedAgentSchema, "PLATFORM")).toEqual({ erased: true });
   expect(await rowsOf(gone)).toBe(0);
   expect(await rowsOf(kept)).toBe(before);
   expect((await tool(kept, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders).toHaveLength(1);
-  expect(await tool(gone, "erase_tenant", {}, ErasedTenantSchema, "APPLICATION")).toEqual({ erased: true });
+  expect(await tool(gone, "erase_agent", {}, ErasedAgentSchema, "PLATFORM")).toEqual({ erased: true });
   expect(await rowsOf(kept)).toBe(before);
 });

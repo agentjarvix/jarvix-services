@@ -54,7 +54,7 @@ function reminderStore(): ReminderStore
 }
 
 /**
- * Answers the MCP door at /mcp for the Runtime and for the applications, as a process of its own. It checks each access
+ * Answers the MCP door at /mcp for the Runtime and for the platforms, as a process of its own. It checks each access
  * against the provider's keys and never sweeps: the sweep is another process. It runs until it is stopped.
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>
@@ -86,7 +86,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
 }
 
 /**
- * Tells the application of the alerts that are due and keeps each notice until the application confirms it, as a
+ * Tells the platform of the alerts that are due and keeps each notice until the platform confirms it, as a
  * process of its own: the process that answers calls never waits on a webhook. It runs until it is stopped. The
  * target's secrets come from where the deployment keeps them, never from the code.
  */
@@ -97,7 +97,7 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
   const { store, pool } = reminderStore();
   const targets = await readReminderNoticeTargets(requiredVariable("REMINDERS_NOTICE_TARGETS_FILE"));
   const internalUrls = readWebhookInternalUrls(process.env["WEBHOOK_INTERNAL_URLS"]);
-  // An application without a target is reported once, not at every pass.
+  // A platform without a target is reported once, not at every pass.
   const reported = new Set<string>();
   const interval = positiveInteger("REMINDERS_SWEEP_INTERVAL_SECONDS", 30) * 1000;
   const limit = positiveInteger("REMINDERS_SWEEP_BATCH", 100);
@@ -105,7 +105,7 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
   {
     const result = await sweepDueReminders(
       store,
-      (applicationId) => reminderNoticeSenderFor(targets, applicationId, internalUrls),
+      (platformId) => reminderNoticeSenderFor(targets, platformId, internalUrls),
       new Date(),
       limit,
       optionalVariable("REMINDERS_TIME_ZONE") ?? "America/Sao_Paulo",
@@ -113,17 +113,17 @@ export async function runSweep(shutdown: AbortSignal): Promise<void>
       {
         const report = reportError(error, { operation: "sweep" });
         logger.error(
-          { applicationId: scope.applicationId, tenantId: scope.tenantId, report, error },
+          { platformId: scope.platformId, tenantId: scope.tenantId, agentId: scope.agentId, report, error },
           "sweep failed",
         );
       },
       (scope) =>
       {
-        if (reported.has(scope.applicationId)) return;
-        reported.add(scope.applicationId);
+        if (reported.has(scope.platformId)) return;
+        reported.add(scope.platformId);
         logger.warn(
-          { applicationId: scope.applicationId, tenantId: scope.tenantId },
-          "no notice target for the application: its notices stay undelivered",
+          { platformId: scope.platformId, tenantId: scope.tenantId, agentId: scope.agentId },
+          "no notice target for the platform: its notices stay undelivered",
         );
       },
     );

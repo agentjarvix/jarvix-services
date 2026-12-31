@@ -18,7 +18,7 @@ import type {
   ReminderTalkTarget,
 } from "../../src/domain/repositories/reminder/i-reminder-repository.ts";
 
-interface Tenant
+interface Agent
 {
   readonly lists: ReminderList[];
   readonly reminders: Map<string, Reminder>;
@@ -49,27 +49,27 @@ export interface WaitingTalkAlert
 }
 
 /**
- * The repository's contract kept in memory, keyed by the application and the tenant together, so a test of what the
+ * The repository's contract kept in memory, keyed by the platform, the customer and the agent together, so a test of what the
  * door and the tools do needs no database. What a test of the store proves is proved against PostgreSQL instead.
  */
 export class InMemoryReminders implements IReminderRepository
 {
   readonly offers: ReminderOffer[] = [];
-  private readonly tenants = new Map<string, Tenant>();
+  private readonly agents = new Map<string, Agent>();
 
-  private tenant(scope: ReminderScope): Tenant
+  private agent(scope: ReminderScope): Agent
   {
-    const key = JSON.stringify([scope.applicationId, scope.tenantId]);
-    const found = this.tenants.get(key);
+    const key = JSON.stringify([scope.platformId, scope.tenantId, scope.agentId]);
+    const found = this.agents.get(key);
     if (found !== undefined) return found;
-    const created: Tenant = { lists: [], reminders: new Map() };
-    this.tenants.set(key, created);
+    const created: Agent = { lists: [], reminders: new Map() };
+    this.agents.set(key, created);
     return created;
   }
 
   private visible(scope: ReminderScope, owners: readonly ReminderOwner[]): readonly ReminderList[]
   {
-    return this.tenant(scope).lists.filter((list) => owners.some((owner) => owner.id === list.ownerId));
+    return this.agent(scope).lists.filter((list) => owners.some((owner) => owner.id === list.ownerId));
   }
 
   private entry(
@@ -89,8 +89,8 @@ export class InMemoryReminders implements IReminderRepository
 
   listNamed(scope: ReminderScope, owner: ReminderOwner, name: string): Promise<ReminderList>
   {
-    const tenant = this.tenant(scope);
-    const existing = tenant.lists.find((list) =>
+    const agent = this.agent(scope);
+    const existing = agent.lists.find((list) =>
       list.ownerId === owner.id && list.name.toLowerCase() === name.trim().toLowerCase()
     );
     if (existing !== undefined) return Promise.resolve(existing);
@@ -101,7 +101,7 @@ export class InMemoryReminders implements IReminderRepository
       ownerKind: owner.kind,
       createdAt: new Date().toISOString(),
     });
-    tenant.lists.push(list);
+    agent.lists.push(list);
     return Promise.resolve(list);
   }
 
@@ -124,7 +124,7 @@ export class InMemoryReminders implements IReminderRepository
     {
       return Promise.reject(new Error("The Reminder list is not available to these owners"));
     }
-    this.tenant(scope).reminders.set(reminder.id, reminder);
+    this.agent(scope).reminders.set(reminder.id, reminder);
     return Promise.resolve(reminder);
   }
 
@@ -134,7 +134,7 @@ export class InMemoryReminders implements IReminderRepository
     reminderId: string,
   ): Promise<ReminderEntry | null>
   {
-    const reminder = this.tenant(scope).reminders.get(reminderId);
+    const reminder = this.agent(scope).reminders.get(reminderId);
     return Promise.resolve(reminder === undefined ? null : this.entry(scope, owners, reminder));
   }
 
@@ -147,7 +147,7 @@ export class InMemoryReminders implements IReminderRepository
     const found = await this.read(scope, owners, reminderId);
     if (found === null) throw new Error("The Reminder is not available to these owners");
     const done = new Reminder({ ...found.reminder.toJSON(), completedAt: new Date().toISOString() });
-    this.tenant(scope).reminders.set(done.id, done);
+    this.agent(scope).reminders.set(done.id, done);
     // Only a daily recurrence has a next occurrence here; what the store computes for each kind is proved on PostgreSQL.
     const { recurrence, dueDate } = done;
     if (recurrence?.frequency !== "DAILY" || dueDate === null) return { reminder: done, next: null };
@@ -159,7 +159,7 @@ export class InMemoryReminders implements IReminderRepository
       dueDate: day.toISOString().slice(0, 10),
       completedAt: null,
     });
-    this.tenant(scope).reminders.set(next.id, next);
+    this.agent(scope).reminders.set(next.id, next);
     return { reminder: done, next };
   }
 
@@ -184,18 +184,19 @@ export class InMemoryReminders implements IReminderRepository
 
   canAssign(scope: ReminderScope, listId: string, assigneeId: string): Promise<boolean>
   {
-    const list = this.tenant(scope).lists.find((item) => item.id === listId);
+    const list = this.agent(scope).lists.find((item) => item.id === listId);
     if (list === undefined || list.ownerKind !== "GROUP") return Promise.resolve(false);
-    const members =
-      this.members.get(JSON.stringify([JSON.stringify([scope.applicationId, scope.tenantId]), list.ownerId]))
-        ?? [];
+    const members = this.members.get(
+      JSON.stringify([JSON.stringify([scope.platformId, scope.tenantId, scope.agentId]), list.ownerId]),
+    )
+      ?? [];
     return Promise.resolve(members.length === 0 || members.includes(assigneeId));
   }
 
   async delete(scope: ReminderScope, owners: readonly ReminderOwner[], reminderId: string): Promise<void>
   {
     if (await this.read(scope, owners, reminderId) === null) throw new Error("The Reminder is not available");
-    this.tenant(scope).reminders.delete(reminderId);
+    this.agent(scope).reminders.delete(reminderId);
   }
 
   find(
@@ -206,7 +207,7 @@ export class InMemoryReminders implements IReminderRepository
   ): Promise<readonly ReminderEntry[]>
   {
     const entries: ReminderEntry[] = [];
-    for (const reminder of this.tenant(scope).reminders.values())
+    for (const reminder of this.agent(scope).reminders.values())
     {
       const entry = this.entry(scope, owners, reminder);
       if (entry === null || (reminder.proposedAt !== null) !== (filter.status === "PROPOSED")) continue;
@@ -229,17 +230,17 @@ export class InMemoryReminders implements IReminderRepository
   {
     const owners: readonly ReminderOwner[] = [{ id: groupId, kind: "GROUP" }];
     const asked: ReminderEntry[] = [];
-    for (const reminder of [...this.tenant(scope).reminders.values()])
+    for (const reminder of [...this.agent(scope).reminders.values()])
     {
       if (this.entry(scope, owners, reminder) === null || reminder.proposedAt === null) continue;
       if (reminder.proposalAskedAt === null && reminder.proposedAt <= askedAt)
       {
-        this.tenant(scope).reminders.set(
+        this.agent(scope).reminders.set(
           reminder.id,
           new Reminder({ ...reminder.toJSON(), proposalAskedAt: askedAt }),
         );
       }
-      const entry = this.entry(scope, owners, this.tenant(scope).reminders.get(reminder.id) ?? reminder);
+      const entry = this.entry(scope, owners, this.agent(scope).reminders.get(reminder.id) ?? reminder);
       if (entry?.reminder.proposalAskedAt === askedAt) asked.push(entry);
     }
     return Promise.resolve(asked);
@@ -256,7 +257,7 @@ export class InMemoryReminders implements IReminderRepository
     {
       const reminder = (await this.read(scope, owners, id))?.reminder;
       if (reminder === undefined || reminder.proposedAt === null) continue;
-      this.tenant(scope).reminders.set(
+      this.agent(scope).reminders.set(
         id,
         new Reminder({ ...reminder.toJSON(), proposedAt: null, proposalAskedAt: null }),
       );
@@ -277,7 +278,7 @@ export class InMemoryReminders implements IReminderRepository
         reminderIds === null ? reminder.proposalAskedAt === null : reminderIds.includes(reminder.id)
       )
       .map((reminder) => reminder.id);
-    for (const id of discarded) this.tenant(scope).reminders.delete(id);
+    for (const id of discarded) this.agent(scope).reminders.delete(id);
     return discarded;
   }
 
@@ -291,9 +292,9 @@ export class InMemoryReminders implements IReminderRepository
     return Promise.resolve(0);
   }
 
-  /** What a sweep test sets: the tenants with something due, the one whose sweep fails and the notices to send. */
+  /** What a sweep test sets: the agents with something due, the one whose sweep fails and the notices to send. */
   dueScopes: readonly ReminderScope[] = [];
-  failingTenant: string | null = null;
+  failingAgent: string | null = null;
   dueNotices: readonly ReminderNotice[] = [];
   readonly attempted: string[] = [];
 
@@ -304,8 +305,8 @@ export class InMemoryReminders implements IReminderRepository
 
   sweep(scope: ReminderScope): Promise<number>
   {
-    return scope.tenantId === this.failingTenant
-      ? Promise.reject(new Error("broken tenant"))
+    return scope.agentId === this.failingAgent
+      ? Promise.reject(new Error("broken agent"))
       : Promise.resolve(2);
   }
 
@@ -322,7 +323,7 @@ export class InMemoryReminders implements IReminderRepository
     retryAt: string | null,
   ): Promise<void>
   {
-    this.attempted.push(`${scope.tenantId}:${noticeId}`);
+    this.attempted.push(`${scope.agentId}:${noticeId}`);
     if (delivered || retryAt === null) this.ended.push(noticeId);
     return Promise.resolve();
   }
@@ -338,7 +339,7 @@ export class InMemoryReminders implements IReminderRepository
   noteCaller(scope: ReminderScope, facts: ReminderCallerFacts): Promise<void>
   {
     this.noted.push(facts);
-    const key = JSON.stringify([scope.applicationId, scope.tenantId]);
+    const key = JSON.stringify([scope.platformId, scope.tenantId, scope.agentId]);
     if (facts.timeZone !== undefined) this.zones.set(JSON.stringify([key, facts.personId]), facts.timeZone);
     if (facts.groupId !== undefined && facts.groupMemberIds !== undefined)
     {
@@ -354,7 +355,7 @@ export class InMemoryReminders implements IReminderRepository
     defaultZone: string,
   ): Promise<readonly ReminderRecipient[]>
   {
-    const key = JSON.stringify([scope.applicationId, scope.tenantId]);
+    const key = JSON.stringify([scope.platformId, scope.tenantId, scope.agentId]);
     const zoneOf = (personId: string): string =>
       this.zones.get(JSON.stringify([key, personId])) ?? defaultZone;
     return Promise.resolve(owners.flatMap((owner) =>
@@ -397,7 +398,9 @@ export class InMemoryReminders implements IReminderRepository
     );
     const members = groupId === null
       ? null
-      : this.members.get(JSON.stringify([JSON.stringify([scope.applicationId, scope.tenantId]), groupId]))
+      : this.members.get(
+        JSON.stringify([JSON.stringify([scope.platformId, scope.tenantId, scope.agentId]), groupId]),
+      )
         ?? [];
     const hit = this.waitingTalk.filter((item) =>
       (target.personId !== null && item.personId === target.personId
@@ -433,12 +436,12 @@ export class InMemoryReminders implements IReminderRepository
     return Promise.resolve(0);
   }
 
-  /** The tenants a test erased, as the scope the tool gave. */
-  readonly erasedTenants: ReminderScope[] = [];
+  /** The agents a test erased, as the scope the tool gave. */
+  readonly erasedAgents: ReminderScope[] = [];
 
-  eraseTenant(scope: ReminderScope): Promise<number>
+  eraseAgent(scope: ReminderScope): Promise<number>
   {
-    this.erasedTenants.push(scope);
+    this.erasedAgents.push(scope);
     return Promise.resolve(0);
   }
 }
