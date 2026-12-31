@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
+import type { WorkRequestReference } from "../../domain/entities/line/work-request.ts";
 import type { WorkOutcome, WorkResult } from "../../domain/entities/work/work-result.ts";
 import type { IRuntimeWorks } from "../../domain/repositories/work/i-runtime-works.ts";
 
@@ -35,9 +36,9 @@ export class HttpRuntimeWorks implements IRuntimeWorks
   public constructor(private readonly settings: RuntimeWorksSettings)
   {}
 
-  public async token(workId: string, limitSeconds: number): Promise<string | null>
+  public async token(work: WorkRequestReference, limitSeconds: number): Promise<string | null>
   {
-    const response = await this.post(`/works/${workId}/token`, { limitSeconds });
+    const response = await this.post(work, "token", { limitSeconds });
     if (response.status === 409)
     {
       await response.body?.cancel();
@@ -47,9 +48,13 @@ export class HttpRuntimeWorks implements IRuntimeWorks
     return TokenAnswerSchema.parse(await response.json()).token;
   }
 
-  public async giveResult(workId: string, outcome: WorkOutcome, result: WorkResult): Promise<boolean>
+  public async giveResult(
+    work: WorkRequestReference,
+    outcome: WorkOutcome,
+    result: WorkResult,
+  ): Promise<boolean>
   {
-    const response = await this.post(`/works/${workId}/result`, { outcome, ...result });
+    const response = await this.post(work, "result", { outcome, ...result });
     if (response.status === 404 || response.status === 409)
     {
       await response.body?.cancel();
@@ -89,11 +94,21 @@ export class HttpRuntimeWorks implements IRuntimeWorks
     return `Bearer ${(await readFile(this.settings.keyFile, "utf8")).trim()}`;
   }
 
-  private async post(path: string, body: object): Promise<Response>
+  /** Names whose work it is, encoded as the Runtime does: for any other application or tenant it knows no such work. */
+  private async post(
+    { id, scope }: WorkRequestReference,
+    what: "result" | "token",
+    body: object,
+  ): Promise<Response>
   {
-    return fetch(`${this.settings.url}${path}`, {
+    return fetch(`${this.settings.url}/works/${id}/${what}`, {
       method: "POST",
-      headers: { authorization: await this.access(), "content-type": "application/json" },
+      headers: {
+        authorization: await this.access(),
+        "x-jarvix-application": encodeURIComponent(scope.applicationId),
+        "x-jarvix-tenant": encodeURIComponent(scope.tenantId),
+        "content-type": "application/json",
+      },
       body: JSON.stringify(body),
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),

@@ -37,7 +37,7 @@ async function startComputer(
 ): Promise<boolean>
 {
   const limitSeconds = startSeconds + request.limits.timeLimitSeconds;
-  const token = await runtime.token(request.id, limitSeconds);
+  const token = await runtime.token(request, limitSeconds);
   if (token === null || !await line.expectToken(request, tokenHash(token))) return false;
   await computers.start({ workId: request.id, token, longestSeconds: limitSeconds + savingSeconds });
   return true;
@@ -89,7 +89,7 @@ export async function settleWorks(dependencies: RunWorkDependencies): Promise<nu
     {
       // The result does not wait for the computer to be gone, which only has to be seen before it is settled.
       const isGone = await computers.remove(request.id);
-      await runtime.giveResult(request.id, request.outcome ?? "FAILED", await resultOf(storage, request));
+      await runtime.giveResult(request, request.outcome ?? "FAILED", await resultOf(storage, request));
       if (isGone || await computers.remove(request.id)) await line.settled(request);
     }
     catch (error)

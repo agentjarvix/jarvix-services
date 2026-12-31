@@ -11,9 +11,13 @@ keeps the files, and gives the result back to the Runtime. `pnpm start serve` ru
    with it. The database keeps only the hash of the token.
 3. The pod calls the service on the port `CODING_COMPUTER_PORT`, the only address that it reaches: for its task and its
    files, to say that it is alive, to call the model and to give the result. The calls to the model go on to the Runtime,
-   which holds the credential and stops at the limit of money.
+   which holds the credential and stops at the limit of money. The token already says whose work it is.
 4. When the work ends, the pod is taken away and the result goes to the Runtime, again until it answers. The Runtime
    takes each file with `GET /works/{workId}/files/{name}`.
+
+When it asks for the token and gives the result, the service names the application and the tenant that the work came with,
+in `x-jarvix-application` and `x-jarvix-tenant`, percent-encoded. With any other, or with none, the Runtime answers
+`404 unknown_work`, as for a work that does not exist.
 
 `POST /erase-person` answers only when the person has no pod, no place in the line and no file. `GET /usage` gives the
 machine time of an application.

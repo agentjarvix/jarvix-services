@@ -16,7 +16,7 @@ import type { ComputerToStart, IComputers } from "../src/domain/repositories/wor
 import { computerDoor } from "../src/infrastructure/http/computer-door.ts";
 import { workDoor } from "../src/infrastructure/http/work-door.ts";
 import { HttpRuntimeWorks } from "../src/infrastructure/runtime/http-runtime-works.ts";
-import { MemoryLine, MemoryStorage } from "./fakes.ts";
+import { MemoryLine, MemoryStorage, scope } from "./fakes.ts";
 
 // The service and the computer together, with the real program of the computer and the real Codex. Only the Runtime, with
 // its model, and what keeps things are the test's: no account, no call to anybody and no container.
@@ -122,6 +122,14 @@ class FakeRuntime
       {
         this.refused.push(url);
         response.writeHead(403).end("{}");
+        return;
+      }
+      const isNamed = request.headers["x-jarvix-application"] === encodeURIComponent(scope.applicationId)
+        && request.headers["x-jarvix-tenant"] === encodeURIComponent(scope.tenantId);
+      if (url !== "/responses" && !isNamed)
+      {
+        this.refused.push(url);
+        response.writeHead(404).end(JSON.stringify({ code: "unknown_work" }));
         return;
       }
       const [, workId = "", what] = /^\/works\/([^/]+)\/(token|result)$/u.exec(url) ?? [];

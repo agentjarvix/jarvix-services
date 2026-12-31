@@ -26,12 +26,12 @@ class Setting implements RunWorkDependencies
   public constructor(token: string | null = "secret")
   {
     this.runtime = {
-      token: (_workId, limitSeconds) =>
+      token: (_work, limitSeconds) =>
       {
         this.limits.push(limitSeconds);
         return Promise.resolve(token);
       },
-      giveResult: (workId, outcome, result) =>
+      giveResult: ({ id: workId }, outcome, result) =>
       {
         if (this.runtimeFailures > 0)
         {
