@@ -67,6 +67,19 @@ export const ReminderAssignedEventSchema = EventEnvelopeSchema.extend({
   }),
 });
 
+/**
+ * A task was heard in a Group and proposed, so the application asks the Group about it once the conversation settles: it
+ * takes what there is to ask then with `ask_proposals`.
+ */
+export const ReminderProposedEventSchema = EventEnvelopeSchema.extend({
+  event: z.literal("reminder.proposed"),
+  payload: z.strictObject({
+    reminderId: z.uuid(),
+    groupId: ApplicationIdSchema,
+    idempotencyKey: z.string().min(1),
+  }),
+});
+
 /** A "when talking" alert fired: its person talked with whom it waited for, so the application reminds them. */
 export const ReminderTalkAlertFiredEventSchema = EventEnvelopeSchema.extend({
   event: z.literal("reminder.talk_alert_fired"),
@@ -157,6 +170,7 @@ export const ReminderEventSchema = z.discriminatedUnion("event", [
   ReminderOfferedEventSchema,
   ReminderTalkAlertFiredEventSchema,
   ReminderAssignedEventSchema,
+  ReminderProposedEventSchema,
   RoutineDueEventSchema,
   RoutineChangedEventSchema,
 ]);

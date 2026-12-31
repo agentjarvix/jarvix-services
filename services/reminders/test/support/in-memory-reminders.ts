@@ -209,7 +209,7 @@ export class InMemoryReminders implements IReminderRepository
     for (const reminder of this.tenant(scope).reminders.values())
     {
       const entry = this.entry(scope, owners, reminder);
-      if (entry === null) continue;
+      if (entry === null || (reminder.proposedAt !== null) !== (filter.status === "PROPOSED")) continue;
       if (filter.listId !== undefined && reminder.listId !== filter.listId) continue;
       if (filter.caseId !== undefined && reminder.caseId !== filter.caseId) continue;
       if (filter.status === "OPEN" && reminder.completedAt !== null) continue;
@@ -223,6 +223,62 @@ export class InMemoryReminders implements IReminderRepository
       entries.push(entry);
     }
     return Promise.resolve(entries.slice(0, limit));
+  }
+
+  askProposals(scope: ReminderScope, groupId: string, askedAt: string): Promise<readonly ReminderEntry[]>
+  {
+    const owners: readonly ReminderOwner[] = [{ id: groupId, kind: "GROUP" }];
+    const asked: ReminderEntry[] = [];
+    for (const reminder of [...this.tenant(scope).reminders.values()])
+    {
+      if (this.entry(scope, owners, reminder) === null || reminder.proposedAt === null) continue;
+      if (reminder.proposalAskedAt === null && reminder.proposedAt <= askedAt)
+      {
+        this.tenant(scope).reminders.set(
+          reminder.id,
+          new Reminder({ ...reminder.toJSON(), proposalAskedAt: askedAt }),
+        );
+      }
+      const entry = this.entry(scope, owners, this.tenant(scope).reminders.get(reminder.id) ?? reminder);
+      if (entry?.reminder.proposalAskedAt === askedAt) asked.push(entry);
+    }
+    return Promise.resolve(asked);
+  }
+
+  async acceptProposals(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderIds: readonly string[],
+  ): Promise<readonly string[]>
+  {
+    const accepted: string[] = [];
+    for (const id of reminderIds)
+    {
+      const reminder = (await this.read(scope, owners, id))?.reminder;
+      if (reminder === undefined || reminder.proposedAt === null) continue;
+      this.tenant(scope).reminders.set(
+        id,
+        new Reminder({ ...reminder.toJSON(), proposedAt: null, proposalAskedAt: null }),
+      );
+      accepted.push(id);
+    }
+    return accepted;
+  }
+
+  async discardProposals(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderIds: readonly string[] | null,
+  ): Promise<readonly string[]>
+  {
+    const discarded = (await this.find(scope, owners, { status: "PROPOSED" }, 1000))
+      .map((entry) => entry.reminder)
+      .filter((reminder) =>
+        reminderIds === null ? reminder.proposalAskedAt === null : reminderIds.includes(reminder.id)
+      )
+      .map((reminder) => reminder.id);
+    for (const id of discarded) this.tenant(scope).reminders.delete(id);
+    return discarded;
   }
 
   alertsDue(): Promise<readonly ReminderAlert[]>

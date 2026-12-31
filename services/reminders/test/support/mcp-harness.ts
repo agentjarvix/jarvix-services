@@ -91,6 +91,7 @@ export async function startHarness(): Promise<McpHarness>
 
 /** The tools only the application's own client calls, which the service serves at /mcp/application. */
 const applicationTools: ReadonlySet<string> = new Set([
+  "ask_proposals",
   "fire_talk_alerts",
   "complete_work_reminders",
   "erase_group",

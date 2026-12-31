@@ -380,21 +380,24 @@ it("creates the group's list for an offer only when the offer is made, and in a 
   expect(created.reminder?.list).toBe("Pendências");
 });
 
-it("offers exactly these tools on /mcp and on /mcp/application, and these two resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>
+it("offers exactly these tools on /mcp and on /mcp/application, and these three resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>
 {
   const { connect } = await import("./support/mcp-harness.ts");
   const client = await connect(harness, person());
   try
   {
     expect((await client.listTools()).tools.map((item) => item.name).sort()).toEqual([
+      "accept_proposals",
       "complete_reminder",
       "delete_reminder",
       "delete_routine",
+      "discard_proposals",
       "find_reminders",
       "find_routines",
       "insist_again",
       "offer_reminder",
       "pause_routine",
+      "propose_reminder",
       "resume_routine",
       "run_routine_now",
       "save_reminder",
@@ -403,6 +406,7 @@ it("offers exactly these tools on /mcp and on /mcp/application, and these two re
     expect((await client.listResources()).resources.map((item) => item.uri).sort()).toEqual([
       "reminders://lists",
       "reminders://open_items",
+      "reminders://proposed_items",
     ]);
   }
   finally
@@ -413,7 +417,9 @@ it("offers exactly these tools on /mcp and on /mcp/application, and these two re
   try
   {
     expect((await application.listTools()).tools.map((item) => item.name).sort()).toEqual([
+      "ask_proposals",
       "complete_work_reminders",
+      "discard_proposals",
       "erase_group",
       "erase_person",
       "erase_tenant",

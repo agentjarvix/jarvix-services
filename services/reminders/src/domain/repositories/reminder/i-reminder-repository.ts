@@ -60,7 +60,8 @@ export interface ReminderFilter
   readonly listId?: string;
   /** Only the Reminders of this case. */
   readonly caseId?: string;
-  readonly status: "OPEN" | "COMPLETED" | "ALL";
+  /** PROPOSED asks for the proposals alone, which no other status returns. */
+  readonly status: "OPEN" | "COMPLETED" | "ALL" | "PROPOSED";
   /** The first and last due dates, inclusive, as local dates. */
   readonly dueFrom?: string;
   readonly dueTo?: string;
@@ -142,7 +143,8 @@ export interface IReminderRepository
   listNamed(scope: ReminderScope, owner: ReminderOwner, name: string): Promise<ReminderList>;
   /**
    * Create or update a Reminder on a list of one of the owners. Its alerts are worked out now, for the recipients the
-   * application names, and replace the unsent ones.
+   * application names, and replace the unsent ones. A new proposal has none: a notice of it is kept for the application
+   * instead. Saving never asks about a proposal, accepts it or proposes a Reminder again.
    */
   save(
     scope: ReminderScope,
@@ -192,6 +194,24 @@ export interface IReminderRepository
     filter: ReminderFilter,
     limit: number,
   ): Promise<readonly ReminderEntry[]>;
+  /**
+   * Mark as asked at `askedAt` the proposals of a Group heard by then and not asked yet. It returns every one asked at
+   * that moment, so asking again with the same moment gives the same ones.
+   */
+  askProposals(scope: ReminderScope, groupId: string, askedAt: string): Promise<readonly ReminderEntry[]>;
+  /** Make ordinary Reminders of these proposals of the owners, with their alerts; the ids of those still waiting. */
+  acceptProposals(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderIds: readonly string[],
+    recipients: readonly ReminderRecipient[],
+  ): Promise<readonly string[]>;
+  /** Delete these proposals of the owners, or, with null, every one not asked yet; the ids of those deleted. */
+  discardProposals(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderIds: readonly string[] | null,
+  ): Promise<readonly string[]>;
   /** The unsent alerts of the owners' Reminders that fall in a window, as they were worked out when written. */
   alertsDue(
     scope: ReminderScope,
@@ -226,11 +246,12 @@ export interface IReminderRepository
     recipientId: string,
     recipients: readonly ReminderRecipient[],
   ): Promise<number>;
-  /** Every application and tenant that has an alert or a routine due, for a sweep that starts from nobody. */
+  /** Every application and tenant with an alert or a routine due, or a proposal to delete, for a sweep that starts from nobody. */
   scopesDue(now: string): Promise<readonly ReminderScope[]>;
   /**
    * Tell the application of every alert and every routine's run due at `now` of the scope: each is marked and its notice
-   * is kept, in the same transaction, so a restart neither loses nor repeats it. How many it notified.
+   * is kept, in the same transaction, so a restart neither loses nor repeats it. How many it notified. It also deletes the
+   * proposals asked 24 hours before with no answer, and those never asked in 48.
    */
   sweep(scope: ReminderScope, now: string, limit: number): Promise<number>;
   /**

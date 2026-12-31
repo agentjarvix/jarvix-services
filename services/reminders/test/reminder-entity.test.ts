@@ -31,6 +31,8 @@ function state(overrides: Record<string, unknown> = {}): Record<string, unknown>
     completedAt: null,
     createdById: "person-1",
     createdAt: created,
+    proposedAt: null,
+    proposalAskedAt: null,
     ...overrides,
   };
 }

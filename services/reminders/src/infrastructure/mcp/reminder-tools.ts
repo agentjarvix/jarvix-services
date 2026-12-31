@@ -115,7 +115,7 @@ function keptRecipient(
 
 export const SaveReminderInputSchema = z.strictObject({
   reminderId: z.uuid().nullable().optional().describe(
-    "The id of a Reminder from find_reminders or save_reminder results, to change it; null to create a Reminder.",
+    "The id of a Reminder from find_reminders or save_reminder results, to change it; null to create a Reminder. A proposal changed by its id stays a proposal.",
   ),
   listId: z.uuid().nullable().optional().describe(
     "The id of the list, from find_reminders results or the lists resource; null when newListName names a new list or the Reminder keeps its list.",
@@ -165,13 +165,37 @@ export const SaveReminderInputSchema = z.strictObject({
 });
 export type SaveReminderInput = z.infer<typeof SaveReminderInputSchema>;
 
+/** What was heard of a task: what save_reminder takes, without what only a request to Jarvix asks for. */
+const ProposeReminderInputSchema = SaveReminderInputSchema.pick({
+  listId: true,
+  newListName: true,
+  title: true,
+  notes: true,
+  section: true,
+  dueDate: true,
+  dueTime: true,
+  alerts: true,
+  recurrence: true,
+  assigneeId: true,
+}).extend({
+  reminderId: z.uuid().nullable().optional().describe(
+    "The id of a proposal, from the proposed_items resource, to change it; null to propose a task.",
+  ),
+});
+
+const ProposalIdsInputSchema = z.strictObject({
+  reminderIds: z.array(z.uuid()).min(1).max(100).describe("The ids of the proposals."),
+});
+
 export const ReminderIdInputSchema = z.strictObject({
   reminderId: z.uuid().describe("The id of the Reminder, from find_reminders or save_reminder results."),
 });
 
 export const FindRemindersInputSchema = z.strictObject({
   listId: z.uuid().nullable().optional().describe("Only this list."),
-  status: z.enum(["OPEN", "COMPLETED", "ALL"]).describe("Open Reminders, completed ones or both."),
+  status: z.enum(["OPEN", "COMPLETED", "ALL", "PROPOSED"]).describe(
+    "Open Reminders, completed ones or both; PROPOSED only for the tasks heard in the group that wait for its yes, which the others leave out.",
+  ),
   dueFrom: z.iso.date().nullable().optional().describe("The first local due date, inclusive."),
   dueTo: z.iso.date().nullable().optional().describe("The last local due date, inclusive."),
   text: z.string().trim().min(1).nullable().optional().describe("Words found in the title or notes."),
@@ -373,6 +397,8 @@ const ModelReminderSchema = z.strictObject({
   /** Whether Jarvix writes to someone outside the conversation at the Reminder's alert, for the person. */
   writesToSomeone: z.literal(true).optional(),
   completedAt: z.string().optional(),
+  /** On a proposal alone: WAITING until the group is asked about it, then ASKED. */
+  proposal: z.enum(["WAITING", "ASKED"]).optional(),
 });
 type ModelReminder = z.infer<typeof ModelReminderSchema>;
 
@@ -408,12 +434,17 @@ function modelReminder(entry: ReminderEntry): ModelReminder
     ...(reminder.assigneeId === null ? {} : { assigneeId: reminder.assigneeId }),
     ...(reminder.alertsInPrivate ? { alertsInPrivate: true as const } : {}),
     ...(reminder.caseId === null ? {} : { caseId: reminder.caseId }),
-    ...(reminder.completedAt === null ? { workReference: `${workReferencePrefix}${reminder.id}` } : {}),
+    ...(reminder.completedAt === null && reminder.proposedAt === null
+      ? { workReference: `${workReferencePrefix}${reminder.id}` }
+      : {}),
     ...(reminder.caseId !== null && reminder.caseOpen && reminder.completedAt === null
       ? { caseOpen: true as const }
       : {}),
     ...(reminder.recipient === null ? {} : { writesToSomeone: true as const }),
     ...(reminder.completedAt === null ? {} : { completedAt: reminder.completedAt }),
+    ...(reminder.proposedAt === null
+      ? {}
+      : { proposal: reminder.proposalAskedAt === null ? "WAITING" as const : "ASKED" as const }),
   };
 }
 
@@ -426,6 +457,42 @@ const SaveReminderOutputSchema = z.strictObject({
   /** Whether the assignee's notice was kept, when a new assignee other than the speaker was named. */
   notified: z.boolean().optional(),
   refused: z.string().optional(),
+});
+type SaveReminderOutput = z.infer<typeof SaveReminderOutputSchema>;
+const AcceptProposalsOutputSchema = z.strictObject({
+  accepted: z.array(ModelReminderSchema),
+  notWaiting: z.array(z.uuid()).describe(
+    "The ids that are no longer proposals: already noted, discarded or too old.",
+  ),
+  refused: z.string().optional(),
+});
+const DiscardProposalsOutputSchema = z.strictObject({
+  discarded: z.array(z.uuid()).readonly(),
+  refused: z.string().optional(),
+});
+/** A proposal as the application asks the Group about it. */
+const AskedProposalSchema = z.strictObject({
+  reminderId: z.uuid(),
+  title: z.string(),
+  notes: z.string().optional(),
+  list: z.string(),
+  assigneeId: z.string().optional(),
+  dueDate: z.string().optional(),
+  dueTime: z.string().optional(),
+});
+const AskProposalsInputSchema = z.strictObject({
+  askedAt: z.iso.datetime({ offset: true }).describe(
+    "The moment the group went quiet, the same whenever the same notice of it is handled again.",
+  ),
+});
+const AskProposalsOutputSchema = z.strictObject({
+  proposals: z.array(AskedProposalSchema),
+  refused: z.string().optional(),
+});
+const DiscardGroupProposalsInputSchema = z.strictObject({
+  reminderIds: z.array(z.uuid()).min(1).nullable().describe(
+    "The ids of the proposals; null for every one the group was not asked about yet.",
+  ),
 });
 const CompleteReminderOutputSchema = z.strictObject({
   completed: z.boolean(),
@@ -551,6 +618,10 @@ const assigneeRefusal =
   "Only a member of the Group that owns the list can be assigned, and a personal list has no assignee.";
 const privateAlertsRefusal =
   "With no assignee, the private alerts of this Reminder would reach only who created it, not the person speaking. Offer to assign it to them, and save it with assigneeId and alertsInPrivate together once they agree.";
+const proposalPlaceRefusal =
+  "Only a task heard in a group's conversation is proposed, and it stays on that group's lists.";
+const proposedRefusal =
+  "That is only a proposal, which the group has not said yes to. Accept it with accept_proposals first, or discard it with discard_proposals.";
 const unknownListRefusal = "That id is not a list of this person or group.";
 
 /** Why a call's clear cannot apply, or undefined when it can. */
@@ -622,6 +693,166 @@ export function zoneOf(recipients: readonly ReminderRecipient[], actorId: string
   return recipients.find((recipient) => recipient.recipientId === actorId)?.timeZone ?? fallback;
 }
 
+/** Create or change a Reminder as a call asks, or, when `proposing`, a proposal of the Group. */
+async function saveReminder(
+  input: SaveReminderInput,
+  audience: ReminderAudience | null,
+  { reminders, now, timeZone }: ReminderToolDependencies,
+  proposing: boolean,
+): Promise<SaveReminderOutput>
+{
+  if (audience === null) return { saved: false, refused: noPersonRefusal };
+  if (proposing && audience.owner.kind !== "GROUP") return { saved: false, refused: proposalPlaceRefusal };
+  let previous: ReminderEntry | null = null;
+  const reminderId = given(input.reminderId);
+  const listId = given(input.listId);
+  const newListName = given(input.newListName);
+  if (listId !== undefined && newListName !== undefined)
+  {
+    return {
+      saved: false,
+      refused: "Give either listId for a list or newListName for a new list, not both.",
+    };
+  }
+  if (reminderId !== undefined)
+  {
+    previous = await reminders.read(audience.scope, audience.owners, reminderId);
+    if (previous === null) return { saved: false, refused: unknownReminderRefusal };
+    if (proposing && previous.reminder.proposedAt === null)
+    {
+      return { saved: false, refused: "That Reminder is already noted. Change it with save_reminder." };
+    }
+  }
+  let targetListId = previous?.reminder.listId;
+  if (listId !== undefined)
+  {
+    const lists = await reminders.lists(audience.scope, audience.owners);
+    if (!lists.some((list) => list.id === listId)) return { saved: false, refused: unknownListRefusal };
+    targetListId = listId;
+  }
+  else if (newListName !== undefined)
+  {
+    const named = await reminders.listNamed(audience.scope, audience.owner, newListName);
+    // A new list asked for with nothing in it yet is created on its own.
+    if (!proposing && previous === null && given(input.title) === undefined)
+    {
+      return { saved: true, list: { id: named.id, name: named.name } };
+    }
+    targetListId = named.id;
+  }
+  if (targetListId === undefined)
+  {
+    return { saved: false, refused: "Choose a list by its id, or name a new list." };
+  }
+  const title = given(input.title) ?? previous?.reminder.title;
+  if (title === undefined) return { saved: false, refused: "A new Reminder needs a title." };
+  let parentReminderId = previous?.reminder.parentReminderId ?? null;
+  const parentId = given(input.parentId);
+  if (parentId !== undefined)
+  {
+    const parent = await reminders.read(audience.scope, audience.owners, parentId);
+    if (parent === null) return { saved: false, refused: unknownReminderRefusal };
+    // It would be deleted with a proposal that nobody answers.
+    if (parent.reminder.proposedAt !== null) return { saved: false, refused: proposedRefusal };
+    parentReminderId = parentId;
+  }
+  // Checked when the assignee or the list changes, so a Reminder whose assignee later left can still be edited.
+  const assigneeId = given(input.assigneeId);
+  if (
+    assigneeId !== undefined
+    && (assigneeId !== previous?.reminder.assigneeId || targetListId !== previous.reminder.listId)
+    && !await reminders.canAssign(audience.scope, targetListId, assigneeId)
+  )
+  {
+    return { saved: false, refused: assigneeRefusal };
+  }
+  const onGroupList = (await reminders.lists(audience.scope, audience.owners))
+    .some((list) => list.id === targetListId && list.ownerKind === "GROUP");
+  if (!onGroupList && (proposing || (previous !== null && previous.reminder.proposedAt !== null)))
+  {
+    return { saved: false, refused: proposalPlaceRefusal };
+  }
+  const clearing = clearRefusal(input, previous?.reminder ?? null);
+  if (clearing !== undefined) return { saved: false, refused: clearing };
+  const givenAlerts = given(input.alerts)?.map(reminderAlert);
+  const content = reminderContent(
+    input,
+    givenAlerts,
+    previous?.reminder ?? null,
+    title,
+    parentReminderId,
+    onGroupList,
+  );
+  if (
+    content.alertsInPrivate && given(input.alertsInPrivate) === true && content.assigneeId === null
+    && previous !== null && previous.reminder.createdById !== audience.actorId
+  )
+  {
+    return { saved: false, refused: privateAlertsRefusal };
+  }
+  let candidate: Reminder;
+  try
+  {
+    candidate = previous === null
+      ? proposing
+        ? Reminder.propose(targetListId, content, audience.actorId, now().toISOString())
+        : Reminder.create(targetListId, content, audience.actorId, now().toISOString())
+      : previous.reminder.edit(targetListId, content);
+  }
+  catch (error)
+  {
+    if (error instanceof z.ZodError)
+    {
+      return { saved: false, refused: error.issues.map((issue) => issue.message).join(" ") };
+    }
+    throw error;
+  }
+  if (previous !== null && previous.reminder.completedAt !== null)
+  {
+    return { saved: false, refused: "That Reminder is already completed." };
+  }
+  // An alert is only ever scheduled for a moment still to come.
+  const timingChanged = given(input.alerts) !== undefined || given(input.dueDate) !== undefined
+    || given(input.dueTime) !== undefined;
+  const recipients = await reminders.recipients(
+    audience.scope,
+    audience.owners,
+    audience.actorId,
+    timeZone,
+  );
+  if (
+    timingChanged
+    && onlyPastAlerts(candidate, localMoment(now(), zoneOf(recipients, audience.actorId, timeZone)))
+  )
+  {
+    return {
+      saved: false,
+      reason: "NOT_IN_THE_FUTURE" as const,
+      refused: "Every alert of this Reminder is already past: ask the person for a later moment.",
+    };
+  }
+  const saved = await reminders.save(
+    audience.scope,
+    audience.owners,
+    candidate,
+    recipients,
+  );
+  const entry = await reminders.read(audience.scope, audience.owners, saved.id);
+  if (entry === null) throw new Error("The saved Reminder is not available to this caller");
+  // A new assignee other than the speaker is told once, by a notice for the application. In the conversation of the
+  // group that owns the list there is none: what is answered there already tells the group. A proposal tells nobody.
+  const newAssignee = saved.assigneeId !== null
+    && saved.proposedAt === null
+    && saved.assigneeId !== (previous?.reminder.assigneeId ?? null)
+    && saved.assigneeId !== audience.actorId
+    && !(audience.owner.kind === "GROUP" && audience.owner.id === entry.list.ownerId);
+  return {
+    saved: true,
+    reminder: modelReminder(entry),
+    ...(newAssignee ? { notified: await reminders.notifyAssignee(audience.scope, saved.id) } : {}),
+  };
+}
+
 /** The tools of the reminders service, for one call's person or group. */
 export function registerReminderTools(
   server: McpServer,
@@ -636,148 +867,57 @@ export function registerReminderTools(
       "Create a Reminder, or change one by its id: something to do, buy, pick up or remember, with or without a due date, on one Reminder list. Choose the list by what the Reminder is, or name a new list when none fits; a list asked for with nothing in it yet is created by its name alone, with no title. A Reminder to be reminded of at a moment has an alert at that moment. A Group's Reminder may be assigned to a member by id. A Reminder already completed or a change it does not allow is refused with the reason. Whenever the person gives or corrects a detail of a Reminder, such as a description, an address or a name, in answer to an alert or on their own, change that Reminder by its id in the same turn and keep the detail in its notes, so that the next alert does not ask again.",
     inputSchema: SaveReminderInputSchema,
     outputSchema: SaveReminderOutputSchema,
+  }, (input) => sized(log, "save_reminder", () => saveReminder(input, audience, dependencies, false)));
+
+  server.registerTool("propose_reminder", {
+    description:
+      "Keep a task that people agreed on in the group, without a word to anyone, as a proposal: once their conversation settles, the group is asked whether to note it, and only a yes makes it a Reminder. Change a proposal by its id when the same task is said again, never proposing it twice. Something the group is only out of, such as \"acabou o café\", is saved with save_reminder instead.",
+    inputSchema: ProposeReminderInputSchema,
+    outputSchema: SaveReminderOutputSchema,
+  }, (input) => sized(log, "propose_reminder", () => saveReminder(input, audience, dependencies, true)));
+
+  server.registerTool("accept_proposals", {
+    description:
+      "Note the tasks that the group was asked about, by their ids, when someone in it says yes: each becomes a Reminder with its alerts. Before it, correct with save_reminder any that the answer changes, such as \"a do Pedro é na sexta\". When the yes is for some only, accept those and discard the others. Get the ids with find_reminders, status PROPOSED.",
+    inputSchema: ProposalIdsInputSchema,
+    outputSchema: AcceptProposalsOutputSchema,
   }, (input) =>
-    sized(log, "save_reminder", async () =>
+    sized(log, "accept_proposals", async () =>
     {
-      if (audience === null) return { saved: false, refused: noPersonRefusal };
-      let previous: ReminderEntry | null = null;
-      const reminderId = given(input.reminderId);
-      const listId = given(input.listId);
-      const newListName = given(input.newListName);
-      if (listId !== undefined && newListName !== undefined)
-      {
-        return {
-          saved: false,
-          refused: "Give either listId for a list or newListName for a new list, not both.",
-        };
-      }
-      if (reminderId !== undefined)
-      {
-        previous = await reminders.read(audience.scope, audience.owners, reminderId);
-        if (previous === null) return { saved: false, refused: unknownReminderRefusal };
-      }
-      let targetListId = previous?.reminder.listId;
-      if (listId !== undefined)
-      {
-        const lists = await reminders.lists(audience.scope, audience.owners);
-        if (!lists.some((list) => list.id === listId)) return { saved: false, refused: unknownListRefusal };
-        targetListId = listId;
-      }
-      else if (newListName !== undefined)
-      {
-        const named = await reminders.listNamed(audience.scope, audience.owner, newListName);
-        // A new list asked for with nothing in it yet is created on its own.
-        if (previous === null && given(input.title) === undefined)
-        {
-          return { saved: true, list: { id: named.id, name: named.name } };
-        }
-        targetListId = named.id;
-      }
-      if (targetListId === undefined)
-      {
-        return { saved: false, refused: "Choose a list by its id, or name a new list." };
-      }
-      const title = given(input.title) ?? previous?.reminder.title;
-      if (title === undefined) return { saved: false, refused: "A new Reminder needs a title." };
-      let parentReminderId = previous?.reminder.parentReminderId ?? null;
-      const parentId = given(input.parentId);
-      if (parentId !== undefined)
-      {
-        if (await reminders.read(audience.scope, audience.owners, parentId) === null)
-        {
-          return { saved: false, refused: unknownReminderRefusal };
-        }
-        parentReminderId = parentId;
-      }
-      // Checked when the assignee or the list changes, so a Reminder whose assignee later left can still be edited.
-      const assigneeId = given(input.assigneeId);
-      if (
-        assigneeId !== undefined
-        && (assigneeId !== previous?.reminder.assigneeId || targetListId !== previous.reminder.listId)
-        && !await reminders.canAssign(audience.scope, targetListId, assigneeId)
-      )
-      {
-        return { saved: false, refused: assigneeRefusal };
-      }
-      const onGroupList = (await reminders.lists(audience.scope, audience.owners))
-        .some((list) => list.id === targetListId && list.ownerKind === "GROUP");
-      const clearing = clearRefusal(input, previous?.reminder ?? null);
-      if (clearing !== undefined) return { saved: false, refused: clearing };
-      const givenAlerts = given(input.alerts)?.map(reminderAlert);
-      const content = reminderContent(
-        input,
-        givenAlerts,
-        previous?.reminder ?? null,
-        title,
-        parentReminderId,
-        onGroupList,
-      );
-      if (
-        content.alertsInPrivate && given(input.alertsInPrivate) === true && content.assigneeId === null
-        && previous !== null && previous.reminder.createdById !== audience.actorId
-      )
-      {
-        return { saved: false, refused: privateAlertsRefusal };
-      }
-      let candidate: Reminder;
-      try
-      {
-        candidate = previous === null
-          ? Reminder.create(targetListId, content, audience.actorId, now().toISOString())
-          : previous.reminder.edit(targetListId, content);
-      }
-      catch (error)
-      {
-        if (error instanceof z.ZodError)
-        {
-          return { saved: false, refused: error.issues.map((issue) => issue.message).join(" ") };
-        }
-        throw error;
-      }
-      if (previous !== null && previous.reminder.completedAt !== null)
-      {
-        return { saved: false, refused: "That Reminder is already completed." };
-      }
-      // An alert is only ever scheduled for a moment still to come.
-      const timingChanged = given(input.alerts) !== undefined || given(input.dueDate) !== undefined
-        || given(input.dueTime) !== undefined;
+      if (audience === null) return { accepted: [], notWaiting: input.reminderIds, refused: noPersonRefusal };
       const recipients = await reminders.recipients(
         audience.scope,
         audience.owners,
         audience.actorId,
         timeZone,
       );
-      if (
-        timingChanged
-        && onlyPastAlerts(candidate, localMoment(now(), zoneOf(recipients, audience.actorId, timeZone)))
-      )
-      {
-        return {
-          saved: false,
-          reason: "NOT_IN_THE_FUTURE" as const,
-          refused: "Every alert of this Reminder is already past: ask the person for a later moment.",
-        };
-      }
-      const saved = await reminders.save(
+      const ids = await reminders.acceptProposals(
         audience.scope,
         audience.owners,
-        candidate,
+        input.reminderIds,
         recipients,
       );
-      const entry = await reminders.read(audience.scope, audience.owners, saved.id);
-      if (entry === null) throw new Error("The saved Reminder is not available to this caller");
-      // A new assignee other than the speaker is told once, by a notice for the application. In the conversation of the
-      // group that owns the list there is none: what is answered there already tells the group.
-      const newAssignee = saved.assigneeId !== null
-        && saved.assigneeId !== (previous?.reminder.assigneeId ?? null)
-        && saved.assigneeId !== audience.actorId
-        && !(audience.owner.kind === "GROUP" && audience.owner.id === entry.list.ownerId);
+      const entries = await Promise.all(
+        ids.map((id) => reminders.read(audience.scope, audience.owners, id)),
+      );
       return {
-        saved: true,
-        reminder: modelReminder(entry),
-        ...(newAssignee ? { notified: await reminders.notifyAssignee(audience.scope, saved.id) } : {}),
+        accepted: entries.flatMap((entry) => entry === null ? [] : [modelReminder(entry)]),
+        notWaiting: input.reminderIds.filter((id) => !ids.includes(id)),
       };
     }));
+
+  server.registerTool("discard_proposals", {
+    description:
+      "Forget tasks proposed for the group, by their ids, when it says no to them, or when one of them is already done or no longer wanted. Nothing is noted.",
+    inputSchema: ProposalIdsInputSchema,
+    outputSchema: DiscardProposalsOutputSchema,
+  }, (input) =>
+    sized(log, "discard_proposals", async () =>
+      audience === null
+        ? { discarded: [], refused: noPersonRefusal }
+        : {
+          discarded: await reminders.discardProposals(audience.scope, audience.owners, input.reminderIds),
+        }));
 
   server.registerTool("complete_reminder", {
     description:
@@ -790,6 +930,7 @@ export function registerReminderTools(
       if (audience === null) return { completed: false, refused: noPersonRefusal };
       const entry = await reminders.read(audience.scope, audience.owners, input.reminderId);
       if (entry === null) return { completed: false, refused: unknownReminderRefusal };
+      if (entry.reminder.proposedAt !== null) return { completed: false, refused: proposedRefusal };
       const recipients = await reminders.recipients(
         audience.scope,
         audience.owners,
@@ -973,6 +1114,42 @@ export function registerApplicationReminderTools(
       return { fired };
     }));
 
+  server.registerTool("ask_proposals", {
+    description:
+      "The group's conversation settled: mark as asked the tasks proposed in it until then, and return the ones to ask the group about now, in one message. Calling again with the same askedAt returns the same ones. With none, nothing is to be asked.",
+    inputSchema: AskProposalsInputSchema,
+    outputSchema: AskProposalsOutputSchema,
+  }, (input) =>
+    sized(log, "ask_proposals", async () =>
+    {
+      if (audience?.owner.kind !== "GROUP") return { proposals: [], refused: proposalPlaceRefusal };
+      const asked = await reminders.askProposals(audience.scope, audience.owner.id, input.askedAt);
+      return {
+        proposals: asked.map(({ reminder, list }) => ({
+          reminderId: reminder.id,
+          title: reminder.title,
+          ...(reminder.notes === null ? {} : { notes: reminder.notes }),
+          list: list.name,
+          ...(reminder.assigneeId === null ? {} : { assigneeId: reminder.assigneeId }),
+          ...(reminder.dueDate === null ? {} : { dueDate: reminder.dueDate }),
+          ...(reminder.dueTime === null ? {} : { dueTime: reminder.dueTime }),
+        })),
+      };
+    }));
+
+  server.registerTool("discard_proposals", {
+    description:
+      "Delete tasks proposed for the group when it can't be asked about them, as when Jarvix may not write there. Calling again changes nothing.",
+    inputSchema: DiscardGroupProposalsInputSchema,
+    outputSchema: DiscardProposalsOutputSchema,
+  }, (input) =>
+    sized(log, "discard_proposals", async () =>
+      audience?.owner.kind !== "GROUP"
+        ? { discarded: [], refused: proposalPlaceRefusal }
+        : {
+          discarded: await reminders.discardProposals(audience.scope, [audience.owner], input.reminderIds),
+        }));
+
   server.registerTool("erase_person", {
     description:
       "A person was erased: their lists, routines, alerts, talk alerts, zone and group memberships leave, a Group's routine they created is paused, and Reminders others made lose only the link to them. Other people's and groups' lists stay. Calling again changes nothing.",
@@ -1036,7 +1213,9 @@ export function registerApplicationReminderTools(
         const today = localMoment(now(), zoneOf(recipients, actorId, timeZone)).slice(0, 10);
         for (const entry of open)
         {
-          if (entry === null || entry.reminder.completedAt !== null)
+          if (
+            entry === null || entry.reminder.completedAt !== null || entry.reminder.proposedAt !== null
+          )
           {
             continue;
           }
@@ -1089,7 +1268,7 @@ export function registerApplicationReminderTools(
     {
       if (audience === null) return { status: "REFUSED" as const, code: "REMINDER_UNAVAILABLE" as const };
       const entry = await reminders.read(audience.scope, audience.owners, input.reminderId);
-      if (entry === null || entry.reminder.completedAt !== null)
+      if (entry === null || entry.reminder.completedAt !== null || entry.reminder.proposedAt !== null)
       {
         return { status: "REFUSED" as const, code: "REMINDER_UNAVAILABLE" as const };
       }

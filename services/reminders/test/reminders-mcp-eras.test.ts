@@ -44,14 +44,17 @@ describe.each(["modern", "legacy"] as const)(
       {
         const { tools } = await client.listTools();
         expect(tools.map((item) => item.name).sort()).toEqual([
+          "accept_proposals",
           "complete_reminder",
           "delete_reminder",
           "delete_routine",
+          "discard_proposals",
           "find_reminders",
           "find_routines",
           "insist_again",
           "offer_reminder",
           "pause_routine",
+          "propose_reminder",
           "resume_routine",
           "run_routine_now",
           "save_reminder",

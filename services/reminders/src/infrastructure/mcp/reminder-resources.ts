@@ -23,8 +23,8 @@ function fitted(key: string, items: readonly unknown[]): string
 }
 
 /**
- * What a capture run reads before it works: the caller's open reminders, with the id `complete_reminder` takes, and
- * their lists. Only that person's or group's, as the tools see them.
+ * What a capture run reads before it works: the caller's open reminders, with the id `complete_reminder` takes, the
+ * proposals that wait for a yes, and their lists. Only that person's or group's, as the tools see them.
  */
 export function registerReminderResources(
   server: McpServer,
@@ -45,6 +45,25 @@ export function registerReminderResources(
       ? []
       : await reminders.find(audience.scope, audience.owners, { status: "OPEN" }, maximumOpenItems);
     const items = found.map((entry) => ({ id: entry.reminder.id, title: entry.reminder.title }));
+    return { contents: [{ uri: uri.href, mimeType: "application/json", text: fitted("items", items) }] };
+  });
+
+  server.registerResource("proposed_items", "reminders://proposed_items", {
+    title: "Proposed reminders",
+    description:
+      "The tasks heard in this group that wait for its yes, each with its id and title, and whether the group was already asked about it.",
+    mimeType: "application/json",
+    _meta: runs,
+  }, async (uri) =>
+  {
+    const found = audience === null
+      ? []
+      : await reminders.find(audience.scope, audience.owners, { status: "PROPOSED" }, maximumOpenItems);
+    const items = found.map((entry) => ({
+      id: entry.reminder.id,
+      title: entry.reminder.title,
+      asked: entry.reminder.proposalAskedAt !== null,
+    }));
     return { contents: [{ uri: uri.href, mimeType: "application/json", text: fitted("items", items) }] };
   });
 

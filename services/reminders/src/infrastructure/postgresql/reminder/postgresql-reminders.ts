@@ -48,6 +48,8 @@ interface ReminderEntryRow
   readonly completedAt: Date | string | null;
   readonly createdById: string | null;
   readonly createdAt: Date | string;
+  readonly proposedAt: Date | string | null;
+  readonly proposalAskedAt: Date | string | null;
   readonly listName: string;
   readonly listOwnerId: string;
   readonly listOwnerKind: string;
@@ -210,6 +212,8 @@ function reminderEntry(row: ReminderEntryRow): ReminderEntry
       completedAt: row.completedAt === null ? null : instant(row.completedAt),
       createdById: row.createdById,
       createdAt: instant(row.createdAt),
+      proposedAt: row.proposedAt === null ? null : instant(row.proposedAt),
+      proposalAskedAt: row.proposalAskedAt === null ? null : instant(row.proposalAskedAt),
     }),
     list: listOf({
       id: row.listId,
@@ -290,7 +294,15 @@ export class PostgreSqlReminders implements IReminderRepository
       // Opaque JSON is bounded as the SDK contract bounds it: an object of at most 16 KiB and 20 levels.
       CapabilitySettingsSchema.nullable().parse(reminder.recipient);
       const state = reminder.toJSON();
-      const { id: _id, createdAt: _createdAt, createdById: _author, ...changes } = state;
+      // Asking and accepting change a proposal on their own, so a save that read it before never undoes them.
+      const {
+        id: _id,
+        createdAt: _createdAt,
+        createdById: _author,
+        proposedAt,
+        proposalAskedAt,
+        ...changes
+      } = state;
       const columns = {
         ...changes,
         links: [...changes.links],
@@ -306,11 +318,17 @@ export class PostgreSqlReminders implements IReminderRepository
         id: state.id,
         createdAt: state.createdAt,
         createdById: state.createdById,
+        proposedAt,
+        proposalAskedAt,
       }).onConflict((conflict) => conflict.column("id").doUpdateSet(columns)).execute();
       if (previous === undefined || reminder.alertsDifferFrom(reminderEntry(previous).reminder))
       {
         await sql`SELECT reminder_reschedule_alerts(${reminder.id}, ${JSON.stringify(recipients)}::jsonb)`
           .execute(transaction);
+      }
+      if (previous === undefined && proposedAt !== null)
+      {
+        await sql`SELECT reminder_tell_proposed(${reminder.id})`.execute(transaction);
       }
       const saved = await this.readRow(transaction, reminder.id, owners);
       if (saved === undefined) throw new Error("The saved Reminder is not available");
@@ -392,6 +410,7 @@ export class PostgreSqlReminders implements IReminderRepository
         .where("list.ownerId", "in", ownerIds(owners).concat(nobody))
         .$if(filter.listId !== undefined, (query) => query.where("reminder.listId", "=", filter.listId ?? ""))
         .$if(filter.caseId !== undefined, (query) => query.where("reminder.caseId", "=", filter.caseId ?? ""))
+        .where("reminder.proposedAt", filter.status === "PROPOSED" ? "is not" : "is", null)
         .$if(filter.status === "OPEN", (query) => query.where("reminder.completedAt", "is", null))
         .$if(filter.status === "COMPLETED", (query) => query.where("reminder.completedAt", "is not", null))
         .$if(
@@ -415,6 +434,54 @@ export class PostgreSqlReminders implements IReminderRepository
         .orderBy(sql`reminder.due_time NULLS LAST`).orderBy("reminder.createdAt").orderBy("reminder.id")
         .limit(limit).execute();
       return rows.map(reminderEntry);
+    });
+  }
+
+  askProposals(scope: ReminderScope, groupId: string, askedAt: string): Promise<readonly ReminderEntry[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const asked = await sql<ReminderIdRow>`SELECT id FROM
+        reminder_ask_proposals(${groupId}, ${askedAt}::timestamptz) AS id`.execute(transaction);
+      const rows = await this.entryRows(transaction)
+        .where("reminder.id", "in", asked.rows.map((row) => row.id).concat(nobody))
+        .orderBy("reminder.createdAt").orderBy("reminder.id").execute();
+      return rows.map(reminderEntry);
+    });
+  }
+
+  acceptProposals(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderIds: readonly string[],
+    recipients: readonly ReminderRecipient[],
+  ): Promise<readonly string[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<ReminderIdRow>`SELECT id FROM reminder_accept_proposals(
+        ${[...reminderIds]}::uuid[], ${ownerIds(owners)}::text[], ${JSON.stringify(recipients)}::jsonb) AS id`
+        .execute(transaction);
+      return rows.map((row) => row.id);
+    });
+  }
+
+  discardProposals(
+    scope: ReminderScope,
+    owners: readonly ReminderOwner[],
+    reminderIds: readonly string[] | null,
+  ): Promise<readonly string[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const which = reminderIds === null
+        ? sql`reminder.proposal_asked_at IS NULL`
+        : sql`reminder.id = ANY(${[...reminderIds]}::uuid[])`;
+      const { rows } = await sql<ReminderIdRow>`DELETE FROM reminder USING reminder_list list
+        WHERE list.id = reminder.list_id AND list.owner_id = ANY(${ownerIds(owners)}::text[])
+          AND reminder.proposed_at IS NOT NULL AND ${which}
+        RETURNING reminder.id`.execute(transaction);
+      return rows.map((row) => row.id);
     });
   }
 
@@ -666,6 +733,7 @@ export class PostgreSqlReminders implements IReminderRepository
   {
     return inScope(this.database, scope, async (transaction) =>
     {
+      await sql`SELECT reminder_drop_proposals(${now}::timestamptz)`.execute(transaction);
       const { rows } = await sql<NotifiedRow>`SELECT reminder_notify_due_alerts(${now}::timestamptz, ${limit})
         + routine_start_due_runs(${now}::timestamptz, ${limit}) AS notified`.execute(transaction);
       return rows[0]?.notified ?? 0;
@@ -845,6 +913,8 @@ export class PostgreSqlReminders implements IReminderRepository
         "reminder.completedAt",
         "reminder.createdById",
         "reminder.createdAt",
+        "reminder.proposedAt",
+        "reminder.proposalAskedAt",
         "list.name as listName",
         "list.ownerId as listOwnerId",
         "list.ownerKind as listOwnerKind",

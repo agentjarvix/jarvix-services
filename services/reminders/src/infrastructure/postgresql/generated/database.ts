@@ -43,6 +43,8 @@ export interface Reminder {
   notes: string | null;
   parentReminderId: string | null;
   priority: string | null;
+  proposalAskedAt: Timestamp | null;
+  proposedAt: Timestamp | null;
   recipient: Json | null;
   recurrence: Json | null;
   section: string | null;

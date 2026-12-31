@@ -64,7 +64,7 @@ async function readResource<Schema extends z.ZodType>(
 const save = (caller: typeof appAPerson, title: string) =>
   tool(harness, caller, "save_reminder", { newListName: "Casa", title }, SavedSchema);
 
-it("lists both resources for the capture run, as JSON, with the same access as a tool call", async () =>
+it("lists the three resources for the capture run, as JSON, with the same access as a tool call", async () =>
 {
   const client = await connect(harness, throughRuntime);
   try
@@ -73,6 +73,7 @@ it("lists both resources for the capture run, as JSON, with the same access as a
     expect(resources.map((resource) => resource.uri).sort()).toEqual([
       "reminders://lists",
       "reminders://open_items",
+      "reminders://proposed_items",
     ]);
     for (const resource of resources)
     {

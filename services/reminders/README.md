@@ -17,6 +17,11 @@ Tools, for the model and the application: `save_reminder`, `find_reminders`, `co
 `offer_reminder`, `insist_again`, `link_work_reminder`, `complete_work_reminders`, `set_work_reminders_open`,
 `fire_talk_alerts`, and `erase_person` and `erase_group` for the right to be forgotten.
 
+Proposals, tasks heard in a group that wait for its yes: `propose_reminder`, `accept_proposals` and `discard_proposals`
+for the model. The service sends `reminder.proposed` for each one. When the group's conversation settles, the application
+takes what to ask with `ask_proposals`, or gives up with its own `discard_proposals`. The sweep deletes a proposal 24 hours
+after the question with no answer, or after 48 hours when the group was never asked.
+
 Routines, work the application does by itself at a set time: `save_routine`, `find_routines`, `pause_routine`,
 `resume_routine`, `run_routine_now` and `delete_routine` for the model. The sweep sends `routine.due` for each run, and the
 application answers with `record_routine_run`. `ROUTINES_MAX_ACTIVE` (10) limits how many a person, or a group, has active.

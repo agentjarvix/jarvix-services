@@ -63,7 +63,7 @@ type ReminderState = Readonly<z.infer<typeof Reminder.schema>>;
 /** What a person says about a Reminder; the list, identity, completion and authorship come from code. */
 type ReminderContent = Omit<
   ReminderState,
-  "id" | "listId" | "completedAt" | "createdById" | "createdAt"
+  "id" | "listId" | "completedAt" | "createdById" | "createdAt" | "proposedAt" | "proposalAskedAt"
 >;
 
 /**
@@ -105,6 +105,10 @@ export class Reminder implements ReminderState
     completedAt: z.iso.datetime({ offset: true }).nullable(),
     createdById: ApplicationIdSchema.nullable(),
     createdAt: z.iso.datetime({ offset: true }),
+    /** When it was heard in a Group and proposed, until someone there says yes; null on an ordinary Reminder. */
+    proposedAt: z.iso.datetime({ offset: true }).nullable(),
+    /** When the Group was asked about the proposal; null until then, and on an ordinary Reminder. */
+    proposalAskedAt: z.iso.datetime({ offset: true }).nullable(),
   }).superRefine((reminder, context) =>
   {
     if (reminder.dueTime !== null && reminder.dueDate === null)
@@ -167,6 +171,8 @@ export class Reminder implements ReminderState
   declare readonly completedAt: ReminderState["completedAt"];
   declare readonly createdById: ReminderState["createdById"];
   declare readonly createdAt: ReminderState["createdAt"];
+  declare readonly proposedAt: ReminderState["proposedAt"];
+  declare readonly proposalAskedAt: ReminderState["proposalAskedAt"];
 
   constructor(state: unknown)
   {
@@ -189,7 +195,21 @@ export class Reminder implements ReminderState
       completedAt: null,
       createdById,
       createdAt,
+      proposedAt: null,
+      proposalAskedAt: null,
     });
+  }
+
+  /** A new proposal on a Group's list: a task a person was heard agreeing on, which waits for a yes. */
+  static propose(
+    listId: string,
+    content: ReminderContent,
+    createdById: string,
+    createdAt: string,
+  ): Reminder
+  {
+    const reminder = Reminder.create(listId, content, createdById, createdAt);
+    return new Reminder({ ...reminder.toJSON(), proposedAt: createdAt });
   }
 
   /** The same Reminder with what the person changed, possibly on another list. */
