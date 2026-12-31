@@ -113,24 +113,26 @@ export class FakeService
     // A refusal stays, as the service's does: Codex asks again a few times.
     if (typeof next !== "string") this.model.shift();
     if (typeof next === "string") return [403, JSON.stringify({ error: { code: next, message: next } })];
-    const usage = {
-      input_tokens: 1,
-      input_tokens_details: { cached_tokens: 0 },
-      output_tokens: 1,
-      output_tokens_details: { reasoning_tokens: 0 },
-      total_tokens: 2,
-    };
-    const events = [
-      { type: "response.created", response: { id: "r" } },
-      ...next.map((item, index) => ({ type: "response.output_item.done", output_index: index, item })),
-      { type: "response.completed", response: { id: "r", usage } },
-    ];
-    return [
-      200,
-      events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
-      "text/event-stream",
-    ];
+    return [200, modelStream(next), "text/event-stream"];
   }
+}
+
+/** The stream with which a model answers one call. */
+export function modelStream(items: readonly object[]): string
+{
+  const usage = {
+    input_tokens: 1,
+    input_tokens_details: { cached_tokens: 0 },
+    output_tokens: 1,
+    output_tokens_details: { reasoning_tokens: 0 },
+    total_tokens: 2,
+  };
+  const events = [
+    { type: "response.created", response: { id: "r" } },
+    ...items.map((item, index) => ({ type: "response.output_item.done", output_index: index, item })),
+    { type: "response.completed", response: { id: "r", usage } },
+  ];
+  return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
 }
 
 export function says(text: string): object

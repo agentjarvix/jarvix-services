@@ -44,5 +44,6 @@ They are the `Coding` block of [`.env.example`](../../.env.example).
 
 ## Test
 
-`pnpm exec vitest run --config config/typescript/vitest.config.ts --project coding-unit` at the root needs nothing. The
-`coding` project starts a PostgreSQL of its own, so it needs a Docker.
+`pnpm exec vitest run --config config/typescript/vitest.config.ts --project coding-unit` at the root needs nothing.
+`test/whole-work.test.ts` has the service and the real program of the computer do whole pieces of work, with a Runtime
+and a model that are only the test. The `coding` project starts a PostgreSQL of its own, so it needs a Docker.
