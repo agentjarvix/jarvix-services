@@ -32,6 +32,7 @@ import type {
   UploadToAdd,
   UsedPassage,
   VersionToSave,
+  WaitingVersion,
 } from "../../../domain/repositories/i-knowledge-repository.ts";
 import { unansweredKinds } from "../../../domain/repositories/i-knowledge-repository.ts";
 import type {
@@ -46,6 +47,8 @@ import { inScope } from "../tenant-transaction.ts";
 
 /** The most a passage's text carries in a search: the rest is read by its key. */
 export const searchTextLimit = 900;
+/** The most of a reading that waits is shown to whoever confirms it. */
+export const waitingExcerptLimit = 400;
 /** The most a passage's text carries beside the passage that was read. */
 export const neighbourTextLimit = 2400;
 /** The most a passage's text carries when it is read by its key. */
@@ -119,6 +122,15 @@ interface DocumentPassageRow
   readonly text: string;
   readonly scanned: boolean;
   readonly page: number | null;
+}
+
+interface WaitingRow
+{
+  readonly versionId: string;
+  readonly sourceId: string;
+  readonly address: string;
+  readonly fetchedAt: Date | string;
+  readonly excerpt: string | null;
 }
 
 interface FirstLoadRow
@@ -252,6 +264,7 @@ const replacedState = sql<string | null>`CASE WHEN s.replaces_key IS NULL THEN N
     JOIN document_version open_one ON open_one.document_id = rd.id AND open_one.closed_at IS NULL
     JOIN passage now_there ON now_there.version_id = open_one.id AND now_there.path = substr(s.replaces_key, 40)
     LEFT JOIN document_version read_one ON read_one.document_id = rd.id AND read_one.number = s.replaces_version
+      AND read_one.confirmed_at IS NOT NULL
     LEFT JOIN passage as_read ON as_read.version_id = read_one.id AND as_read.path = now_there.path
     WHERE rd.id = substr(s.replaces_key, 3, 36)::uuid AND rd.removed_at IS NULL
       AND rd.application_id = s.application_id AND rd.tenant_id = s.tenant_id
@@ -326,6 +339,7 @@ async function assertReplaceable(
     .select("document.sourceId")
     .where("document.applicationId", "=", scope.applicationId).where("document.tenantId", "=", scope.tenantId)
     .where("document.id", "=", parsed.documentId).where("documentVersion.number", "=", version)
+    .where("documentVersion.confirmedAt", "is not", null)
     .where("passage.path", "=", parsed.path).executeTakeFirst();
   if (found === undefined || found.sourceId === noteId) throw new PassageNotInVersionError();
 }
@@ -485,7 +499,11 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         FROM document d
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
         JOIN document_version v ON v.document_id = d.id
-          AND ${position === null ? sql`v.closed_at IS NULL` : sql`v.id = ${position.version}`}
+          AND ${
+            position === null
+              ? sql`v.closed_at IS NULL`
+              : sql`v.id = ${position.version} AND v.confirmed_at IS NOT NULL`
+          }
         WHERE d.id = ${documentId} AND d.removed_at IS NULL`.execute(transaction);
       const row = found.rows[0];
       if (row === undefined) return null;
@@ -795,6 +813,69 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
+  public listWaiting(scope: KnowledgeScope, limit: number): Promise<readonly WaitingVersion[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<WaitingRow>`
+        SELECT v.id AS version_id, d.source_id, d.address, v.fetched_at,
+          left((SELECT string_agg(p.text, E'\\n' ORDER BY p.ordinal) FROM passage p WHERE p.version_id = v.id),
+            ${waitingExcerptLimit}) AS excerpt
+        FROM document_version v
+        JOIN document d ON d.id = v.document_id AND d.removed_at IS NULL
+        JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
+        WHERE v.application_id = ${scope.applicationId} AND v.tenant_id = ${scope.tenantId}
+          AND v.confirmed_at IS NULL
+        ORDER BY v.fetched_at, v.id LIMIT ${limit}`.execute(transaction);
+      return rows.map((row): WaitingVersion => ({
+        versionId: row.versionId,
+        sourceId: row.sourceId,
+        address: row.address,
+        excerpt: row.excerpt ?? "",
+        readAt: new Date(row.fetchedAt).toISOString(),
+      }));
+    });
+  }
+
+  public confirmVersions(
+    scope: KnowledgeScope,
+    versionIds: readonly string[],
+    personId: string,
+  ): Promise<number>
+  {
+    if (versionIds.length === 0) return Promise.resolve(0);
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      // A reading that is being saved holds its document, so what waits is asked again once the documents are held.
+      const documents = await transaction.selectFrom("document").innerJoin(
+        "source",
+        "source.id",
+        "document.sourceId",
+      )
+        .innerJoin("documentVersion", "documentVersion.documentId", "document.id").select("document.id")
+        .where("document.applicationId", "=", scope.applicationId).where(
+          "document.tenantId",
+          "=",
+          scope.tenantId,
+        )
+        .where("documentVersion.id", "in", versionIds).where("documentVersion.confirmedAt", "is", null)
+        .where("document.removedAt", "is", null).where("source.removedAt", "is", null)
+        .orderBy("document.id").forUpdate("document").execute();
+      if (documents.length === 0) return 0;
+      const waiting = await transaction.selectFrom("documentVersion").select(["id", "documentId"])
+        .where("documentId", "in", documents.map(({ id }) => id)).where("id", "in", versionIds)
+        .where("confirmedAt", "is", null).execute();
+      if (waiting.length === 0) return 0;
+      await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` })
+        .where("documentId", "in", waiting.map(({ documentId }) => documentId)).where("closedAt", "is", null)
+        .execute();
+      await transaction.updateTable("documentVersion")
+        .set({ closedAt: null, confirmedAt: sql`now()`, confirmedBy: personId })
+        .where("id", "in", waiting.map(({ id }) => id)).execute();
+      return waiting.length;
+    });
+  }
+
   public listUnanswered(scope: KnowledgeScope, limit: number): Promise<readonly UnansweredQuestionSummary[]>
   {
     return inScope(this.database, scope, async (transaction) =>
@@ -853,6 +934,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           "documentVersion.id",
         )
           .select("documentVersion.id").where("documentVersion.documentId", "=", parsed.documentId)
+          .where("documentVersion.confirmedAt", "is not", null)
           .where("documentVersion.number", "=", passage.version).where("passage.path", "=", parsed.path)
           .executeTakeFirst();
         if (version === undefined) continue;
@@ -885,7 +967,13 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         .where("tenantId", "=", scope.tenantId)
         .where("askedById", "=", personId)
         .executeTakeFirst();
-      return Number(notes.numUpdatedRows + questions.numDeletedRows);
+      const confirmations = await transaction.updateTable("documentVersion")
+        .set({ confirmedBy: null })
+        .where("applicationId", "=", scope.applicationId)
+        .where("tenantId", "=", scope.tenantId)
+        .where("confirmedBy", "=", personId)
+        .executeTakeFirst();
+      return Number(notes.numUpdatedRows + questions.numDeletedRows + confirmations.numUpdatedRows);
     });
   }
 
@@ -1222,6 +1310,14 @@ async function addOrRestore(
       transaction.selectFrom("document").select("id").where("sourceId", "=", existing.id),
     )
     .execute();
+  // What waited was read before it was removed, so nobody is asked about it any more.
+  await transaction.deleteFrom("documentVersion").where("confirmedAt", "is", null)
+    .where(
+      "documentId",
+      "in",
+      transaction.selectFrom("document").select("id").where("sourceId", "=", existing.id),
+    )
+    .execute();
   await transaction.updateTable("source").set({
     ...given,
     removedAt: null,
@@ -1263,15 +1359,30 @@ async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): P
     address: version.address,
     title: version.title,
   }).returning("id").executeTakeFirstOrThrow()).id;
-  await transaction.updateTable("document").set({ removedAt: null, title: version.title })
+  const waits = version.confirmation?.kind === "WAITS";
+  // The title goes with what answers: the one of a reading that waits is not shown beside a text that was confirmed.
+  await transaction.updateTable("document").set({
+    removedAt: null,
+    ...(waits ? {} : { title: version.title }),
+  })
     .where("id", "=", documentId).execute();
+  const waiting = await transaction.selectFrom("documentVersion").select(["id", "number", "textHash"])
+    .where("documentId", "=", documentId).where("confirmedAt", "is", null).executeTakeFirst();
+  if (waits && waiting?.textHash === version.textHash)
+  {
+    return { documentId, versionId: waiting.id, version: waiting.number, changed: false };
+  }
+  if (waiting !== undefined)
+  {
+    await transaction.deleteFrom("documentVersion").where("id", "=", waiting.id).execute();
+  }
   const open = await transaction.selectFrom("documentVersion").select(["id", "number", "textHash"])
     .where("documentId", "=", documentId).where("closedAt", "is", null).executeTakeFirst();
   if (open?.textHash === version.textHash)
   {
     return { documentId, versionId: open.id, version: open.number, changed: false };
   }
-  if (open !== undefined)
+  if (open !== undefined && !waits)
   {
     await transaction.updateTable("documentVersion").set({ closedAt: sql`now()` }).where("id", "=", open.id)
       .execute();
@@ -1287,6 +1398,8 @@ async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): P
     number,
     textHash: version.textHash,
     scanned: version.scanned,
+    ...(waits ? { closedAt: sql`now()`, confirmedAt: null } : {}),
+    guidanceDigest: version.confirmation?.kind === "GUIDANCE" ? version.confirmation.digest : null,
   }).returning("id").executeTakeFirstOrThrow();
   if (version.original !== undefined)
   {

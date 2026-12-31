@@ -4,10 +4,13 @@ import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
-/** The scripts that go back from V9, on a database that has it. */
-const folder = fileURLToPath(new URL("../way-back/V9", import.meta.url));
-const look = readFileSync(`${folder}/0-look.sql`, "utf8");
-const back = readFileSync(`${folder}/1-columns.sql`, "utf8");
+/** The scripts that go back from a version, on a database that stops at it. */
+function scriptOf(version: string, name: string): string
+{
+  return readFileSync(fileURLToPath(new URL(`../way-back/${version}/${name}`, import.meta.url)), "utf8");
+}
+const look = scriptOf("V9", "0-look.sql");
+const back = scriptOf("V9", "1-columns.sql");
 
 interface IdRow
 {
@@ -19,7 +22,8 @@ let owner: pg.Client;
 
 beforeAll(async () =>
 {
-  environment = await startDatabaseEnvironment();
+  // The way back from V9 is used before the ones after it, so it runs on a database that stops at V9.
+  environment = await startDatabaseEnvironment("9");
   owner = new pg.Client({ connectionString: environment.connectionUrl("knowledge_owner") });
   await owner.connect();
 }, 300000);
@@ -74,3 +78,56 @@ it("goes back from V9 only with the service stopped, keeps the notes, and change
   await owner.query(back);
   expect((await owner.query(look)).rows).toEqual(nothing);
 });
+
+it(
+  "goes back from V12: what answers stays, what waited goes, and the second time changes nothing",
+  async () =>
+  {
+    const lookAt12 = scriptOf("V12", "0-look.sql");
+    const backFrom12 = scriptOf("V12", "1-columns.sql");
+    const environment12 = await startDatabaseEnvironment("12");
+    const owner12 = new pg.Client({ connectionString: environment12.connectionUrl("knowledge_owner") });
+    await owner12.connect();
+    try
+    {
+      await owner12.query(
+        `WITH site AS (INSERT INTO source (application_id, tenant_id, kind, address, language)
+         VALUES ('app', 'one', 'SITE', 'https://exemplo.test/', 'portuguese') RETURNING id),
+       page AS (INSERT INTO document (application_id, tenant_id, source_id, address)
+         SELECT 'app', 'one', id, 'https://exemplo.test/' FROM site RETURNING id)
+       INSERT INTO document_version (application_id, tenant_id, document_id, number, text_hash, closed_at,
+         confirmed_at, confirmed_by, guidance_digest)
+       SELECT 'app', 'one', id, number, text_hash, closed_at, confirmed_at, confirmed_by, guidance_digest FROM page,
+         (VALUES (1, 'h1', now(), now(), NULL, repeat('a', 64)), (2, 'h2', NULL, now(), 'person-a', NULL),
+           (3, 'h3', now(), NULL, NULL, NULL))
+           AS made (number, text_hash, closed_at, confirmed_at, confirmed_by, guidance_digest)`,
+      );
+      expect((await owner12.query(lookAt12)).rows).toEqual([{
+        versions_that_wait: "1",
+        versions_a_person_confirmed: "1",
+        versions_the_guidance_allowed: "1",
+        columns_to_drop: "3",
+        migrations_to_forget: "1",
+      }]);
+      for (const time of ["first", "second"])
+      {
+        await owner12.query(backFrom12);
+        expect((await owner12.query(lookAt12)).rows, time).toEqual([{
+          versions_that_wait: "0",
+          versions_a_person_confirmed: "0",
+          versions_the_guidance_allowed: "0",
+          columns_to_drop: "0",
+          migrations_to_forget: "0",
+        }]);
+        expect((await owner12.query("SELECT text_hash FROM document_version ORDER BY number")).rows, time)
+          .toEqual([{ text_hash: "h1" }, { text_hash: "h2" }]);
+      }
+    }
+    finally
+    {
+      await owner12.end();
+      await environment12.stop();
+    }
+  },
+  300000,
+);

@@ -422,6 +422,36 @@ it("gives the file that a document was read from as it came, by the key of any p
   expect((await get(`d_${documentId}`)).status).toBe(404);
 });
 
+it("never hands over the original of a reading that waits to be confirmed, only the one that answers", async () =>
+{
+  const scope = scopeOf(`tenant-${randomUUID()}`);
+  const address = "https://sistema.exemplo.test/ficha.pdf";
+  const sourceId = await store.addSource(scope, { kind: "SITE", address, language: "portuguese" });
+  const waits = (text: string): Promise<SavedVersion> =>
+    store.saveVersion(scope, {
+      sourceId,
+      address,
+      title: "Ficha",
+      textHash: text,
+      scanned: false,
+      passages: [{ path: "p-1", parentPath: null, heading: null, text, scanned: false }],
+      original: { contentType: "application/pdf", content: Buffer.from(text) },
+      confirmation: { kind: "WAITS" },
+    });
+  const first = await waits("primeira");
+  const get = (): Promise<Response> =>
+    fetch(new URL(`/originals/d_${first.documentId}`, url), {
+      headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": scope.tenantId },
+    });
+  expect((await get()).status).toBe(404);
+  await store.confirmVersions(scope, [first.versionId], "person-a");
+  expect(await (await get()).text()).toBe("primeira");
+  const second = await waits("segunda");
+  expect(await (await get()).text()).toBe("primeira");
+  await store.confirmVersions(scope, [second.versionId], "person-a");
+  expect(await (await get()).text()).toBe("segunda");
+});
+
 /** A page of a made-up site: its own text, and the footer every page of the site repeats. */
 function sitePage(name: string, text: string, footer: string): string
 {

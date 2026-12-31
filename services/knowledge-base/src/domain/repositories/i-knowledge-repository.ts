@@ -68,6 +68,20 @@ export interface Original
   readonly content: Uint8Array;
 }
 
+/** What was read behind a sign-in: it answers only after somebody of the customer confirms it. */
+export interface WaitsForConfirmation
+{
+  readonly kind: "WAITS";
+}
+
+/** What was read behind a sign-in, when the owner's guidance says that it may be used right away. */
+export interface AllowedByGuidance
+{
+  readonly kind: "GUIDANCE";
+  /** The SHA-256 of the guidance, in lower-case hexadecimal: a guidance written later is another one. */
+  readonly digest: string;
+}
+
 /** One reading of a document, divided into passages. */
 export interface VersionToSave
 {
@@ -80,6 +94,8 @@ export interface VersionToSave
   readonly passages: readonly PassageToSave[];
   /** Kept with a new version, for a file; nothing is written when the text is the same as the version in force. */
   readonly original?: Original;
+  /** Left out for what needs nobody's word, such as a public page. */
+  readonly confirmation?: WaitsForConfirmation | AllowedByGuidance;
 }
 
 export interface SavedVersion
@@ -87,8 +103,19 @@ export interface SavedVersion
   readonly documentId: string;
   readonly versionId: string;
   readonly version: number;
-  /** False when the text was the same as the version in force, so nothing was written. */
+  /** False when the text was the same as the version in force, or as the one that waits, so nothing was written. */
   readonly changed: boolean;
+}
+
+/** A reading that waits for somebody to confirm it. */
+export interface WaitingVersion
+{
+  readonly versionId: string;
+  readonly sourceId: string;
+  readonly address: string;
+  /** The beginning of what it says. */
+  readonly excerpt: string;
+  readonly readAt: string;
 }
 
 /** A source as the customer sees it. */
@@ -253,13 +280,24 @@ export interface IKnowledgeRepository
   recordUnanswered(scope: KnowledgeScope, entry: UnansweredToRecord): Promise<void>;
   /** Runtime says which passages a turn quoted; a key or a version that is not kept is left out, and the same use told twice is kept once. */
   recordUse(scope: KnowledgeScope, turnRef: string, passages: readonly UsedPassage[]): Promise<number>;
+  /** The readings of the sources that are not removed that wait for somebody, the oldest first, at most `limit`. */
+  listWaiting(scope: KnowledgeScope, limit: number): Promise<readonly WaitingVersion[]>;
   /**
-   * Erases a person: their unanswered questions go, and the notes they said stay as facts of the business with no
-   * author. Asking again changes nothing. Returns how many questions went and notes lost their author.
+   * The person confirms these readings: each one answers from now on, in place of the one that did. One that no longer
+   * waits is left out, such as one that a newer reading replaced. Returns how many were confirmed.
+   */
+  confirmVersions(scope: KnowledgeScope, versionIds: readonly string[], personId: string): Promise<number>;
+  /**
+   * Erases a person: their unanswered questions go, the notes they said stay as facts of the business with no author,
+   * and what they confirmed goes on answering with no name. Asking again changes nothing. Returns how many questions
+   * went, and notes and confirmations lost their name.
    */
   erasePerson(scope: KnowledgeScope, personId: string): Promise<number>;
   /** Erases everything of the tenant: sources, versions, originals, passages and lists. Asking again changes nothing. */
   eraseTenant(scope: KnowledgeScope): Promise<number>;
-  /** Keeps a reading as the version in force, closing the one it replaces. */
+  /**
+   * Keeps a reading as the version in force, closing the one it replaces. One that waits leaves the version in force as
+   * it is. Either way it takes the place of the one that waited before, which never answered.
+   */
   saveVersion(scope: KnowledgeScope, version: VersionToSave): Promise<SavedVersion>;
 }

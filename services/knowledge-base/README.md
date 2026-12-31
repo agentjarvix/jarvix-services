@@ -11,6 +11,9 @@ answer a question and answers only from them. It has its own data, tests, versio
   the document and the structural path, such as `art-5/par-2`.
 - A source that was removed can be added again, and answers only once it is read again. A file that was sent can be
   replaced: the old one answers until the new one is read, and goes on answering when the new one cannot be.
+- What was read behind a sign-in waits until a person confirms it, unless the owner's guidance said that it may be used
+  right away. While it waits, the version confirmed before goes on answering. Each version says who confirmed it and
+  when, or the digest of the guidance that allowed it.
 - The search is by words, in the language of each source, with accents ignored. The tools hide how it works, so it can
   change later.
 - The data of each tenant is kept apart by the database. Which tenant it is comes from the access, never from the model.

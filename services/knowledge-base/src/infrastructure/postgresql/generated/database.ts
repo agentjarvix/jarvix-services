@@ -44,8 +44,11 @@ export interface DocumentOriginal {
 export interface DocumentVersion {
   applicationId: Generated<string>;
   closedAt: Timestamp | null;
+  confirmedAt: Generated<Timestamp | null>;
+  confirmedBy: string | null;
   documentId: string;
   fetchedAt: Generated<Timestamp>;
+  guidanceDigest: string | null;
   id: Generated<string>;
   number: number;
   scanned: Generated<boolean>;
