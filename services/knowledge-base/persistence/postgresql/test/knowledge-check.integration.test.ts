@@ -144,6 +144,8 @@ class FakeFiles
   public readonly fetched: string[] = [];
   public readonly uploads = new Map<string, Buffer | number | string>();
   public readonly fetchedUploads: string[] = [];
+  /** The type that the storage gives with every file that was sent. */
+  public uploadType = "application/octet-stream";
   public lock: ConversionLock = freeLock;
   /** What converting a file does besides answering: a test makes it slow, to see how many run at once. */
   public onConvert: () => Promise<void> = () => Promise.resolve();
@@ -191,7 +193,7 @@ class FakeFiles
         return Promise.resolve<PublicFetchResult>({
           status: "OK",
           finalUrl: link,
-          contentType: "application/octet-stream",
+          contentType: this.uploadType,
           body: file,
           etag: null,
           lastModified: null,
@@ -1108,6 +1110,7 @@ it("gives back a killed pass's claim when its lease ends, and its Docling lock w
 const jpegOf = (tag: string): Buffer =>
   Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(tag)]);
 const uploadLink = "https://files.example.test/knowledge-uploads/abc?signature=synthetic";
+const otherLink = "https://files.example.test/knowledge-uploads/def?signature=synthetic";
 
 it("reads a file the person sent once from its link, clears the link, and never checks it again", async () =>
 {
@@ -1165,6 +1168,77 @@ it("reads a photo with OCR and marks it scanned, to be confirmed", async () =>
   expect(files.convertedTypes).toEqual(["image/jpeg"]);
   const hits = await store.search(scope, "prato do dia", 5);
   expect(hits[0]).toMatchObject({ address: "cardapio.jpg", scanned: true });
+});
+
+it("keeps what was said in an audio without Docling, marked to be confirmed, and says that it came from one", async () =>
+{
+  const scope = scopeOf();
+  const { sourceId } = await store.addUpload(scope, {
+    name: "Áudio do dono",
+    link: uploadLink,
+    language: "portuguese",
+  });
+  const files = new FakeFiles();
+  files.uploadType = "text/plain; charset=utf-8";
+  files.uploads.set(uploadLink, Buffer.from("A pensão abre às nove. O almoço custa trinta reais."));
+  expect(await pass(new FakeWeb(), [], checkSettings(), files.dependencies())).toMatchObject({
+    files: 1,
+    changed: 1,
+    failed: 0,
+  });
+  expect(files.converted).toHaveLength(0);
+  expect(await store.search(scope, "quanto custa o almoço", 5)).toMatchObject([{
+    address: "Áudio do dono",
+    text: "A pensão abre às nove. O almoço custa trinta reais.",
+    scanned: true,
+  }]);
+  expect(await sourceOf(sourceId)).toMatchObject({ uploadLink: null, nextCheckAt: null, lastError: null });
+  expect(await store.listSources(scope)).toMatchObject([{ id: sourceId, contentType: "text/plain" }]);
+  // A photo takes its place: the audio goes on answering until the photo is read.
+  files.uploadType = "application/octet-stream";
+  files.uploads.set(otherLink, jpegOf("photo"));
+  files.conversion = {
+    markdown: "## CARDAPIO\n\nO almoço custa quarenta reais",
+    pageCount: 1,
+    scannedPages: [],
+  };
+  await store.addUpload(scope, {
+    name: "Cardápio",
+    link: otherLink,
+    language: "portuguese",
+    replacesSourceId: sourceId,
+  });
+  expect(await store.listSources(scope)).toMatchObject([{ contentType: "text/plain" }]);
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  expect(await store.listSources(scope)).toMatchObject([{ contentType: "image/jpeg" }]);
+});
+
+it("says that an audio with no words says nothing, and takes no other type for one", async () =>
+{
+  const scope = scopeOf();
+  const { sourceId } = await store.addUpload(scope, {
+    name: "Silêncio",
+    link: uploadLink,
+    language: "portuguese",
+  });
+  const files = new FakeFiles();
+  files.uploadType = "text/plain";
+  files.uploads.set(uploadLink, Buffer.from(" \n"));
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  expect(await sourceOf(sourceId)).toMatchObject({
+    lastError: "The file says nothing a reader can use",
+    uploadLink: null,
+    nextCheckAt: null,
+  });
+  files.uploadType = "text/html";
+  const { sourceId: page } = await store.addUpload(scope, {
+    name: "Página",
+    link: otherLink,
+    language: "portuguese",
+  });
+  files.uploads.set(otherLink, Buffer.from("Não é um áudio."));
+  await pass(new FakeWeb(), [], checkSettings(), files.dependencies());
+  expect(await sourceOf(page)).toMatchObject({ lastError: "The file is not a PDF, a JPEG or a PNG" });
 });
 
 it("ends an expired link with the error and no retry, and keeps a link that failed for a moment to try again", async () =>
@@ -1268,7 +1342,6 @@ const priceList = (price: string): PdfConversion => ({
   pageCount: 1,
   scannedPages: [],
 });
-const otherLink = "https://files.example.test/knowledge-uploads/def?signature=synthetic";
 
 it("puts a file in the place of another, which answers until the new one is read and goes on when it cannot be", async () =>
 {

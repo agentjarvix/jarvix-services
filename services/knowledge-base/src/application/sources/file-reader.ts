@@ -7,6 +7,7 @@ import {
 } from "../../infrastructure/docling/docling-pdf-conversion.ts";
 import { pdfBlocksOf } from "../../infrastructure/pdf/pdf-markdown.ts";
 import { pdfPassages, pdfTitleOf } from "../../infrastructure/pdf/pdf-passages.ts";
+import { transcriptPassages } from "../../infrastructure/transcript/transcript-passages.ts";
 import { FetchRefusedError, type PublicFetchResult } from "../../infrastructure/web/public-fetcher.ts";
 import type { CrawlKnowledge } from "./site-crawler.ts";
 
@@ -67,6 +68,15 @@ const signatureWindow = 1024;
 const jpegSignature = Buffer.from([0xff, 0xd8, 0xff]);
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+/** What was said in an audio that the person sent. The application writes it down, and nothing else comes as text. */
+const transcriptType = "text/plain";
+
+/** A text has no first bytes of its own, so the storage of the application, the only one asked, says what it is. */
+function isTranscript(contentType: string | null): boolean
+{
+  return contentType?.split(";")[0]?.trim().toLowerCase() === transcriptType;
+}
+
 /** What a file is, by its first bytes: a PDF, or a photo of a page when the person sent it. Null when it is neither. */
 function contentTypeOf(body: Buffer, upload: boolean): string | null
 {
@@ -76,6 +86,8 @@ function contentTypeOf(body: Buffer, upload: boolean): string | null
   if (body.subarray(0, pngSignature.length).equals(pngSignature)) return "image/png";
   return null;
 }
+
+const nothingSaidReason = "The file says nothing a reader can use";
 
 /** The link is no good any more: the storage answers 403 for a link past its day. */
 const expiredLinkReason = "O arquivo expirou. Envie de novo.";
@@ -118,9 +130,9 @@ function hashOfPassages(passages: readonly PassageToSave[]): string
 /**
  * Reads one file source: fetches the PDF as a site's page is fetched, keeps its bytes, has Docling turn it into text,
  * and saves the text as a new version only when it changed. A file whose bytes are the same as the one kept is not
- * converted again. A file that cannot be fetched, is not a PDF, is too long, cannot be converted or says nothing is a
- * problem for the customer to see, and the version in force keeps answering. It never throws for the file, only for
- * the store.
+ * converted again. What was said in an audio comes as text already, and is only divided. A file that cannot be
+ * fetched, is not a PDF, is too long, cannot be converted or says nothing is a problem for the customer to see, and the
+ * version in force keeps answering. It never throws for the file, only for the store.
  */
 export async function readFileSource(
   knowledge: CrawlKnowledge,
@@ -167,12 +179,12 @@ export async function readFileSource(
     return { ...(await problem(fetchReason(error))), retrySoon: true };
   }
   if (fetched.status !== "OK") return { error: null, retrySoon: false, changed: 0, problems };
-  const contentType = contentTypeOf(fetched.body, upload);
+  const transcript = upload && isTranscript(fetched.contentType);
+  const contentType = transcript ? transcriptType : contentTypeOf(fetched.body, upload);
   if (contentType === null)
   {
     return problem(upload ? "The file is not a PDF, a JPEG or a PNG" : "The address did not give a PDF file");
   }
-  const photo = contentType !== "application/pdf";
   const bytes = new Uint8Array(fetched.body);
   const original = createHash("sha256").update(bytes).digest("hex");
   if (original === await knowledge.openOriginalHash(scope, source.id, source.address))
@@ -180,6 +192,25 @@ export async function readFileSource(
     // The same file as the one kept: what it said is in force, and Docling is left alone.
     await knowledge.resolveProblem(scope, source.id, source.address);
     return { error: null, retrySoon: false, changed: 0, problems };
+  }
+  const save = async (title: string | null, passages: readonly PassageToSave[]): Promise<FileOutcome> =>
+  {
+    const changed = await knowledge.saveFile(scope, source.heldUntil, {
+      sourceId: source.id,
+      address: source.address,
+      title,
+      textHash: hashOfPassages(passages),
+      scanned: passages.some((passage) => passage.scanned),
+      passages,
+      original: { contentType, content: bytes },
+    });
+    await knowledge.resolveProblem(scope, source.id, source.address);
+    return { error: null, retrySoon: false, changed: changed ? 1 : 0, problems };
+  };
+  if (transcript)
+  {
+    const passages = transcriptPassages(fetched.body.toString("utf8"));
+    return passages.length === 0 ? problem(nothingSaidReason) : save(null, passages);
   }
   let converted: PdfConversion;
   try
@@ -204,24 +235,15 @@ export async function readFileSource(
     return problem(`The file has more than ${String(limits.maxPages)} pages, which is the most that is read`);
   }
   // A photo is always read by OCR: its text is always for the team to confirm, as a scanned page's is.
+  const photo = contentType !== "application/pdf";
   const passages = pdfPassages(blocks, new Set(photo ? [1] : converted.scannedPages));
   if (passages.length === 0)
   {
     return problem(
       converted.scannedPages.length > 0
         ? "The file is a scan and no text could be read from it"
-        : "The file says nothing a reader can use",
+        : nothingSaidReason,
     );
   }
-  const changed = await knowledge.saveFile(scope, source.heldUntil, {
-    sourceId: source.id,
-    address: source.address,
-    title: pdfTitleOf(blocks),
-    textHash: hashOfPassages(passages),
-    scanned: passages.some((passage) => passage.scanned),
-    passages,
-    original: { contentType, content: bytes },
-  });
-  await knowledge.resolveProblem(scope, source.id, source.address);
-  return { error: null, retrySoon: false, changed: changed ? 1 : 0, problems };
+  return save(pdfTitleOf(blocks), passages);
 }

@@ -37,6 +37,10 @@ pages (`KNOWLEDGE_FILE_MAX_PAGES`), a link that gives something else than a PDF,
 problem the customer can read. The page of a passage comes from the page breaks Docling writes, which is approximate on
 some layouts.
 
+A file the person sent comes through `add_upload`: a PDF, a photo of a page, or what was said in an audio. The
+application writes the audio down, because this service has no AI key, and its storage gives the text as `text/plain`.
+It is divided by sentences, without Docling, and marked as scanned, because a word may have been misheard.
+
 **Production condition:** run one `check` process. It converts one file at a time, with a pause after each, so that
 a Docling that other products share is not kept busy, and it sends the whole file in one request, never in slices of
 pages, because a slice would cut an article or a table. If another product or a second `check` starts using the same

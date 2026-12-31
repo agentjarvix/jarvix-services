@@ -13,7 +13,7 @@ export interface PassageHit
   readonly text: string;
   /** The text was cut at the size a search gives; read the passage by its key for the rest. */
   readonly truncated: boolean;
-  /** The text came from a scanned page and may need checking. */
+  /** The text came from a scanned page, a photo or an audio, and may need checking. */
   readonly scanned: boolean;
   /** For a note: who said it, as the application gave it; null once the person is erased, and for a page or a file. */
   readonly saidBy: string | null;

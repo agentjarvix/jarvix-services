@@ -522,13 +522,24 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const rows = await transaction.selectFrom("source").selectAll().orderBy("createdAt").orderBy("id")
-        .execute();
+      const rows = await transaction.selectFrom("source").selectAll("source").select((select) =>
+        // Only a file has an original, and it has one document.
+        select.selectFrom("document").innerJoin(
+          "documentVersion",
+          "documentVersion.documentId",
+          "document.id",
+        )
+          .innerJoin("documentOriginal", "documentOriginal.versionId", "documentVersion.id")
+          .select("documentOriginal.contentType").whereRef("document.sourceId", "=", "source.id")
+          .where("document.removedAt", "is", null).where("documentVersion.closedAt", "is", null).limit(1)
+          .as("contentType")
+      ).orderBy("createdAt").orderBy("id").execute();
       return rows.map((row): SourceSummary => ({
         id: row.id,
         kind: sourceKindOf(row.kind),
         address: row.address,
         language: sourceLanguageOf(row.language),
+        contentType: row.contentType,
         checkIntervalSeconds: row.checkIntervalSeconds,
         nextCheckAt: row.nextCheckAt === null ? null : new Date(row.nextCheckAt).toISOString(),
         lastCheckedAt: row.lastCheckedAt === null ? null : new Date(row.lastCheckedAt).toISOString(),

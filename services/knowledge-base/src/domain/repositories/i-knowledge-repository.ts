@@ -94,6 +94,11 @@ export interface SourceSummary
   readonly kind: "SITE" | "FILE" | "NOTE";
   readonly address: string;
   readonly language: SourceLanguage;
+  /**
+   * What the file that answers now is: `text/plain` is what was said in an audio. Null until it is read, and for a site
+   * or a note.
+   */
+  readonly contentType: string | null;
   readonly checkIntervalSeconds: number;
   /** Null for a file sent by the person once it has been read: it is never checked again. */
   readonly nextCheckAt: string | null;

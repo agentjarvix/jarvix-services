@@ -302,6 +302,15 @@ it("adds a file the person sent only from the one host, for the tenant the call 
     added: false,
   });
   expect((await manage(`tenant-${randomUUID()}`, "list_sources", {}, SourcesSchema)).sources).toEqual([]);
+  // What was said in an audio, for a tenant of its own.
+  expect(
+    await manage(`tenant-${randomUUID()}`, "add_upload", {
+      url: link,
+      name: "Áudio do dono",
+      contentType: "text/plain",
+      language: "portuguese",
+    }, UploadSchema),
+  ).toMatchObject({ added: true });
   const client = await connect(tenant, "/mcp/application");
   try
   {

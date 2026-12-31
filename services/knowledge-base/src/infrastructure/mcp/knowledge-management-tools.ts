@@ -23,8 +23,8 @@ const LanguageSchema = z.enum(sourceLanguages).describe(
   "The language the source is written in: the search by words depends on it. simple for any other.",
 );
 
-/** What a person may send: a PDF, or a photo of a page. */
-export const uploadContentTypes = ["application/pdf", "image/jpeg", "image/png"] as const;
+/** What a person may send: a PDF, a photo of a page, or an audio, which arrives as the text of what was said in it. */
+export const uploadContentTypes = ["application/pdf", "image/jpeg", "image/png", "text/plain"] as const;
 
 /** A source is read from its address, so only an address of a site or file on the web is taken. */
 const WebAddressSchema = z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000);
@@ -36,7 +36,9 @@ const AddUploadInputSchema = z.strictObject({
   name: z.string().trim().min(1).max(200).describe(
     "The file's name, as the person knows it: it is how the file is shown.",
   ),
-  contentType: z.enum(uploadContentTypes),
+  contentType: z.enum(uploadContentTypes).describe(
+    "text/plain is what was said in an audio, written down by the application: the storage has to give it as text/plain too.",
+  ),
   language: LanguageSchema,
   replacesSourceId: z.uuid().optional().describe(
     "The file sent before whose place this one takes. It keeps its name, answers until the new one is read, and goes on answering when the new one cannot be read.",
@@ -80,6 +82,9 @@ const SourceSummarySchema = z.strictObject({
   kind: z.enum(["SITE", "FILE", "NOTE"]),
   address: z.string(),
   language: z.enum(sourceLanguages),
+  contentType: z.string().nullable().describe(
+    "What the file that answers now is; text/plain is what was said in an audio. Null until it is read, and for a site or a note.",
+  ),
   checkIntervalSeconds: z.int(),
   nextCheckAt: z.string().nullable(),
   lastCheckedAt: z.string().nullable(),
@@ -186,7 +191,7 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("add_upload", {
     description:
-      "Keep a file the person sent, a PDF or a photo of a page, as a source. The application gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that. A name that is in use is not taken again: replacesSourceId puts the file in the place of the one there.",
+      "Keep a file the person sent, a PDF, a photo of a page or what was said in an audio, as a source. The application gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that. A name that is in use is not taken again: replacesSourceId puts the file in the place of the one there.",
     inputSchema: AddUploadInputSchema,
     outputSchema: AddUploadOutputSchema,
   }, (input) =>
