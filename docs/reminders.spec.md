@@ -24,11 +24,14 @@ The rules that all the services share, such as access and tenants, are in
   - A Reminder of a Group with no assignee arrives as one message in the Group. It never insists.
   - What the Group reads is a fixed line with the title and the notes, so both are written for the
     Group to read, and never as an instruction to Jarvix.
-  - **Decided, and not built yet:** when Jarvix can't write in the Group, it tells only who created
-    the Reminder, in private. An assigned Reminder, the notice of being assigned, and the
-    question about an image without words go to the Group too. Someone who is not in the Group gets
-    theirs in private. A Person can ask to change the place, in both directions. Until it is built,
-    the rules below hold for these.
+  - An assigned Reminder, the notice of being assigned, and the question about an image without
+    words go to the Group too, and the first two name the assignee. Someone who is not in the Group
+    gets theirs in private.
+  - An assigned Reminder that insists repeats in private, only to its assignee.
+  - A Person can ask to change the place, in both directions. With no assignee, only who created the
+    Reminder can ask for it in private.
+  - When Jarvix can't write in the Group, the assignee gets one private line that says so.
+    **Not built yet:** with no assignee, who created the Reminder gets that line.
 - **Tasks heard in a Group.** Decided on 2026-12-31, and not built yet. It replaces noting them in
   silence, as in "From conversation" below.
   - When people agree on tasks without talking to Jarvix, it waits for the conversation to settle.
@@ -46,10 +49,12 @@ The rules that all the services share, such as access and tenants, are in
   - How many can be active is a setting, 10 for each Person and 10 for each Group by default.
   - A failure is told once, and the next run follows. Three in a row pause the routine.
   - Two runs of the same routine never happen at once.
-- **One alert, one message.** Decided on 2026-12-31, and not built yet.
+- **One alert, one message.** Decided on 2026-12-31.
   - The alert is a fixed line with the title and the notes, for a Person too. No model writes it, and
     the conversation goes on as usual when the Person answers.
-  - Reminders of the same Person, or of the same Group, due at the same minute go in one message.
+  - When it insists, the model picks the next time, from 15 minutes to 7 days ahead, also at night.
+    What the Person says about the time wins.
+  - **Not built yet:** Reminders of the same Person, or of the same Group, due at the same minute go in one message.
     When "feito" doesn't say which one, Jarvix asks.
 
 ## What the current Jarvix does
