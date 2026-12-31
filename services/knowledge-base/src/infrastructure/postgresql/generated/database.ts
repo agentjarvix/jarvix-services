@@ -60,6 +60,7 @@ export interface Passage {
   id: Generated<string>;
   language: string;
   ordinal: number;
+  page: number | null;
   parentPath: string | null;
   path: string;
   scanned: Generated<boolean>;
@@ -82,6 +83,8 @@ export interface Source {
   needsBrowser: Generated<boolean>;
   nextCheckAt: Generated<Timestamp | null>;
   removedAt: Timestamp | null;
+  replacesKey: string | null;
+  replacesVersion: number | null;
   saidById: string | null;
   tenantId: Generated<string>;
   uploadLink: string | null;
