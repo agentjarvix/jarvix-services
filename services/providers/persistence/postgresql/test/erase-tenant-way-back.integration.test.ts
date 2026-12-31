@@ -22,6 +22,7 @@ interface CountRow
 
 const look = fileOf("way-back/V16/0-look.sql");
 const back = fileOf("way-back/V16/1-functions.sql");
+const backFromV17 = fileOf("way-back/V17/1-share.sql");
 const forward = fileOf("migrations/V16__erase_tenant.sql").replaceAll(
   "${flyway:defaultSchema}",
   "services_providers",
@@ -60,15 +61,19 @@ async function grantsOn(grantee: string): Promise<number>
 it("goes back from V16 by dropping its function and its version, refuses while a later one is in the history, and comes forward again", async () =>
 {
   expect(await looked()).toEqual({ functions_to_drop: "1", migrations_to_forget: "1" });
+  // V17 is in the history, so it goes back first: V16 refuses while it is there.
+  await expect(owner.query(back)).rejects.toThrow(/A migration came after V16/u);
+  await owner.query("ROLLBACK");
+  await owner.query(backFromV17);
   // A later version in the history stops it: Flyway does not run V16 again below it.
   await owner.query(
     `INSERT INTO services_providers.flyway_schema_history (installed_rank, version, description, type, script, checksum,
-      installed_by, execution_time, success) SELECT max(installed_rank) + 1, '17', 'later', 'SQL', 'V17__later.sql', 0,
+      installed_by, execution_time, success) SELECT max(installed_rank) + 1, '18', 'later', 'SQL', 'V18__later.sql', 0,
       'test', 0, true FROM services_providers.flyway_schema_history`,
   );
   await expect(owner.query(back)).rejects.toThrow(/A migration came after V16/u);
   await owner.query("ROLLBACK");
-  await owner.query("DELETE FROM services_providers.flyway_schema_history WHERE version = '17'");
+  await owner.query("DELETE FROM services_providers.flyway_schema_history WHERE version = '18'");
   await owner.query(back);
   expect(await looked()).toEqual({ functions_to_drop: "0", migrations_to_forget: "0" });
   await owner.query(back);

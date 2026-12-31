@@ -170,6 +170,7 @@ beforeAll(async () =>
       writer: { write: () => Promise.resolve([]) },
     },
     web: { read: () => Promise.resolve({ status: "COMPLETE", candidates: [], phonesCut: 0 }) },
+    liveShare: { admit: () => Promise.resolve("ADMITTED") },
     cityLoads: { request: () => Promise.resolve() },
     logger: { info: () => undefined, warn: () => undefined },
   };
@@ -752,6 +753,12 @@ it("offers the model only the model-facing tools at /mcp and the platform only i
     "record_work_contacts",
     "resolve_contact_reference",
   ]);
+});
+
+it("never gives the model the tool that writes the history of a customer's work", async () =>
+{
+  expect(await toolsOn(url, direct)).not.toContain("record_work_contacts");
+  expect(await toolsOn(platformUrl, direct)).toContain("record_work_contacts");
 });
 
 it("serves the platform path with the same access check, calls its tools there, and refuses a model tool on it", async () =>

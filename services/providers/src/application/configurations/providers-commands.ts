@@ -9,6 +9,7 @@ import { WebBrowserPageDrawer } from "../../infrastructure/mcp/web-browser-page-
 import { PostgreSqlProviderHistory } from "../../infrastructure/postgresql/history/postgresql-provider-history.ts";
 import { PostgreSqlNeighborsOffers } from "../../infrastructure/postgresql/neighbors-offers/postgresql-neighbors-offers.ts";
 import { PostgreSqlCityLoadRequests } from "../../infrastructure/postgresql/postgresql-city-load-requests.ts";
+import { PostgreSqlLiveSearchShare } from "../../infrastructure/postgresql/quota/postgresql-live-search-share.ts";
 import {
   PostgreSqlGooglePlacesQuota,
   PostgreSqlTavilyQuota,
@@ -94,6 +95,30 @@ function monthlyCap(name: string): number
   return cap;
 }
 
+function count(name: string, fallback: number): number
+{
+  const text = process.env[name]?.trim();
+  if (text === undefined || text === "") return fallback;
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${name} is not a count`);
+  return value;
+}
+
+/** How the month's live searches are shared. The total is the web source's monthly cap: its account is what is shared. */
+function liveSearchShare(pool: pg.Pool): PostgreSqlLiveSearchShare
+{
+  const reservedPlatformIds = (optionalVariable("PROVIDERS_LIVE_SEARCH_RESERVED_FOR_PLATFORMS") ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => id !== "");
+  return new PostgreSqlLiveSearchShare(pool, {
+    monthlyTotal: monthlyCap("PROVIDERS_TAVILY_MONTHLY_CAP"),
+    reserve: count("PROVIDERS_LIVE_SEARCH_RESERVE", 0),
+    perCustomer: positiveInteger("PROVIDERS_LIVE_SEARCH_PER_CUSTOMER", 100),
+    reservedPlatformIds,
+  });
+}
+
 /**
  * Serves the provider tools over MCP, as a process of its own. It reads the catalog, the history and the quotas with
  * the runtime login; the Providers it discovers or promotes are written with the catalog writer's login, which holds
@@ -132,6 +157,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       ),
       writer,
     },
+    liveShare: liveSearchShare(pool),
     web: new WebProviderDiscovery(
       new WebSearch(
         new PostgreSqlTavilyQuota(pool),

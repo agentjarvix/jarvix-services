@@ -18,6 +18,23 @@ A page of the web search is read the simple way first. When it comes almost empt
 `PROVIDERS_BROWSER_URL` says where the `web-browser` service is, that service draws it. With the service down or busy, the
 search goes on with what the simple reading brought. Each use is one line in the log, with the site's domain and no address.
 
+### How the month's live searches are shared
+
+Each search that goes to the live sources takes one place of the month, whichever of the two it reads. A search that is
+refused a place answers from the catalog alone and says both live sources are spent. The count is by platform and
+customer, and the month is the UTC month.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `PROVIDERS_TAVILY_MONTHLY_CAP` | `1000` | The month's total of places, all customers together. |
+| `PROVIDERS_LIVE_SEARCH_PER_CUSTOMER` | `100` | The most one customer may use in the month. |
+| `PROVIDERS_LIVE_SEARCH_RESERVE` | `0` | The part of the total kept for the reserved platforms, and no one else. |
+| `PROVIDERS_LIVE_SEARCH_RESERVED_FOR_PLATFORMS` | empty | The ids of the platforms the reserve is kept for, separated by commas. |
+
+The customers together may use the total less the reserve. A customer of a reserved platform takes the reserve first,
+then what the other customers have not used, and is not held to its own most. The service does not start with a reserve
+and no platform to keep it for, or with a reserve at or above the total.
+
 ## Run
 
 You need Node.js 26.15 or newer, pnpm, a PostgreSQL database, an Elasticsearch, and a running `cities-of-world` that

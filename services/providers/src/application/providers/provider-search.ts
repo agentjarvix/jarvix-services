@@ -1,5 +1,6 @@
 import type { ICities } from "../../domain/repositories/cities/i-cities.ts";
 import type { ICityLoadRequests } from "../../domain/repositories/provider/i-city-load-requests.ts";
+import type { ILiveSearchShare } from "../../domain/repositories/provider/i-live-search-share.ts";
 import type {
   IProviderHistoryRepository,
   ProviderCaseOwner,
@@ -26,7 +27,10 @@ import {
 } from "../provider/provider-ranking.ts";
 import type { LiveProviderSearchDependencies } from "./live-provider-search.ts";
 import { liveProviderSearch } from "./live-provider-search.ts";
-import { ProviderDiscoveryEligibilityUnavailable } from "./provider-discovery-contract.ts";
+import {
+  type LiveProviderSearchResult,
+  ProviderDiscoveryEligibilityUnavailable,
+} from "./provider-discovery-contract.ts";
 import { type DiscoveredProvider, mergeProviderDiscovery } from "./provider-discovery-merge.ts";
 import { providerSearchModelOutput } from "./provider-model-output.ts";
 import type {
@@ -86,7 +90,7 @@ export interface ProviderSearchLogFields
 export interface ProviderSearchLogger
 {
   info(message: string, fields: ProviderSearchLogFields): void;
-  /** A city load or the catalog that could not be reached; the ids only, never the error's text. */
+  /** A city load, the catalog or the live search count that could not be reached; the ids only, never the error's text. */
   warn(message: string, fields: CityLoadFailureFields): void;
 }
 
@@ -127,6 +131,17 @@ function catalogUnavailable(location: ProviderSearchLocation): ProviderSearchRes
   };
 }
 
+/** What a search that was refused its place of the month answers for the live sources: the catalog speaks alone. */
+const shareRefusedLive: LiveProviderSearchResult = {
+  candidates: [],
+  sources: [{ source: "GOOGLE_PLACES", status: "QUOTA_EXHAUSTED" }],
+};
+const shareRefusedWeb: WebProviderDiscoveryResult = {
+  status: "QUOTA_EXHAUSTED",
+  candidates: [],
+  phonesCut: 0,
+};
+
 export interface ProviderSearchDependencies
 {
   readonly providers: Pick<IProviderRepository, "search"> & IProviderDiscoveryFilter;
@@ -136,6 +151,8 @@ export interface ProviderSearchDependencies
   readonly history: IProviderHistoryRepository;
   readonly live: LiveProviderSearchDependencies;
   readonly web: Pick<WebProviderDiscovery, "read">;
+  /** Whether this customer may use a place of the month's live searches; a refusal leaves the catalog alone. */
+  readonly liveShare: ILiveSearchShare;
   readonly logger: ProviderSearchLogger;
 }
 
@@ -201,6 +218,31 @@ export class ProviderSearch
       phonesCut,
     });
     return output;
+  }
+
+  /** A failure to count is a refusal: the live sources cost money, and the catalog answers either way. */
+  private async admitLiveSearch(
+    scope: ProviderHistoryScope,
+    operationId: string,
+    cityRegionId: string,
+  ): Promise<boolean>
+  {
+    try
+    {
+      return await this.dependencies.liveShare.admit({
+        platformId: scope.platformId,
+        tenantId: scope.tenantId,
+      })
+        === "ADMITTED";
+    }
+    catch
+    {
+      this.dependencies.logger.warn("The live search count was unavailable during Provider search", {
+        operationId,
+        cityRegionId,
+      });
+      return false;
+    }
   }
 
   async execute(request: ProviderSearchRequest): Promise<ProviderSearchOutcome>
@@ -270,6 +312,9 @@ export class ProviderSearch
         ]),
       ],
     };
+    // One place of the month for the live sources of this search, whichever of the two it reads: a customer that has
+    // used its share, or a month with no place left, answers from the catalog only.
+    const admitted = await this.admitLiveSearch(audience.scope, request.operationId, loadedCityId);
     const [catalog, live, web] = await Promise.all([
       // As Jarvix does: a catalog that fails does not stop the search; Places and the web go on, and the result says
       // the catalog was unavailable.
@@ -286,45 +331,49 @@ export class ProviderSearch
           return catalogUnavailable(location);
         },
       ),
-      liveProviderSearch(this.dependencies.live, {
-        operationId: request.operationId,
-        query: criteria.terms.join(" "),
-        location,
-        deadline: request.deadline,
-        acceptSource: async (_source, candidates) =>
-        {
-          const eligible = await this.dependencies.providers.filterProviderDiscovery(
-            candidates.map(({ provider }, index) => ({
-              providerId: provider.providerId,
-              source: "GOOGLE_PLACES" as const,
-              index,
-            })),
-            criteria,
-            location,
-            signals,
-            remaining(),
-          ).catch((error: unknown) =>
+      admitted
+        ? liveProviderSearch(this.dependencies.live, {
+          operationId: request.operationId,
+          query: criteria.terms.join(" "),
+          location,
+          deadline: request.deadline,
+          acceptSource: async (_source, candidates) =>
           {
-            throw new ProviderDiscoveryEligibilityUnavailable(error);
-          });
-          return eligible.map(({ index }) =>
-          {
-            const candidate = candidates[index];
-            if (candidate === undefined)
+            const eligible = await this.dependencies.providers.filterProviderDiscovery(
+              candidates.map(({ provider }, index) => ({
+                providerId: provider.providerId,
+                source: "GOOGLE_PLACES" as const,
+                index,
+              })),
+              criteria,
+              location,
+              signals,
+              remaining(),
+            ).catch((error: unknown) =>
             {
-              throw new Error("Provider eligibility returned an unknown candidate");
-            }
-            return candidate;
-          });
-        },
-      }),
-      this.dependencies.web.read({
-        query: `${criteria.terms.join(" ")} ${location.city}`,
-        cities: [location.city, ...(location.neighboringCities ?? []).map(({ city }) => city)],
-        deadline: request.deadline,
-        caller: request.audience.scope,
-        ...(location.countryCode === undefined ? {} : { countryCode: location.countryCode }),
-      }),
+              throw new ProviderDiscoveryEligibilityUnavailable(error);
+            });
+            return eligible.map(({ index }) =>
+            {
+              const candidate = candidates[index];
+              if (candidate === undefined)
+              {
+                throw new Error("Provider eligibility returned an unknown candidate");
+              }
+              return candidate;
+            });
+          },
+        })
+        : Promise.resolve(shareRefusedLive),
+      admitted
+        ? this.dependencies.web.read({
+          query: `${criteria.terms.join(" ")} ${location.city}`,
+          cities: [location.city, ...(location.neighboringCities ?? []).map(({ city }) => city)],
+          deadline: request.deadline,
+          caller: request.audience.scope,
+          ...(location.countryCode === undefined ? {} : { countryCode: location.countryCode }),
+        })
+        : Promise.resolve(shareRefusedWeb),
     ]);
     const found = await this.webProviders(web, criteria, location, signals, remaining);
     const result = mergeProviderDiscovery(

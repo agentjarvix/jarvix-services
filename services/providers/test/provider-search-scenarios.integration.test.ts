@@ -163,6 +163,7 @@ beforeAll(async () =>
       writer: { write: () => Promise.resolve([]) },
     },
     web: { read: () => Promise.resolve({ status: "UNAVAILABLE", candidates: [], phonesCut: 0 }) },
+    liveShare: { admit: () => Promise.resolve("ADMITTED") },
     logger: { info: () => undefined, warn: () => undefined },
   });
 }, 300000);

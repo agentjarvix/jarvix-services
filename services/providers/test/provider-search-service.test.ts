@@ -7,6 +7,7 @@ import {
 import { webRecordId } from "../src/application/providers/web-provider-write.ts";
 import type { CityNeighbor, CityRegion, ICities } from "../src/domain/repositories/cities/i-cities.ts";
 import type { ICityLoadRequests } from "../src/domain/repositories/provider/i-city-load-requests.ts";
+import type { ILiveSearchShare } from "../src/domain/repositories/provider/i-live-search-share.ts";
 import type { IProviderHistoryRepository } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
 import type {
   ProviderDiscoveryCandidate,
@@ -101,6 +102,7 @@ function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbo
     candidates: [],
     discardedOutsideCity: 0,
   });
+  const admit = vi.fn<ILiveSearchShare["admit"]>().mockResolvedValue("ADMITTED");
   const dependencies: ProviderSearchDependencies = {
     providers: { search, filterProviderDiscovery },
     cities: { readRegions, readBoundaries: vi.fn(), classifyPoints: vi.fn(), readNeighboringCities },
@@ -108,6 +110,7 @@ function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbo
     history,
     live: { places: { search: placesSearch }, writer: { write } },
     web: { read: webRead },
+    liveShare: { admit },
     logger: { info, warn },
   };
   const request: ProviderSearchRequest = {
@@ -139,6 +142,7 @@ function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbo
     warn,
     requestCityLoad,
     placesSearch,
+    admit,
     filterCalls,
     filterOutcome,
     write,
@@ -591,4 +595,53 @@ it("answers with what exists when the load request fails, and logs the ids only"
     operationId: "op-1",
     cityRegionId: cityId,
   });
+});
+
+it("asks for one place of the month for the customer, not for the agent, before it reads the live sources", async () =>
+{
+  const { service, request, admit, placesSearch, webRead } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+  ]);
+  await service.execute(request);
+  expect(admit).toHaveBeenCalledTimes(1);
+  expect(admit).toHaveBeenCalledWith({ platformId: "app", tenantId: "customer-a" });
+  expect(placesSearch).toHaveBeenCalledTimes(1);
+  expect(webRead).toHaveBeenCalledTimes(1);
+});
+
+it("answers from the catalog alone, and says both live sources are spent, when the customer has no place left", async () =>
+{
+  const { service, request, admit, search, placesSearch, webRead, write } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+  ]);
+  admit.mockResolvedValue("REFUSED");
+  const { result } = await service.execute(request);
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(placesSearch).not.toHaveBeenCalled();
+  expect(webRead).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(result.sources).toEqual(
+    expect.arrayContaining([
+      { source: "GOOGLE_PLACES", status: "QUOTA_EXHAUSTED" },
+      { source: "WEB_SEARCH", status: "QUOTA_EXHAUSTED" },
+    ]),
+  );
+});
+
+it("treats a count that cannot be read as a refusal, and says so in the log", async () =>
+{
+  const { service, request, admit, placesSearch, webRead, warn } = fixture([
+    region(cityId, "Foz do Iguaçu", "CITY"),
+  ]);
+  admit.mockRejectedValue(new Error("database is down"));
+  const { result } = await service.execute(request);
+  expect(placesSearch).not.toHaveBeenCalled();
+  expect(webRead).not.toHaveBeenCalled();
+  expect(result.sources).toEqual(
+    expect.arrayContaining([{ source: "WEB_SEARCH", status: "QUOTA_EXHAUSTED" }]),
+  );
+  expect(warn).toHaveBeenCalledWith(
+    "The live search count was unavailable during Provider search",
+    { operationId: "op-1", cityRegionId: cityId },
+  );
 });
