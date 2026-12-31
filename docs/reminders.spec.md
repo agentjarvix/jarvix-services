@@ -47,6 +47,11 @@ The rules that all the services share, such as access and tenants, are in
     What the Person says about the time wins.
   - Reminders of the same Person, or of the same Group, due at the same minute go in one message.
     When "feito" doesn't say which one, Jarvix asks.
+  - That message opens with `⏰ Lembretes:`, or `⏰ Lembretes do grupo:` in a Group, and has a line for each
+    title. In the Group, the name of who is responsible comes after the title. It is written in the language of
+    who receives it.
+  - When it is too long for one message, the notes are left out first. If it still doesn't fit, it goes in more
+    messages, and no title is lost.
 
 ## What the current Jarvix does
 
