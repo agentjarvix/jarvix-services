@@ -3,7 +3,7 @@ import type { WorkOutcome, WorkResult } from "../../domain/entities/work/work-re
 import type { WorkUsage, WorkUsageQuery } from "../../domain/repositories/line/i-work-line.ts";
 import type { StoredObject } from "../../domain/repositories/work/i-object-storage.ts";
 
-/** A piece of work as its application gives it. */
+/** A piece of work as its platform gives it. */
 export interface WorkToGive
 {
   readonly scope: WorkScope;
@@ -11,12 +11,12 @@ export interface WorkToGive
   readonly personId: string;
   /** In words, for the specialist. */
   readonly task: string;
-  /** The settings of this service hold where the application says no other. */
+  /** The settings of this service hold where the platform says no other. */
   readonly tenantMost?: number;
   readonly timeLimitSeconds?: number;
 }
 
-/** What an application asks of this service. */
+/** What a platform asks of this service. */
 export interface IWorks
 {
   /** Keeps a file for a piece of work, before it is given. */

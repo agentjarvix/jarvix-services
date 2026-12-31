@@ -1,12 +1,14 @@
 -- The line of the pieces of work that wait for a computer. It holds only ids, times, limits and states: never what was
--- asked, a file or a name. A transaction names whom it acts for in app.application_id and app.tenant_id, and without
--- them no row is visible. Only the functions below look at every tenant, to share the computers between them.
+-- asked, a file or a name. A transaction names whom it acts for in app.platform_id, app.tenant_id
+-- and app.agent_id, and without them no row is visible: an agent's id is its own only within its tenant. Only the functions below look at every tenant, to share the computers between them.
 
 CREATE TABLE IF NOT EXISTS ${flyway:defaultSchema}.coding_request (
-  application_id text NOT NULL DEFAULT nullif(current_setting('app.application_id', true), '')
-    CONSTRAINT coding_request_application_id_check CHECK (length(application_id) BETWEEN 1 AND 200),
+  platform_id text NOT NULL DEFAULT nullif(current_setting('app.platform_id', true), '')
+    CONSTRAINT coding_request_platform_id_check CHECK (length(platform_id) BETWEEN 1 AND 200),
   tenant_id text NOT NULL DEFAULT nullif(current_setting('app.tenant_id', true), '')
     CONSTRAINT coding_request_tenant_id_check CHECK (length(tenant_id) BETWEEN 1 AND 200),
+  agent_id text NOT NULL DEFAULT nullif(current_setting('app.agent_id', true), '')
+    CONSTRAINT coding_request_agent_id_check CHECK (length(agent_id) BETWEEN 1 AND 200),
   id uuid NOT NULL,
   person_id text NOT NULL CONSTRAINT coding_request_person_id_check CHECK (length(person_id) BETWEEN 1 AND 200),
   state text NOT NULL DEFAULT 'WAITING'
@@ -24,7 +26,7 @@ CREATE TABLE IF NOT EXISTS ${flyway:defaultSchema}.coding_request (
       WHEN ended_at IS NULL THEN NULL
       WHEN started_at IS NULL THEN 0
       ELSE ceil(extract(epoch FROM ended_at - started_at))::integer END) STORED,
-  CONSTRAINT coding_request_pkey PRIMARY KEY (application_id, tenant_id, id),
+  CONSTRAINT coding_request_pkey PRIMARY KEY (platform_id, tenant_id, agent_id, id),
   CONSTRAINT coding_request_done_check
     CHECK ((state = 'DONE') = (ended_at IS NOT NULL) AND (state = 'DONE') = (end_reason IS NOT NULL)),
   CONSTRAINT coding_request_running_check CHECK (state <> 'RUNNING' OR seen_at IS NOT NULL)
@@ -35,18 +37,18 @@ COMMENT ON COLUMN ${flyway:defaultSchema}.coding_request.seen_at IS
   'The last sign of life since it took a place. A computer that dies is counted only until here.';
 COMMENT ON COLUMN ${flyway:defaultSchema}.coding_request.machine_seconds IS
   'From when the computer started until it ended, rounded up. The time in the line does not count.';
--- A person has one piece of work at a time, whatever takes the places.
+-- A person has one piece of work at a time, whatever takes the places. The same id with another agent is another person.
 CREATE UNIQUE INDEX IF NOT EXISTS coding_request_person_running_idx
-  ON ${flyway:defaultSchema}.coding_request (application_id, tenant_id, person_id) WHERE state = 'RUNNING';
+  ON ${flyway:defaultSchema}.coding_request (platform_id, tenant_id, agent_id, person_id) WHERE state = 'RUNNING';
 CREATE INDEX IF NOT EXISTS coding_request_open_idx
   ON ${flyway:defaultSchema}.coding_request (state, requested_at) WHERE state <> 'DONE';
 
--- When each tenant was last given a place: the one that was served longest ago goes next.
+-- When each tenant was last given a place, whichever of its agents asked: the one that was served longest ago goes next.
 CREATE TABLE IF NOT EXISTS ${flyway:defaultSchema}.coding_tenant_turn (
-  application_id text NOT NULL,
+  platform_id text NOT NULL,
   tenant_id text NOT NULL,
   last_served_at timestamp with time zone NOT NULL,
-  CONSTRAINT coding_tenant_turn_pkey PRIMARY KEY (application_id, tenant_id)
+  CONSTRAINT coding_tenant_turn_pkey PRIMARY KEY (platform_id, tenant_id)
 );
 
 -- One row, held by whoever is giving a place, so that two pods never count the places at the same time.
@@ -57,10 +59,11 @@ INSERT INTO ${flyway:defaultSchema}.coding_capacity (id) VALUES (true) ON CONFLI
 
 ALTER TABLE ${flyway:defaultSchema}.coding_request ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ${flyway:defaultSchema}.coding_request FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS tenant_isolation ON ${flyway:defaultSchema}.coding_request;
-CREATE POLICY tenant_isolation ON ${flyway:defaultSchema}.coding_request
-  USING (application_id = nullif(current_setting('app.application_id', true), '')
-    AND tenant_id = nullif(current_setting('app.tenant_id', true), ''));
+DROP POLICY IF EXISTS agent_isolation ON ${flyway:defaultSchema}.coding_request;
+CREATE POLICY agent_isolation ON ${flyway:defaultSchema}.coding_request
+  USING (platform_id = nullif(current_setting('app.platform_id', true), '')
+    AND tenant_id = nullif(current_setting('app.tenant_id', true), '')
+    AND agent_id = nullif(current_setting('app.agent_id', true), ''));
 DROP POLICY IF EXISTS owner_access ON ${flyway:defaultSchema}.coding_request;
 CREATE POLICY owner_access ON ${flyway:defaultSchema}.coding_request TO coding_owner USING (true);
 GRANT SELECT, INSERT ON ${flyway:defaultSchema}.coding_request TO coding_runtime;
@@ -82,27 +85,28 @@ BEGIN
   END IF;
   SELECT request.* INTO chosen
     FROM ${flyway:defaultSchema}.coding_request AS request
-    LEFT JOIN ${flyway:defaultSchema}.coding_tenant_turn AS turn USING (application_id, tenant_id)
+    LEFT JOIN ${flyway:defaultSchema}.coding_tenant_turn AS turn USING (platform_id, tenant_id)
     WHERE request.state = 'WAITING' AND request.waits_until > clock_timestamp()
       AND (SELECT count(*) FROM ${flyway:defaultSchema}.coding_request AS running
-        WHERE running.state = 'RUNNING' AND running.application_id = request.application_id
+        WHERE running.state = 'RUNNING' AND running.platform_id = request.platform_id
           AND running.tenant_id = request.tenant_id) < request.tenant_most
       AND NOT EXISTS (SELECT 1 FROM ${flyway:defaultSchema}.coding_request AS running
-        WHERE running.state = 'RUNNING' AND running.application_id = request.application_id
-          AND running.tenant_id = request.tenant_id AND running.person_id = request.person_id)
+        WHERE running.state = 'RUNNING' AND running.platform_id = request.platform_id
+          AND running.tenant_id = request.tenant_id AND running.agent_id = request.agent_id
+          AND running.person_id = request.person_id)
     ORDER BY turn.last_served_at NULLS FIRST, request.requested_at, request.id
     LIMIT 1
     FOR UPDATE OF request SKIP LOCKED;
   IF NOT FOUND THEN
     RETURN;
   END IF;
-  INSERT INTO ${flyway:defaultSchema}.coding_tenant_turn AS turn (application_id, tenant_id, last_served_at)
-    VALUES (chosen.application_id, chosen.tenant_id, clock_timestamp())
-    ON CONFLICT (application_id, tenant_id) DO UPDATE SET last_served_at = excluded.last_served_at;
+  INSERT INTO ${flyway:defaultSchema}.coding_tenant_turn AS turn (platform_id, tenant_id, last_served_at)
+    VALUES (chosen.platform_id, chosen.tenant_id, clock_timestamp())
+    ON CONFLICT (platform_id, tenant_id) DO UPDATE SET last_served_at = excluded.last_served_at;
   RETURN QUERY UPDATE ${flyway:defaultSchema}.coding_request AS request
     SET state = 'RUNNING', seen_at = clock_timestamp()
-    WHERE request.application_id = chosen.application_id AND request.tenant_id = chosen.tenant_id
-      AND request.id = chosen.id
+    WHERE request.platform_id = chosen.platform_id AND request.tenant_id = chosen.tenant_id
+      AND request.agent_id = chosen.agent_id AND request.id = chosen.id
     RETURNING request.*;
 END
 $$;
@@ -115,7 +119,8 @@ CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}.coding_end_overdue(silent_sec
 RETURNS SETOF ${flyway:defaultSchema}.coding_request
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
   WITH overdue AS (
-    SELECT request.application_id, request.tenant_id, request.id FROM ${flyway:defaultSchema}.coding_request AS request
+    SELECT request.platform_id, request.tenant_id, request.agent_id, request.id
+    FROM ${flyway:defaultSchema}.coding_request AS request
     WHERE (request.state = 'WAITING' AND request.waits_until <= clock_timestamp())
       OR (request.state = 'RUNNING' AND request.seen_at <= clock_timestamp()
         - make_interval(secs => CASE WHEN request.started_at IS NULL THEN start_seconds ELSE silent_seconds END))
@@ -126,8 +131,8 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 
       end_reason = CASE request.state WHEN 'WAITING' THEN 'WAITED_TOO_LONG' ELSE 'LOST' END,
       ended_at = CASE request.state WHEN 'WAITING' THEN clock_timestamp() ELSE request.seen_at END
     FROM overdue
-    WHERE request.application_id = overdue.application_id AND request.tenant_id = overdue.tenant_id
-      AND request.id = overdue.id
+    WHERE request.platform_id = overdue.platform_id AND request.tenant_id = overdue.tenant_id
+      AND request.agent_id = overdue.agent_id AND request.id = overdue.id
     RETURNING request.*
 $$;
 REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.coding_end_overdue(integer, integer) FROM PUBLIC;

@@ -47,9 +47,10 @@ async function add(
   tenantId: string,
   personId: string,
   other: Partial<WorkLimits> = {},
+  agentId = "helper",
 ): Promise<WorkRequestReference>
 {
-  const reference = { scope: { applicationId: "app", tenantId }, id: randomUUID() };
+  const reference = { scope: { platformId: "app", tenantId, agentId }, id: randomUUID() };
   const added = await line.add({
     ...reference,
     personId,
@@ -106,6 +107,20 @@ it("gives a person one place at a time, and another person of the tenant goes ah
   expect(await line.takePlace(9)).toBeNull();
   await line.end(first, "DONE");
   expect((await line.takePlace(9))?.id).toBe(second.id);
+});
+
+it("lets the same id under two agents of a tenant run at once, up to the most of the tenant", async () =>
+{
+  const most = { tenantMost: 2 };
+  const first = await add("tenant", "ana", most);
+  const again = await add("tenant", "ana", most);
+  const namesake = await add("tenant", "ana", most, "seller");
+  await add("tenant", "bia", most, "seller");
+  expect((await line.takePlace(9))?.id).toBe(first.id);
+  expect((await line.takePlace(9))?.id).toBe(namesake.id);
+  expect(await line.takePlace(9)).toBeNull();
+  await line.end(first, "DONE");
+  expect((await line.takePlace(9))?.id).toBe(again.id);
 });
 
 it("never gives more places than there are, nor more than the most, when many pods ask at once", async () =>
@@ -225,12 +240,47 @@ it("ends a request that waited too long, which then never gets a place", async (
   expect(await line.read(reference)).toMatchObject({ state: "DONE" });
 });
 
-it("shows a tenant nothing of another one", async () =>
+it("counts the most and the turn of a tenant over all of its agents", async () =>
+{
+  await add("tenant", "1", { tenantMost: 1 }, "helper");
+  await add("tenant", "2", { tenantMost: 1 }, "seller");
+  await add("other", "1", { tenantMost: 1 }, "helper");
+  expect([await taken(9), await taken(9), await taken(9)]).toEqual(["tenant", "other", undefined]);
+});
+
+it("keeps two agents with the same id apart, each of its own tenant, also when one erases a person", async () =>
+{
+  const mine = await add("tenant", "ana");
+  const theirs = await add("other", "ana");
+  await line.takePlace(9);
+  await line.takePlace(9);
+  await line.start(theirs);
+  expect(await line.read({ ...theirs, scope: mine.scope })).toBeNull();
+  expect(await line.end({ ...theirs, scope: mine.scope }, "DONE")).toBeNull();
+  expect(await line.endPerson(mine.scope, "ana")).toEqual([mine.id]);
+  await line.forgetPerson(mine.scope, "ana");
+  expect(await line.read(mine)).toMatchObject({ personId: null, state: "DONE" });
+  expect(await line.read(theirs)).toMatchObject({ personId: "ana", state: "RUNNING" });
+});
+
+it("takes a person out of one agent, and not out of another one of the same tenant", async () =>
+{
+  const one = await add("tenant", "ana");
+  const other = await add("tenant", "ana", {}, "seller");
+  expect(await line.endPerson(one.scope, "ana")).toEqual([one.id]);
+  await line.forgetPerson(one.scope, "ana");
+  expect(await line.read(other)).toMatchObject({ personId: "ana", state: "WAITING" });
+});
+
+it("shows an agent nothing of another one", async () =>
 {
   const { id } = await add("tenant", "ana");
-  expect(await line.read({ scope: { applicationId: "app", tenantId: "other" }, id })).toBeNull();
-  expect(await line.read({ scope: { applicationId: "another", tenantId: "tenant" }, id })).toBeNull();
-  expect(await line.end({ scope: { applicationId: "app", tenantId: "other" }, id }, "DONE")).toBeNull();
+  const own = { platformId: "app", tenantId: "tenant", agentId: "helper" };
+  for (const other of [{ tenantId: "other" }, { platformId: "another" }, { agentId: "seller" }])
+  {
+    expect(await line.read({ scope: { ...own, ...other }, id })).toBeNull();
+    expect(await line.end({ scope: { ...own, ...other }, id }, "DONE")).toBeNull();
+  }
   expect((await sql`SELECT id FROM coding_request`.execute(database)).rows).toEqual([]);
   await expect(sql`SELECT * FROM coding_tenant_turn`.execute(database)).rejects.toThrow("permission denied");
 });
@@ -325,7 +375,7 @@ it("takes a person out of the line and of every request, and keeps the machine t
   expect(await line.read(namesake)).toMatchObject({ personId: "ana", state: "WAITING" });
 });
 
-it("gives the machine time of every tenant of one application, by pages, and only of what started", async () =>
+it("gives the machine time of every tenant of one platform, by pages, and only of what started", async () =>
 {
   const first = await add("a", "1");
   const second = await add("b", "1");
@@ -338,19 +388,20 @@ it("gives the machine time of every tenant of one application, by pages, and onl
   }
   await line.end(unstarted, "COULD_NOT_START");
   const period = {
-    applicationId: "app",
+    platformId: "app",
     from: new Date(Date.now() - 3_600_000).toISOString(),
     to: new Date(Date.now() + 3_600_000).toISOString(),
   };
   const [one, ...others] = await line.usage({ ...period, most: 1 });
   expect(others).toEqual([]);
   if (one === undefined) throw new Error("There is no usage");
-  expect(one).toMatchObject({ requestId: first.id, tenantId: "a", machineSeconds: 1 });
+  expect(one).toMatchObject({ requestId: first.id, tenantId: "a", agentId: "helper", machineSeconds: 1 });
   expect(await line.usage({ ...period, after: one, most: 10 })).toMatchObject([{
     requestId: second.id,
     tenantId: "b",
+    agentId: "helper",
   }]);
-  expect(await line.usage({ ...period, applicationId: "another", most: 10 })).toEqual([]);
+  expect(await line.usage({ ...period, platformId: "another", most: 10 })).toEqual([]);
   // The end of a period is not in it, to the last digit, so that two periods in a row never give one twice.
   expect(await line.usage({ ...period, to: one.finishedAt, most: 10 })).toEqual([]);
   expect(await line.usage({ ...period, from: one.finishedAt, most: 10 })).toHaveLength(2);

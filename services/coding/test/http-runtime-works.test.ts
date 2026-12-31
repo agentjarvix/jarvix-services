@@ -5,7 +5,7 @@ import path from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { HttpRuntimeWorks } from "../src/infrastructure/runtime/http-runtime-works.ts";
 
-const work = { id: "one", scope: { applicationId: "acme & co", tenantId: "clínica/1" } };
+const work = { id: "one", scope: { platformId: "acme & co", tenantId: "clínica/1", agentId: "recepção" } };
 
 it("names whose work it is, encoded, and says when the Runtime knows no such work", async () =>
 {
@@ -40,8 +40,9 @@ it("names whose work it is, encoded, and says when the Runtime knows no such wor
   {
     expect(headers).toMatchObject({
       authorization: "Bearer service-key",
-      "x-jarvix-application": "acme%20%26%20co",
+      "x-jarvix-platform": "acme%20%26%20co",
       "x-jarvix-tenant": "cl%C3%ADnica%2F1",
+      "x-jarvix-agent": "recep%C3%A7%C3%A3o",
     });
   }
 

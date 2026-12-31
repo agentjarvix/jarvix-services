@@ -35,7 +35,7 @@ const errors: unknown[] = [];
 let line: MemoryLine;
 let storage: MemoryStorage;
 let computers: FakeComputers;
-let applications: string;
+let platforms: string;
 let machines: string;
 let folder: string;
 /** What the Runtime answers to a call to the model, and what it was asked. */
@@ -86,7 +86,7 @@ beforeEach(async () =>
   folder = await mkdtemp(path.join(tmpdir(), "coding-doors-"));
   await writeFile(path.join(folder, "key"), "service-key\n");
   const runtimeWorks = new HttpRuntimeWorks({ url: runtime, keyFile: path.join(folder, "key") });
-  applications = await addressOf(workDoor({
+  platforms = await addressOf(workDoor({
     verify: (access) => Promise.resolve(access),
     trustedClients: new Set(["runtime"]),
     works: new Works({
@@ -119,12 +119,13 @@ afterEach(async () =>
 
 function ask(path: string, init: RequestInit = {}, headers: Record<string, string> = {}): Promise<Response>
 {
-  return fetch(`${applications}${path}`, {
+  return fetch(`${platforms}${path}`, {
     ...init,
     headers: {
       authorization: "Bearer runtime",
-      "x-jarvix-application": "app",
+      "x-jarvix-platform": "app",
       "x-jarvix-tenant": "tenant",
+      "x-jarvix-agent": "helper",
       "x-jarvix-person": "ana",
       ...headers,
     },
@@ -145,14 +146,14 @@ async function workOf(token: string, personId = "ana"): Promise<WorkRequest>
 {
   const work = await runningWork(line, personId);
   await line.expectToken(work, tokenHash(token));
-  await storage.put(`app/tenant/${personId}/works/${work.id}/task.txt`, {
+  await storage.put(`app/tenant/helper/${personId}/works/${work.id}/task.txt`, {
     bytes: Buffer.from("Preencha"),
     contentType: "text/plain",
   });
   return work;
 }
 
-it("takes a file and then the work, once, with the settings where the application says nothing", async () =>
+it("takes a file and then the work, once, with the settings where the platform says nothing", async () =>
 {
   const id = randomUUID();
   expect((await ask(`/works/${id}/files/ficha%20vazia.pdf`, { method: "PUT", body: "pdf" })).status).toBe(
@@ -165,15 +166,15 @@ it("takes a file and then the work, once, with the settings where the applicatio
     });
   expect(await (await give("Preencha")).json()).toEqual({ state: "WAITING" });
   expect(await (await give("Outra coisa")).json()).toEqual({ state: "WAITING" });
-  expect(storage.text(`app/tenant/ana/works/${id}/inputs/ficha vazia.pdf`)).toBe("pdf");
-  expect(storage.text(`app/tenant/ana/works/${id}/task.txt`)).toBe("Preencha");
+  expect(storage.text(`app/tenant/helper/ana/works/${id}/inputs/ficha vazia.pdf`)).toBe("pdf");
+  expect(storage.text(`app/tenant/helper/ana/works/${id}/task.txt`)).toBe("Preencha");
   expect(line.requests.get(id)?.limits).toEqual({ tenantMost: 2, timeLimitSeconds: 120 });
 });
 
 it("refuses who may not call, a wrong name, a wrong body and a file that is too large", async () =>
 {
   const file = `/works/${randomUUID()}/files`;
-  expect((await fetch(`${applications}/usage`)).status).toBe(401);
+  expect((await fetch(`${platforms}/usage`)).status).toBe(401);
   expect((await ask("/usage", {}, { authorization: "Bearer stranger" })).status).toBe(403);
   expect((await ask(`${file}/${encodeURIComponent("../x")}`, { method: "PUT", body: "x" })).status).toBe(400);
   expect((await ask(`${file}/x`, { method: "PUT", body: "12345678901" })).status).toBe(413);
@@ -181,22 +182,36 @@ it("refuses who may not call, a wrong name, a wrong body and a file that is too 
   const body = await ask(`/works/${randomUUID()}`, { method: "POST", body: JSON.stringify({ task: "x" }) });
   expect(body.status).toBe(400);
   expect(await body.text()).toContain("personId");
+  // The headers of before said the agent in the tenant's place, and nothing may be kept under the wrong one.
+  const earlier = await fetch(`${platforms}${file}/x`, {
+    method: "PUT",
+    body: "x",
+    headers: {
+      authorization: "Bearer runtime",
+      "x-jarvix-application": "app",
+      "x-jarvix-tenant": "helper",
+      "x-jarvix-person": "ana",
+    },
+  });
+  expect(earlier.status).toBe(400);
+  expect((await ask(`${file}/x`, { method: "PUT", body: "x" }, { "x-jarvix-agent": "" })).status).toBe(400);
   expect(storage.objects.size).toBe(0);
   expect(errors).toEqual([]);
 });
 
-it("gives the machine time of an application by pages, without asking for a tenant", async () =>
+it("gives the machine time of a platform by pages, without asking for a tenant or an agent", async () =>
 {
   const item = {
     requestId: randomUUID(),
     tenantId: "t",
+    agentId: "a",
     machineSeconds: 7,
     finishedAt: "2026-12-31T06:00:00.123456Z",
   };
   const period = "from=2026-12-31T00:00:00Z&to=2027-01-01T00:00:00Z";
   const usage = async (after = ""): Promise<Response> =>
-    fetch(`${applications}/usage?${period}${after}`, {
-      headers: { authorization: "Bearer runtime", "x-jarvix-application": "app" },
+    fetch(`${platforms}/usage?${period}${after}`, {
+      headers: { authorization: "Bearer runtime", "x-jarvix-platform": "app" },
     });
   line.usageItems = [item];
   expect(await (await usage()).json()).toEqual({ items: [{ ...item, kind: "coding" }] });
@@ -204,7 +219,7 @@ it("gives the machine time of an application by pages, without asking for a tena
   const { next } = NextSchema.parse(await (await usage()).json());
   await usage(`&after=${next}`);
   expect(line.usageQueries.at(-1)).toMatchObject({
-    applicationId: "app",
+    platformId: "app",
     after: { finishedAt: item.finishedAt, requestId: item.requestId },
   });
   expect((await usage("&after=nothing")).status).toBe(400);
@@ -214,7 +229,7 @@ it("gives the machine time of an application by pages, without asking for a tena
 it("serves a computer its work from the start to the end, and its token ends with it", async () =>
 {
   const work = await workOf("one");
-  await storage.put("app/tenant/ana/saved/old/notes.txt", {
+  await storage.put("app/tenant/helper/ana/saved/old/notes.txt", {
     bytes: Buffer.from("old"),
     contentType: "text/plain",
   });
@@ -230,7 +245,7 @@ it("serves a computer its work from the start to the end, and its token ends wit
   const end = JSON.stringify({ outcome: "TIME_LIMIT", text: "Fiz metade" });
   expect((await call("one", "POST", "/computer/end", end)).status).toBe(204);
   expect(line.requests.get(work.id)).toMatchObject({ state: "DONE", outcome: "TIME_LIMIT" });
-  expect(JSON.parse(storage.text(`app/tenant/ana/works/${work.id}/result.json`) ?? "")).toMatchObject({
+  expect(JSON.parse(storage.text(`app/tenant/helper/ana/works/${work.id}/result.json`) ?? "")).toMatchObject({
     text: "Fiz metade",
     files: [{ name: "ficha.pdf", bytes: 3 }],
   });
@@ -241,7 +256,10 @@ it("serves a computer its work from the start to the end, and its token ends wit
 it("never lets a computer out of its own person's files, nor change what came with the work", async () =>
 {
   await workOf("one");
-  await storage.put("app/tenant/bia/saved/x", { bytes: Buffer.from("bia"), contentType: "text/plain" });
+  await storage.put("app/tenant/helper/bia/saved/x", {
+    bytes: Buffer.from("bia"),
+    contentType: "text/plain",
+  });
   for (const path of ["..%2F..%2Fbia%2Fsaved%2Fx", "%2E%2E/%2E%2E/bia/saved/x", "a//x", "a%5Cx"])
   {
     expect([400, 404]).toContain((await call("one", "GET", `/computer/files/saved/${path}`)).status);
@@ -291,14 +309,14 @@ it("says the limit even when the Runtime refuses before it has read a large call
 it("keeps no more of a person than the limit, between their files and the conversation", async () =>
 {
   await workOf("one");
-  await storage.put("app/tenant/bia/saved/x", { bytes: Buffer.alloc(100), contentType: "text/plain" });
+  await storage.put("app/tenant/helper/bia/saved/x", { bytes: Buffer.alloc(100), contentType: "text/plain" });
   const put = async (path: string, bytes: number): Promise<number> =>
     (await call("one", "PUT", `/computer/files/${path}`, "x".repeat(bytes))).status;
   expect(await put("saved/a", 8)).toBe(204);
   expect(await put("thread/t", 4)).toBe(204);
   expect(await put("saved/b", 1)).toBe(413);
   expect(await put("thread/t", 5)).toBe(413);
-  expect(storage.text("app/tenant/ana/thread/t")).toBe("xxxx");
+  expect(storage.text("app/tenant/helper/ana/thread/t")).toBe("xxxx");
   // The file that takes the place of another counts once, and what is given back does not count.
   expect(await put("saved/a", 7)).toBe(204);
   expect(await put("saved/b", 1)).toBe(204);
@@ -314,13 +332,31 @@ it("erases a person: the computer, the place and the files, and nobody else's", 
     ask("/erase-person", { method: "POST", body: JSON.stringify({ personIds: ["ana"] }) });
   expect((await erase()).status).toBe(204);
   expect(computers.removed).toEqual([work.id, work.id, work.id]);
-  expect(await storage.list("app/tenant/ana/")).toEqual([]);
-  expect(await storage.list("app/tenant/ana2/")).toHaveLength(1);
+  expect(await storage.list("app/tenant/helper/ana/")).toEqual([]);
+  expect(await storage.list("app/tenant/helper/ana2/")).toHaveLength(1);
   expect(line.requests.get(work.id)).toMatchObject({ personId: null, state: "DONE" });
   expect((await call("one", "POST", "/computer/alive")).status).toBe(401);
   expect((await call("two", "POST", "/computer/alive")).status).toBe(200);
   expect((await erase()).status).toBe(204);
   expect(await line.read({ scope, id: work.id })).toMatchObject({ personId: null });
+});
+
+it("keeps the same person of the same agent id apart in two tenants, and with two agents of one", async () =>
+{
+  const id = randomUUID();
+  const others = [{ "x-jarvix-tenant": "another" }, { "x-jarvix-agent": "seller" }];
+  for (const headers of [{}, ...others])
+  {
+    expect((await ask(`/works/${id}/files/x`, { method: "PUT", body: "x" }, headers)).status).toBe(204);
+  }
+  expect(
+    (await ask("/erase-person", { method: "POST", body: JSON.stringify({ personIds: ["ana"] }) })).status,
+  )
+    .toBe(204);
+  expect([...storage.objects.keys()]).toEqual([
+    `app/another/helper/ana/works/${id}/inputs/x`,
+    `app/tenant/seller/ana/works/${id}/inputs/x`,
+  ]);
 });
 
 it("does not say that a person was erased while their computer is still there", async () =>

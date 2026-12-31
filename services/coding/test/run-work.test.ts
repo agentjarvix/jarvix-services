@@ -91,7 +91,7 @@ it("gives the result until the Runtime has it and the computer is gone, and then
   const of = new Setting();
   const request = await runningWork(of.line);
   const result = { text: "Pronto", files: [{ name: "a.pdf", contentType: "application/pdf", bytes: 3 }] };
-  await of.storage.put(`app/tenant/ana/works/${request.id}/result.json`, {
+  await of.storage.put(`app/tenant/helper/ana/works/${request.id}/result.json`, {
     bytes: Buffer.from(JSON.stringify(result)),
     contentType: "application/json",
   });

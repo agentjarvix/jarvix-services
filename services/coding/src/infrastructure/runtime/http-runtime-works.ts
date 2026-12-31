@@ -94,7 +94,7 @@ export class HttpRuntimeWorks implements IRuntimeWorks
     return `Bearer ${(await readFile(this.settings.keyFile, "utf8")).trim()}`;
   }
 
-  /** Names whose work it is, encoded as the Runtime does: for any other application or tenant it knows no such work. */
+  /** Names whose work it is, encoded as the Runtime does: for any other platform, tenant or agent it knows no such work. */
   private async post(
     { id, scope }: WorkRequestReference,
     what: "result" | "token",
@@ -105,8 +105,9 @@ export class HttpRuntimeWorks implements IRuntimeWorks
       method: "POST",
       headers: {
         authorization: await this.access(),
-        "x-jarvix-application": encodeURIComponent(scope.applicationId),
+        "x-jarvix-platform": encodeURIComponent(scope.platformId),
         "x-jarvix-tenant": encodeURIComponent(scope.tenantId),
+        "x-jarvix-agent": encodeURIComponent(scope.agentId),
         "content-type": "application/json",
       },
       body: JSON.stringify(body),

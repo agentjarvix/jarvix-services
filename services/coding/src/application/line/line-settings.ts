@@ -14,10 +14,10 @@ export interface LineSettings
 {
   /** How many computers may run at once, in the whole service. */
   readonly places: number;
-  /** For a tenant whose application says no other most. */
+  /** For a tenant whose platform says no other most. */
   readonly tenantMost: number;
   readonly longestWaitSeconds: number;
-  /** For a piece of work whose application says no other limit. */
+  /** For a piece of work whose platform says no other limit. */
   readonly timeLimitSeconds: number;
 }
 

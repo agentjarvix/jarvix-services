@@ -35,6 +35,7 @@ interface UsageRow
 {
   readonly id: string;
   readonly tenantId: string;
+  readonly agentId: string;
   readonly machineSeconds: number;
   readonly finishedAt: string;
 }
@@ -44,7 +45,7 @@ const databaseNow = sql<Date>`clock_timestamp()`;
 function requestOf(row: Selectable<CodingRequest>): WorkRequest
 {
   return {
-    scope: { applicationId: row.applicationId, tenantId: row.tenantId },
+    scope: { platformId: row.platformId, tenantId: row.tenantId, agentId: row.agentId },
     id: row.id,
     personId: row.personId,
     state: StateSchema.parse(row.state),
@@ -63,7 +64,7 @@ async function ring(transaction: Kysely<DB>): Promise<void>
   await sql`SELECT pg_notify(${lineChannel}, '')`.execute(transaction);
 }
 
-/** The line in PostgreSQL. What is of one tenant runs as that tenant; only the giving of places looks at all of them. */
+/** The line in PostgreSQL. What is of one agent runs as that agent; only the giving of places looks at all of them. */
 export class PostgreSqlWorkLine implements IWorkLine
 {
   public constructor(private readonly database: Kysely<DB>)
@@ -79,7 +80,7 @@ export class PostgreSqlWorkLine implements IWorkLine
         tenantMost: limits.tenantMost,
         timeLimitSeconds: limits.timeLimitSeconds,
         waitsUntil: sql<Date>`clock_timestamp() + make_interval(secs => ${longestWaitSeconds}::integer)`,
-      }).onConflict((conflict) => conflict.columns(["applicationId", "tenantId", "id"]).doNothing())
+      }).onConflict((conflict) => conflict.columns(["platformId", "tenantId", "agentId", "id"]).doNothing())
         .returningAll().executeTakeFirst();
       if (added !== undefined)
       {
@@ -241,29 +242,32 @@ export class PostgreSqlWorkLine implements IWorkLine
     );
   }
 
-  public async usage({ after, applicationId, from, most, to }: WorkUsageQuery): Promise<readonly WorkUsage[]>
+  public async usage({ after, platformId, from, most, to }: WorkUsageQuery): Promise<readonly WorkUsage[]>
   {
-    const found = await sql<UsageRow>`SELECT * FROM coding_usage(${applicationId}, ${from}::timestamptz,
+    const found = await sql<UsageRow>`SELECT * FROM coding_usage(${platformId}, ${from}::timestamptz,
       ${to}::timestamptz, ${after?.finishedAt ?? null}::timestamptz, ${after?.requestId ?? null}::uuid,
       ${most}::integer)`.execute(this.database);
-    return found.rows.map(({ finishedAt, id, machineSeconds, tenantId }) => ({
+    return found.rows.map(({ agentId, finishedAt, id, machineSeconds, tenantId }) => ({
       requestId: id,
       tenantId,
+      agentId,
       machineSeconds,
       finishedAt,
     }));
   }
 
-  /** One transaction that acts for the application and the tenant, and for nobody afterwards. */
+  /** One transaction that acts for the platform, the tenant and the agent, and for nobody afterwards. */
   private inScope<Result>(
-    { applicationId, tenantId }: WorkScope,
+    { agentId, platformId, tenantId }: WorkScope,
     operation: (transaction: Kysely<DB>) => Promise<Result>,
   ): Promise<Result>
   {
     return this.database.transaction().execute(async (transaction) =>
     {
-      await sql`SELECT set_config('app.application_id', ${applicationId}, true),
-        set_config('app.tenant_id', ${tenantId}, true)`.execute(transaction);
+      await sql`SELECT set_config('app.platform_id', ${platformId}, true),
+        set_config('app.tenant_id', ${tenantId}, true), set_config('app.agent_id', ${agentId}, true)`.execute(
+        transaction,
+      );
       return operation(transaction);
     });
   }

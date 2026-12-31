@@ -5,7 +5,7 @@ import type { WorkRequest } from "../src/domain/entities/line/work-request.ts";
 function request(id: string): WorkRequest
 {
   return {
-    scope: { applicationId: "app", tenantId: "tenant" },
+    scope: { platformId: "app", tenantId: "tenant", agentId: "helper" },
     id,
     personId: "person",
     state: "RUNNING",

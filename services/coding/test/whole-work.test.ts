@@ -124,8 +124,9 @@ class FakeRuntime
         response.writeHead(403).end("{}");
         return;
       }
-      const isNamed = request.headers["x-jarvix-application"] === encodeURIComponent(scope.applicationId)
-        && request.headers["x-jarvix-tenant"] === encodeURIComponent(scope.tenantId);
+      const isNamed = request.headers["x-jarvix-platform"] === encodeURIComponent(scope.platformId)
+        && request.headers["x-jarvix-tenant"] === encodeURIComponent(scope.tenantId)
+        && request.headers["x-jarvix-agent"] === encodeURIComponent(scope.agentId);
       if (url !== "/responses" && !isNamed)
       {
         this.refused.push(url);
@@ -226,7 +227,7 @@ async function serve(onTestFinished: TestContext["onTestFinished"]): Promise<Ser
     fileLimitBytes: 1_000_000,
     logError,
   }));
-  const applications = await open(workDoor({
+  const platforms = await open(workDoor({
     verify: (access) => Promise.resolve(access),
     trustedClients: new Set(["runtime"]),
     works: new Works({
@@ -262,12 +263,13 @@ async function serve(onTestFinished: TestContext["onTestFinished"]): Promise<Ser
     await rm(folder, { recursive: true, maxRetries: 5, retryDelay: 200 });
   });
   const ask = (method: string, address: string, body?: BodyInit): Promise<Response> =>
-    fetch(`${applications}${address}`, {
+    fetch(`${platforms}${address}`, {
       method,
       headers: {
         authorization: "Bearer runtime",
-        "x-jarvix-application": "app",
+        "x-jarvix-platform": "app",
         "x-jarvix-tenant": "tenant",
+        "x-jarvix-agent": "helper",
         "x-jarvix-person": "ana",
       },
       ...(body === undefined ? {} : { body }),
@@ -300,7 +302,7 @@ async function serve(onTestFinished: TestContext["onTestFinished"]): Promise<Ser
   };
 }
 
-describe.concurrent("a piece of work, from the application to its result", () =>
+describe.concurrent("a piece of work, from the platform to its result", () =>
 {
   it("gives the file back, and the next one finds the files and the conversation", async (context) =>
   {

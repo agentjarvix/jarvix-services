@@ -80,7 +80,7 @@ async function close(server: Server): Promise<void>
 }
 
 /**
- * Runs the service until it is stopped: the door of the applications, the door of the computers, the line and the
+ * Runs the service until it is stopped: the door of the platforms, the door of the computers, the line and the
  * giving back of the results. Any number of pods does it at the same time, and none keeps anything of its own.
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>
@@ -119,7 +119,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     logError,
   };
   const fileLimitBytes = positiveInteger("CODING_FILE_LIMIT_MB", 50) * 1024 * 1024;
-  const applications = workDoor({
+  const platforms = workDoor({
     verify: createAccessVerifier({
       issuer: requiredVariable("CODING_ACCESS_ISSUER"),
       audience: requiredVariable("CODING_ACCESS_AUDIENCE"),
@@ -143,7 +143,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     fileLimitBytes,
     logError,
   });
-  await listen(applications, positiveInteger("CODING_PORT", 3000));
+  await listen(platforms, positiveInteger("CODING_PORT", 3000));
   await listen(machines, positiveInteger("CODING_COMPUTER_PORT", 3001));
   logger.info("listening");
   // What was begun is waited for, so that no place is taken for a computer that nobody starts.
@@ -167,7 +167,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     ),
   ]);
   await Promise.all(beginning);
-  await Promise.all([close(applications), close(machines)]);
+  await Promise.all([close(platforms), close(machines)]);
   await bell.close();
   await pool.end();
 }

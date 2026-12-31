@@ -4,7 +4,7 @@ import type { IWorkLine, WorkRequestToAdd } from "../src/domain/repositories/lin
 import type { ComputerToStart, IComputers } from "../src/domain/repositories/work/i-computers.ts";
 import type { IObjectStorage, StoredObject } from "../src/domain/repositories/work/i-object-storage.ts";
 
-export const scope = { applicationId: "app", tenantId: "tenant" };
+export const scope = { platformId: "app", tenantId: "tenant", agentId: "helper" };
 
 export class MemoryStorage implements IObjectStorage
 {

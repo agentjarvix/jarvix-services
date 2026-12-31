@@ -27,11 +27,17 @@ import {
 export interface WorkDoorDependencies
 {
   readonly verify: AccessVerifier;
-  /** The client ids trusted to name any application, as the Runtime is; from configuration. */
+  /** The client ids trusted to name any platform, as the Runtime is; from configuration. */
   readonly trustedClients: ReadonlySet<string>;
   readonly works: IWorks;
   readonly fileLimitBytes: number;
   readonly logError: (message: string, error: unknown) => void;
+}
+
+/** A caller that names its tenant next to its agent. */
+interface WorkCaller extends ServiceCaller
+{
+  readonly tenantId: string;
 }
 
 const bodyLimitBytes = 1024 * 1024;
@@ -85,27 +91,32 @@ async function clientOf(request: IncomingMessage, { verify }: WorkDoorDependenci
   }
 }
 
-/** For whom a call is made. `tenant` stands for the header of a call that is of every tenant of an application. */
+/** The stand-in for the tenant and the agent of a call that is of all of them, which its headers do not name. */
+const everyAgent = new Map([["x-jarvix-tenant", "every"], ["x-jarvix-agent", "every"]]);
+
+/** For whom a call is made. `unnamed` has the headers that a call of the whole platform does not send. */
 function callerOf(
   request: IncomingMessage,
   client: string,
   { trustedClients }: WorkDoorDependencies,
-  tenant?: string,
-): ServiceCaller
+  unnamed: ReadonlyMap<string, string> = new Map(),
+): WorkCaller
 {
   try
   {
-    return readServiceCaller(
+    const caller = readServiceCaller(
       {
-        get: (name) =>
-          header(request, name.toLowerCase()) ?? (name === "x-jarvix-tenant" ? tenant : null) ?? null,
+        get: (name) => header(request, name.toLowerCase()) ?? unnamed.get(name) ?? null,
       },
-      { applicationId: client, trusted: trustedClients.has(client) },
+      { platformId: client, trusted: trustedClients.has(client) },
     );
+    // The headers of before named the agent as the tenant, and one is never read as the other.
+    if (caller.tenantId === undefined) throw new CallerHeaderInvalid("x-jarvix-agent");
+    return { ...caller, tenantId: caller.tenantId };
   }
   catch (error)
   {
-    if (error instanceof CallerRefused) throw new CallRefused(403, "Not for this application");
+    if (error instanceof CallerRefused) throw new CallRefused(403, "Not for this platform");
     if (error instanceof CallerHeaderInvalid) throw new CallRefused(400, error.message);
     throw error;
   }
@@ -113,7 +124,7 @@ function callerOf(
 
 async function answerUsage(
   { works }: WorkDoorDependencies,
-  applicationId: string,
+  platformId: string,
   query: URLSearchParams,
   response: ServerResponse,
 ): Promise<void>
@@ -121,7 +132,7 @@ async function answerUsage(
   const after = query.get("after");
   const cursor = after === null ? null : cursorOf(after);
   const items = await works.usage({
-    applicationId,
+    platformId,
     from: valid(TimeSchema, query.get("from")),
     to: valid(TimeSchema, query.get("to")),
     ...(cursor === null ? {} : { after: { finishedAt: cursor[0], requestId: cursor[1] } }),
@@ -136,13 +147,14 @@ async function answerUsage(
 
 async function answerWorkFile(
   { fileLimitBytes, works }: WorkDoorDependencies,
-  { personId, ...scope }: ServiceCaller,
+  { agentId, personId, platformId, tenantId }: WorkCaller,
   workId: string,
   name: string,
   request: IncomingMessage,
   response: ServerResponse,
 ): Promise<void>
 {
+  const scope = { platformId, tenantId, agentId };
   if (!isFileName(name)) throw new CallRefused(400, "The name of the file is not valid");
   if (request.method === "GET")
   {
@@ -167,12 +179,12 @@ async function answer(
   const client = await clientOf(request, dependencies);
   if (route === "GET /usage")
   {
-    const { applicationId } = callerOf(request, client, dependencies, "every");
-    await answerUsage(dependencies, applicationId, url.searchParams, response);
+    const { platformId } = callerOf(request, client, dependencies, everyAgent);
+    await answerUsage(dependencies, platformId, url.searchParams, response);
     return;
   }
   const caller = callerOf(request, client, dependencies);
-  const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
+  const scope = { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId };
   if (route === "POST /erase-person")
   {
     await works.erasePeople(
@@ -206,7 +218,7 @@ async function answer(
   answerJson(response, 200, { state });
 }
 
-/** The door of the applications' side: the Runtime gives the works here. A computer never reaches it. */
+/** The door of the platforms' side: the Runtime gives the works here. A computer never reaches it. */
 export function workDoor(dependencies: WorkDoorDependencies): Server
 {
   // A caller sends the headers of its person, groups and members: the default 16 KB is too small for them.

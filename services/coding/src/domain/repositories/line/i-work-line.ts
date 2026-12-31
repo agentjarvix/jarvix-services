@@ -20,6 +20,7 @@ export interface WorkUsage
 {
   readonly requestId: string;
   readonly tenantId: string;
+  readonly agentId: string;
   readonly machineSeconds: number;
   /** ISO 8601, in UTC, with every digit that the database keeps. */
   readonly finishedAt: string;
@@ -28,7 +29,7 @@ export interface WorkUsage
 /** Which usage to give: what ended from `from` and before `to`, after the last one that was given. */
 export interface WorkUsageQuery
 {
-  readonly applicationId: string;
+  readonly platformId: string;
   readonly from: string;
   readonly to: string;
   readonly after?: Pick<WorkUsage, "finishedAt" | "requestId">;

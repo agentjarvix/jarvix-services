@@ -18,7 +18,7 @@ export interface WorksDependencies
 /** How many times to ask whether a computer is gone, a second apart. */
 const goneTries = 20;
 
-/** What the applications ask for: give work, bring and take its files, erase people and read the machine time. */
+/** What the platforms ask for: give work, bring and take its files, erase people and read the machine time. */
 export class Works implements IWorks
 {
   public constructor(private readonly dependencies: WorksDependencies)

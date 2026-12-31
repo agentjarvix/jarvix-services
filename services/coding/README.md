@@ -15,16 +15,18 @@ keeps the files, and gives the result back to the Runtime. `pnpm start serve` ru
 4. When the work ends, the pod is taken away and the result goes to the Runtime, again until it answers. The Runtime
    takes each file with `GET /works/{workId}/files/{name}`.
 
-When it asks for the token and gives the result, the service names the application and the tenant that the work came with,
-in `x-jarvix-application` and `x-jarvix-tenant`, percent-encoded. With any other, or with none, the Runtime answers
+When it asks for the token and gives the result, the service names the platform, the tenant and the agent that the
+work came with, in `x-jarvix-platform`, `x-jarvix-tenant` and `x-jarvix-agent`, percent-encoded. With any other, or with none, the Runtime answers
 `404 unknown_work`, as for a work that does not exist.
 
 `POST /erase-person` answers only when the person has no pod, no place in the line and no file. `GET /usage` gives the
-machine time of an application.
+machine time of a platform, and says the tenant and the agent of each one. A call needs the three headers, except
+`GET /usage`, which needs only the platform.
 
 ## The files
 
-They are in the object storage, under the application, the tenant and the person. What a person's computer had stays for
+They are in the object storage, under the platform, the tenant, the agent and the person: a platform names
+a person within an agent, so the same id with another agent may be somebody else, and is erased apart. What a person's computer had stays for
 the next piece of work. All that stays of one person is at most half of `CODING_COMPUTER_FILES_MB`, so that it fits in the next computer. The rule of the bucket deletes each object 30 days after it was last saved: this service has no
 job for it, so **the bucket needs that rule**.
 
@@ -33,7 +35,8 @@ job for it, so **the bucket needs that rule**.
 - A request enters with an id chosen by whoever asks, so that asking again counts once. The schema `services_coding`
   holds only ids, times, limits and states, never what was asked.
 - **Places.** At most `CODING_PLACES` run at once, over every pod. The tenants are served in turns: the next place goes
-  to the one that was served longest ago. None goes above its most, and a person has one piece of work at a time.
+  to the one that was served longest ago. None goes above its most, over all of its agents, and a person has one
+  piece of work at a time. The same id with another agent is another person.
 - **Waiting.** A pod looks at the line when a request comes in, when a place is freed, and every 2 seconds in case a
   notice was lost. A request that waits longer than `CODING_LONGEST_WAIT_MINUTES` ends without starting.
 - **Limits.** Each request keeps the most of its tenant and the time it came with. Its time counts from when its computer

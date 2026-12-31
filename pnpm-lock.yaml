@@ -292,8 +292,8 @@ importers:
   services/coding:
     dependencies:
       '@agentjarvix/sdk':
-        specifier: 0.2.0
-        version: 0.2.0(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/node@2.1.3(@modelcontextprotocol/server@2.6.0))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
+        specifier: 0.4.0
+        version: 0.4.0(@modelcontextprotocol/core@2.6.0)(@modelcontextprotocol/node@2.1.3(@modelcontextprotocol/server@2.6.0))(@types/pg@8.23.1)(hyparquet@1.33.1)(pg@8.23.1)
       '@aws-sdk/client-s3':
         specifier: 3.1175.0
         version: 3.1175.0

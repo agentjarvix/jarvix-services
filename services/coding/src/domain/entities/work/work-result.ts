@@ -1,5 +1,5 @@
 /**
- * How a piece of work ended, as its application is told. At the three limits it stopped before the end, and what it
+ * How a piece of work ended, as its platform is told. At the three limits it stopped before the end, and what it
  * managed to do is given back.
  */
 export type WorkOutcome =

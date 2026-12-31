@@ -19,10 +19,14 @@ export function isFilePath(path: string): boolean
   return Buffer.byteLength(path) <= 700 && path.split("/").every(isName);
 }
 
-/** Everything of one person. It ends with a slash, so that nobody's begins with another one's. */
-export function personPrefix({ applicationId, tenantId }: WorkScope, personId: string): string
+/**
+ * Everything of one person with one agent: the platform names a person within an agent, so the same id with another
+ * agent may be somebody else, and an erasure is asked for one agent. It ends with a slash, so that nobody's begins with another
+ * one's.
+ */
+export function personPrefix({ agentId, platformId, tenantId }: WorkScope, personId: string): string
 {
-  return `${[applicationId, tenantId, personId].map(encodeURIComponent).join("/")}/`;
+  return `${[platformId, tenantId, agentId, personId].map(encodeURIComponent).join("/")}/`;
 }
 
 /** Where the files of a person and of each piece of work are. */

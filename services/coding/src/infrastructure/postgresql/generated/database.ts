@@ -16,7 +16,7 @@ export interface CodingCapacity {
 }
 
 export interface CodingRequest {
-  applicationId: Generated<string>;
+  agentId: Generated<string>;
   /**
    * SHA-256 of the token its computer calls with. The token itself is never kept, and this goes away when the work ends.
    */
@@ -30,6 +30,7 @@ export interface CodingRequest {
   machineSeconds: Generated<number | null>;
   outcome: string | null;
   personId: string | null;
+  platformId: Generated<string>;
   requestedAt: Generated<Timestamp>;
   /**
    * The last sign of life since it took a place. A computer that dies is counted only until here.
@@ -49,8 +50,8 @@ export interface CodingRequest {
 }
 
 export interface CodingTenantTurn {
-  applicationId: string;
   lastServedAt: Timestamp;
+  platformId: string;
   tenantId: string;
 }
 
