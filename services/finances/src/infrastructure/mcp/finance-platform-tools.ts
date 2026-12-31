@@ -1,5 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { FinanceScope } from "../../domain/repositories/finance/i-finance-repository.ts";
+import type {
+  FinanceCallScope,
+  FinanceScope,
+  FinanceTenantScope,
+} from "../../domain/repositories/finance/i-finance-repository.ts";
 import { FinanceErasure } from "../../domain/services/finance/finance-erasure.ts";
 import { PlatformFinanceOperations } from "../../domain/services/finance/platform-finance-operations.ts";
 import {
@@ -28,10 +32,18 @@ import { sized } from "./tool-result-size.ts";
  */
 export function registerPlatformFinanceTools(
   server: McpServer,
-  scope: FinanceScope,
+  caller: FinanceCallScope,
   dependencies: FinanceToolDependencies,
 ): void
 {
+  // The customer as a whole, for the one tool that erases everything it kept, whichever agent kept it.
+  const tenant: FinanceTenantScope = { platformId: caller.platformId, tenantId: caller.tenantId };
+  // Every other tool is for one agent, and a call that names none cannot say which.
+  const agentScope = (): FinanceScope =>
+  {
+    if (caller.agentId === undefined) throw new Error("The call must name the agent");
+    return { ...tenant, agentId: caller.agentId };
+  };
   const { repository, log, storage } = dependencies;
   const operations = new PlatformFinanceOperations(repository);
   const erasure = new FinanceErasure(repository, storage);
@@ -42,7 +54,7 @@ export function registerPlatformFinanceTools(
     outputSchema: CashbookOutputSchema,
   }, (input) =>
     sized(log, "save_agent_cashbook", async () => ({
-      cashbook: cashbookView(await operations.saveCashbook(scope, input.name, input.currency)),
+      cashbook: cashbookView(await operations.saveCashbook(agentScope(), input.name, input.currency)),
     })));
 
   server.registerTool("save_agent_account", {
@@ -53,7 +65,7 @@ export function registerPlatformFinanceTools(
   }, (input) =>
     sized(log, "save_agent_account", async () =>
       answered(
-        await operations.saveAccount(scope, {
+        await operations.saveAccount(agentScope(), {
           cashbookId: input.cashbookId,
           name: input.name,
           kind: input.kind,
@@ -72,7 +84,7 @@ export function registerPlatformFinanceTools(
   }, (input) =>
     sized(log, "send_transaction", async () =>
       answered(
-        await operations.send(scope, {
+        await operations.send(agentScope(), {
           externalId: input.externalId,
           cashbookId: input.cashbookId,
           date: input.date,
@@ -98,7 +110,7 @@ export function registerPlatformFinanceTools(
         log,
         "cancel_transaction",
         async () =>
-          answered(await operations.cancel(scope, input.externalId), (transaction) => ({
+          answered(await operations.cancel(agentScope(), input.externalId), (transaction) => ({
             transaction: transactionView(transaction),
           })),
       ),
@@ -112,7 +124,7 @@ export function registerPlatformFinanceTools(
   }, (input) =>
     sized(log, "refund_transaction", async () =>
       answered(
-        await operations.refund(scope, {
+        await operations.refund(agentScope(), {
           originalExternalId: input.originalExternalId,
           externalId: input.externalId,
           date: input.date,
@@ -129,7 +141,7 @@ export function registerPlatformFinanceTools(
   }, (input) =>
     sized(log, "change_sent_transaction", async () =>
       answered(
-        await operations.change(scope, input.externalId, {
+        await operations.change(agentScope(), input.externalId, {
           ...(input.date == null ? {} : { date: input.date }),
           ...(input.amount == null ? {} : { amountCents: cents(input.amount) }),
         }),
@@ -146,7 +158,7 @@ export function registerPlatformFinanceTools(
     },
     (input) =>
       sized(log, "erase_person", async () => ({
-        receiptsErased: await erasure.erasePerson(scope, input.personId),
+        receiptsErased: await erasure.erasePerson(agentScope(), input.personId),
       })),
   );
 
@@ -159,7 +171,7 @@ export function registerPlatformFinanceTools(
     },
     (input) =>
       sized(log, "erase_group", async () => ({
-        receiptsErased: await erasure.eraseGroup(scope, input.groupId),
+        receiptsErased: await erasure.eraseGroup(agentScope(), input.groupId),
       })),
   );
 
@@ -173,7 +185,7 @@ export function registerPlatformFinanceTools(
     },
     () =>
       sized(log, "erase_agent", async () => ({
-        receiptsErased: await erasure.eraseAgent(scope),
+        receiptsErased: await erasure.eraseAgent(agentScope()),
       })),
   );
 
@@ -187,7 +199,7 @@ export function registerPlatformFinanceTools(
     },
     () =>
       sized(log, "erase_tenant", async () => ({
-        receiptsErased: await erasure.eraseTenant(scope),
+        receiptsErased: await erasure.eraseTenant(tenant),
       })),
   );
 }

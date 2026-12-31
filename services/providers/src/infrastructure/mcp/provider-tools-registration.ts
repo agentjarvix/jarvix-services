@@ -10,6 +10,7 @@ import {
   eraseTenantToolDescription,
   EraseTenantToolInputSchema,
   type IProviderTools,
+  type PlatformProviderCaller,
   providerSearchToolDescription,
   ProviderSearchToolInputSchema,
   type ProviderToolCaller,
@@ -52,10 +53,18 @@ export async function answered(
  * The tools offered to a run's model, at /mcp, for the platform, agent and person the call names. The run of the call is information
  * only: no tool is offered or refused because of it.
  */
-/** Registers one set of tools on the server of a call. */
-export type ToolRegistration = (
+/** Registers the tools of the model's path on the server of a call. */
+export type ModelToolRegistration = (
   server: McpServer,
   caller: ProviderToolCaller,
+  tools: IProviderTools,
+  log: ResultLog,
+) => void;
+
+/** Registers the tools of the platform's path on the server of a call, which may be for the whole customer. */
+export type PlatformToolRegistration = (
+  server: McpServer,
+  caller: PlatformProviderCaller,
   tools: IProviderTools,
   log: ResultLog,
 ) => void;
@@ -86,11 +95,18 @@ export function registerModelProviderTools(
  */
 export function registerPlatformProviderTools(
   server: McpServer,
-  caller: ProviderToolCaller,
+  caller: PlatformProviderCaller,
   tools: IProviderTools,
   log: ResultLog,
 ): void
 {
+  // Every tool but the one that erases the customer is for one agent, and a call that names none cannot say which.
+  const agentCaller = (): ProviderToolCaller =>
+  {
+    const { agentId, ...rest } = caller;
+    if (agentId === undefined) throw new ProviderToolRefusal("The call must name the agent");
+    return { ...rest, agentId };
+  };
   server.registerTool(
     "record_channel_verification",
     {
@@ -99,7 +115,7 @@ export function registerPlatformProviderTools(
     },
     (input) =>
       answered(log, "record_channel_verification", async () => ({
-        ...await tools.recordChannelVerification(caller, input),
+        ...await tools.recordChannelVerification(agentCaller(), input),
       })),
   );
   server.registerTool(
@@ -107,7 +123,7 @@ export function registerPlatformProviderTools(
     { description: recordWorkContactsToolDescription, inputSchema: RecordWorkContactsToolInputSchema },
     (input) =>
       answered(log, "record_work_contacts", async () => ({
-        ...await tools.recordWorkContacts(caller, input),
+        ...await tools.recordWorkContacts(agentCaller(), input),
       })),
   );
   server.registerTool(
@@ -118,23 +134,25 @@ export function registerPlatformProviderTools(
     },
     (input) =>
       answered(log, "resolve_contact_reference", async () => ({
-        ...await tools.resolveContactReference(caller, input),
+        ...await tools.resolveContactReference(agentCaller(), input),
       })),
   );
   server.registerTool(
     "erase_person",
     { description: erasePersonToolDescription, inputSchema: ErasePersonToolInputSchema },
-    (input) => answered(log, "erase_person", async () => ({ ...await tools.erasePerson(caller, input) })),
+    (input) =>
+      answered(log, "erase_person", async () => ({ ...await tools.erasePerson(agentCaller(), input) })),
   );
   server.registerTool(
     "erase_group",
     { description: eraseGroupToolDescription, inputSchema: EraseGroupToolInputSchema },
-    (input) => answered(log, "erase_group", async () => ({ ...await tools.eraseGroup(caller, input) })),
+    (input) =>
+      answered(log, "erase_group", async () => ({ ...await tools.eraseGroup(agentCaller(), input) })),
   );
   server.registerTool(
     "erase_agent",
     { description: eraseAgentToolDescription, inputSchema: EraseAgentToolInputSchema },
-    () => answered(log, "erase_agent", async () => ({ ...await tools.eraseAgent(caller) })),
+    () => answered(log, "erase_agent", async () => ({ ...await tools.eraseAgent(agentCaller()) })),
   );
   server.registerTool(
     "erase_tenant",

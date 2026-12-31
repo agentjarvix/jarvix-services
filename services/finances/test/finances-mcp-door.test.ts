@@ -147,6 +147,31 @@ it("refuses any other path, a missing or refused access, a foreign platform and 
   expect(await status("/mcp", { ...app, "x-jarvix-tenant": "t-1" })).toBe(400);
 });
 
+it("takes a call for the whole customer, with no agent, only on the platform's path and only to erase the customer", async () =>
+{
+  const whole = { "x-jarvix-platform": "app-a", "x-jarvix-tenant": "customer-1" };
+  const app = { authorization: "Bearer access-of-app-a" };
+  // The model's path needs the agent, and a call that names no customer is refused on both.
+  expect(await status("/mcp", { ...app, ...whole })).toBe(400);
+  expect(await status("/mcp/platform", { ...app, "x-jarvix-platform": "app-a" })).toBe(400);
+  expect(await status("/mcp/platform", { ...app, ...whole })).toBe(200);
+  const client = await connect(harness, { access: "access-of-app-a", headers: whole }, "PLATFORM");
+  try
+  {
+    expect((await client.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
+    // Every other platform tool is for one agent, and a call that names none cannot say which.
+    expect((await client.callTool({ name: "erase_agent", arguments: {} })).isError).toBe(true);
+    expect(
+      (await client.callTool({ name: "save_agent_cashbook", arguments: { name: "Caixa", currency: "BRL" } }))
+        .isError,
+    ).toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+});
+
 it("answers 503 when the provider's keys are unreadable", async () =>
 {
   const verify: AccessVerifier = (access) =>

@@ -1,8 +1,14 @@
-import type { ServiceCaller } from "@agentjarvix/sdk/access";
+import type { PlatformCaller, ServiceCaller } from "@agentjarvix/sdk/access";
 import { type CashbookAudience, cashbookAudience } from "../../domain/services/finance/cashbook-audience.ts";
 
 /** A caller that names its customer: the service keeps everything by platform, customer and agent, so a call without one is refused. */
 export interface CustomerServiceCaller extends ServiceCaller
+{
+  readonly tenantId: string;
+}
+
+/** As `CustomerServiceCaller`, for the platform's own path, where the agent may be missing: the call is for the whole customer. */
+export interface PlatformCustomerCaller extends PlatformCaller
 {
   readonly tenantId: string;
 }

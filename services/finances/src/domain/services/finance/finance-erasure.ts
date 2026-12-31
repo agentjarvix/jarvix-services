@@ -1,4 +1,8 @@
-import type { FinanceScope, IFinanceRepository } from "../../repositories/finance/i-finance-repository.ts";
+import type {
+  FinanceScope,
+  FinanceTenantScope,
+  IFinanceRepository,
+} from "../../repositories/finance/i-finance-repository.ts";
 import type { IReceiptStorage } from "../../repositories/finance/i-receipt-storage.ts";
 
 /**
@@ -41,7 +45,7 @@ export class FinanceErasure
    * Erases everything the customer of the scope kept, whichever agent kept it: the last agent's step, which leaves
    * nothing behind when an agent was erased before this service could be told. Erasing again changes nothing.
    */
-  async eraseTenant(scope: FinanceScope): Promise<number>
+  async eraseTenant(scope: FinanceTenantScope): Promise<number>
   {
     const keys = await this.repository.receiptKeysOfTenant(scope);
     await this.storage.delete(keys);

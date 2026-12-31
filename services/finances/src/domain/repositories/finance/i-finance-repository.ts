@@ -9,11 +9,21 @@ import type {
 } from "../../entities/finance/finance-transaction.ts";
 
 /** The platform, the customer and the agent together; an agent's id is unique only within its customer, so nothing is ever read or written by the agent alone. */
-export interface FinanceScope
+export interface FinanceTenantScope
 {
   readonly platformId: string;
   readonly tenantId: string;
+}
+
+export interface FinanceScope extends FinanceTenantScope
+{
   readonly agentId: string;
+}
+
+/** A call that is for one agent, or, with no agent, for the customer as a whole. */
+export interface FinanceCallScope extends FinanceTenantScope
+{
+  readonly agentId?: string;
 }
 
 /** The owners whose cashbooks a call may open. */
@@ -179,7 +189,7 @@ export interface IFinanceRepository
   /** Erases the agent: its cashbooks leave with the accounts, transactions and receipts in them. */
   eraseAgent(scope: FinanceScope): Promise<void>;
   /** The keys of the receipt files of every agent of the customer of the scope. */
-  receiptKeysOfTenant(scope: FinanceScope): Promise<readonly string[]>;
+  receiptKeysOfTenant(scope: FinanceTenantScope): Promise<readonly string[]>;
   /** Erases the customer: the cashbooks of every one of its agents leave, with everything in them. */
-  eraseTenant(scope: FinanceScope): Promise<void>;
+  eraseTenant(scope: FinanceTenantScope): Promise<void>;
 }

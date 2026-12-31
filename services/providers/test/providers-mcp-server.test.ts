@@ -14,6 +14,7 @@ import type {
   IProviderHistoryRepository,
   ProviderCaseOwner,
   ProviderHistoryScope,
+  ProviderTenantScope,
 } from "../src/domain/repositories/provider/i-provider-history-repository.ts";
 import type { ProviderSearchLocation } from "../src/domain/repositories/provider/provider-operations.ts";
 import { providersMcpHttpServer } from "../src/infrastructure/mcp/providers-mcp-server.ts";
@@ -77,7 +78,7 @@ const historyReads: HistoryRead[] = [];
 interface ErasedRecord
 {
   readonly kind: "PERSON" | "GROUP" | "AGENT" | "CUSTOMER";
-  readonly scope: ProviderHistoryScope;
+  readonly scope: ProviderTenantScope;
   readonly id: string | null;
 }
 
@@ -613,12 +614,17 @@ it("erases a person's and a group's history for the agent the platform call name
   }
 });
 
-it("erases a customer for the platform and customer the platform call names, repeats with no change, takes no input, and offers no model the tool", async () =>
+it("erases a customer for the platform and customer the platform call names, with or without an agent, repeats with no change, takes no input, and offers no model the tool", async () =>
 {
   erased.length = 0;
+  const { "x-jarvix-agent": _agent, ...whole } = direct;
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
     new StreamableHTTPClientTransport(platformUrl, { requestInit: { headers: direct } }),
+  );
+  const forTheWhole = new Client({ name: "test", version: "0.0.0" });
+  await forTheWhole.connect(
+    new StreamableHTTPClientTransport(platformUrl, { requestInit: { headers: whole } }),
   );
   try
   {
@@ -626,13 +632,29 @@ it("erases a customer for the platform and customer the platform call names, rep
     expect((await client.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
     expect((await client.callTool({ name: "erase_tenant", arguments: { tenantId: "customer-b" } })).isError)
       .toBe(true);
+    // A call for the whole customer names no agent, and it erases the customer all the same.
+    expect((await forTheWhole.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
+    // Every other platform tool is for one agent, and a call that names none cannot say which.
+    expect((await forTheWhole.callTool({ name: "erase_agent", arguments: {} })).isError).toBe(true);
+    expect((await forTheWhole.callTool({ name: "erase_person", arguments: { personId } })).isError).toBe(
+      true,
+    );
   }
   finally
   {
     await client.close();
+    await forTheWhole.close();
   }
-  const scope = { platformId: "app-1", tenantId: "customer-a", agentId: "agent-a" };
-  expect(erased).toEqual([{ kind: "CUSTOMER", scope, id: null }, { kind: "CUSTOMER", scope, id: null }]);
+  const scope = { platformId: "app-1", tenantId: "customer-a" };
+  expect(erased).toEqual([
+    { kind: "CUSTOMER", scope, id: null },
+    { kind: "CUSTOMER", scope, id: null },
+    { kind: "CUSTOMER", scope, id: null },
+  ]);
+  // The model's path needs its agent, and a platform call that names no customer is refused on both.
+  const { "x-jarvix-tenant": _customer, ...noCustomer } = whole;
+  expect(await statusOf(url, whole)).toBe(400);
+  expect(await statusOf(platformUrl, noCustomer)).toBe(400);
   const model = new Client({ name: "test", version: "0.0.0" });
   await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
   try
@@ -646,6 +668,26 @@ it("erases a customer for the platform and customer the platform call names, rep
     await model.close();
   }
 });
+
+async function statusOf(at: URL, headers: Record<string, string>): Promise<number>
+{
+  const response = await fetch(at, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } },
+    }),
+  });
+  await response.arrayBuffer();
+  return response.status;
+}
 
 it("erases an agent for the platform and agent the platform call names, repeats with no change, takes no input, and offers no model the tool", async () =>
 {

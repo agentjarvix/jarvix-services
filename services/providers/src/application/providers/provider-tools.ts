@@ -18,6 +18,7 @@ import {
   type ProviderHistoryErased,
   type ProviderPreferenceRecorded,
   type ProviderSearchToolInput,
+  type ProviderTenantCaller,
   type ProviderToolCaller,
   ProviderToolRefusal,
   type RecordChannelVerificationToolInput,
@@ -232,13 +233,9 @@ export class ProviderTools implements IProviderTools
     return { erased: true };
   }
 
-  async eraseTenant(caller: ProviderToolCaller): Promise<ProviderHistoryErased>
+  async eraseTenant(caller: ProviderTenantCaller): Promise<ProviderHistoryErased>
   {
-    await this.history.eraseTenant({
-      platformId: caller.platformId,
-      tenantId: caller.tenantId,
-      agentId: caller.agentId,
-    });
+    await this.history.eraseTenant({ platformId: caller.platformId, tenantId: caller.tenantId });
     return { erased: true };
   }
 

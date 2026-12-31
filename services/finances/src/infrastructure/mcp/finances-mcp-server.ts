@@ -4,6 +4,8 @@ import {
   type AccessVerifier,
   CallerHeaderInvalid,
   CallerRefused,
+  type PlatformCaller,
+  readPlatformCaller,
   readServiceCaller,
 } from "@agentjarvix/sdk/access";
 import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
@@ -15,7 +17,11 @@ import type { ISpreadsheetWriter } from "../../domain/repositories/finance/i-spr
 import { registerFinanceFileTools } from "./finance-file-tools.ts";
 import { registerPlatformFinanceTools } from "./finance-platform-tools.ts";
 import { registerFinanceTools } from "./finance-tools.ts";
-import { type CustomerServiceCaller, financesAudience } from "./finances-audience.ts";
+import {
+  type CustomerServiceCaller,
+  financesAudience,
+  type PlatformCustomerCaller,
+} from "./finances-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
@@ -44,12 +50,26 @@ const surfaces: Readonly<Record<string, FinancesSurface>> = {
   "/mcp/platform": "PLATFORM",
 };
 
+/**
+ * One call on one path: the model's names its agent, and the platform's may leave the agent out, which says that the call
+ * is for the whole customer.
+ */
+export type FinancesCall = ModelFinancesCall | PlatformFinancesCall;
+
+interface ModelFinancesCall
+{
+  readonly surface: "MODEL";
+  readonly caller: CustomerServiceCaller;
+}
+
+interface PlatformFinancesCall
+{
+  readonly surface: "PLATFORM";
+  readonly caller: PlatformCustomerCaller;
+}
+
 /** The tools offered to one call on one path, for the cashbooks the caller opens. */
-export function createFinancesMcpServer(
-  caller: CustomerServiceCaller,
-  dependencies: FinancesMcpDependencies,
-  surface: FinancesSurface,
-): McpServer
+export function createFinancesMcpServer(call: FinancesCall, dependencies: FinancesMcpDependencies): McpServer
 {
   const server = new McpServer({ name: "finances", version: "0.1.0" });
   const tools = {
@@ -60,16 +80,17 @@ export function createFinancesMcpServer(
     log: dependencies.log,
     exportLimitBytes: dependencies.fileLimitBytes,
   };
-  if (surface === "PLATFORM")
+  if (call.surface === "PLATFORM")
   {
+    const { caller } = call;
     registerPlatformFinanceTools(server, {
       platformId: caller.platformId,
       tenantId: caller.tenantId,
-      agentId: caller.agentId,
+      ...(caller.agentId === undefined ? {} : { agentId: caller.agentId }),
     }, tools);
     return server;
   }
-  const audience = financesAudience(caller);
+  const audience = financesAudience(call.caller);
   registerFinanceTools(server, audience, tools);
   registerFinanceFileTools(server, audience, tools);
   return server;
@@ -93,19 +114,29 @@ function bearer(request: IncomingMessage): string | undefined
 async function callerOf(
   request: IncomingMessage,
   dependencies: FinancesMcpDependencies,
-): Promise<CustomerServiceCaller | number>
+  surface: FinancesSurface,
+): Promise<FinancesCall | number>
 {
   const access = bearer(request);
   if (access === undefined) return 401;
   try
   {
     const platformId = await dependencies.verify(access);
-    const caller = readServiceCaller(
-      { get: (name) => header(request, name.toLowerCase()) ?? null },
-      { platformId, trusted: dependencies.trustedClients.has(platformId) },
-    );
-    // The cashbooks are kept by platform, customer and agent: a call that does not name its customer is refused.
-    return caller.tenantId === undefined ? 400 : { ...caller, tenantId: caller.tenantId };
+    const headers = { get: (name: string) => header(request, name.toLowerCase()) ?? null };
+    const verified = { platformId, trusted: dependencies.trustedClients.has(platformId) };
+    // The cashbooks are kept by platform, customer and agent: a call that does not name its customer is refused. Only the
+    // platform's own path takes a call for the whole customer, with no agent: the model's path needs one.
+    if (surface === "PLATFORM")
+    {
+      const caller: PlatformCaller = readPlatformCaller(headers, verified);
+      return caller.tenantId === undefined
+        ? 400
+        : { surface, caller: { ...caller, tenantId: caller.tenantId } };
+    }
+    const caller = readServiceCaller(headers, verified);
+    return caller.tenantId === undefined
+      ? 400
+      : { surface, caller: { ...caller, tenantId: caller.tenantId } };
   }
   catch (error)
   {
@@ -124,17 +155,17 @@ async function answer(
   surface: FinancesSurface,
 ): Promise<void>
 {
-  const caller = await callerOf(request, dependencies);
-  if (typeof caller === "number")
+  const call = await callerOf(request, dependencies, surface);
+  if (typeof call === "number")
   {
-    response.writeHead(caller).end();
+    response.writeHead(call).end();
     return;
   }
   // Stateless: one server for each call, so nothing from one person reaches another's call. It serves a client of
   // 2026-07-28 and one of 2025-11-25 at the same address. A file travels as base64, a third larger than itself: the
   // adapter and the handler each refuse more than 4 MiB unless they are told.
   const maxRequestBodySize = 2 * dependencies.fileLimitBytes;
-  const handler = createMcpHandler(() => createFinancesMcpServer(caller, dependencies, surface), {
+  const handler = createMcpHandler(() => createFinancesMcpServer(call, dependencies), {
     maxRequestBodySize,
   });
   response.on("close", () => void handler.close());

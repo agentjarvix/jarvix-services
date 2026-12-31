@@ -14,6 +14,7 @@ import type {
   ChangeDecision,
   ChangeSaved,
   FinanceScope,
+  FinanceTenantScope,
   IFinanceRepository,
   Period,
   PlatformTransactionSaved,
@@ -619,12 +620,12 @@ export class PostgreSqlFinances implements IFinanceRepository
     );
   }
 
-  receiptKeysOfTenant(scope: FinanceScope): Promise<readonly string[]>
+  receiptKeysOfTenant(scope: FinanceTenantScope): Promise<readonly string[]>
   {
     return this.keys(scope, sql`SELECT finance_tenant_receipt_keys() AS keys`);
   }
 
-  async eraseTenant(scope: FinanceScope): Promise<void>
+  async eraseTenant(scope: FinanceTenantScope): Promise<void>
   {
     await inScope(
       this.database,
@@ -633,7 +634,7 @@ export class PostgreSqlFinances implements IFinanceRepository
     );
   }
 
-  private keys(scope: FinanceScope, query: RawBuilder<ErasedRow>): Promise<readonly string[]>
+  private keys(scope: FinanceTenantScope, query: RawBuilder<ErasedRow>): Promise<readonly string[]>
   {
     return inScope(this.database, scope, async (transaction) =>
     {

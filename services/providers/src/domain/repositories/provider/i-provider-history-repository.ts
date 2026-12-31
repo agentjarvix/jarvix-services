@@ -7,11 +7,21 @@ import type {
 } from "./provider-operations.ts";
 
 /** Whom every call acts for: the platform that asked, the customer and the agent it names, by the platform's own ids. An agent's id is unique only within its customer. */
-export interface ProviderHistoryScope
+export interface ProviderTenantScope
 {
   readonly platformId: string;
   readonly tenantId: string;
+}
+
+export interface ProviderHistoryScope extends ProviderTenantScope
+{
   readonly agentId: string;
+}
+
+/** A call that is for one agent, or, with no agent, for the customer as a whole. */
+export interface ProviderCallScope extends ProviderTenantScope
+{
+  readonly agentId?: string;
 }
 
 /** The owner of a Case: one person or one group, by the platform's own id. */
@@ -84,5 +94,5 @@ export interface IProviderHistoryRepository
    * customer of the scope. It reaches the agents that the scope does not name, which is what the last agent's step needs.
    * Asking again changes nothing.
    */
-  eraseTenant(scope: ProviderHistoryScope): Promise<void>;
+  eraseTenant(scope: ProviderTenantScope): Promise<void>;
 }

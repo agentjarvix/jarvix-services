@@ -498,18 +498,20 @@ it("erases a customer: every agent's cashbooks go with their receipts, another c
     currency: "BRL",
   });
   // The keys come from every agent of the customer and from no other customer.
-  expect(await finances.receiptKeysOfTenant(customersOther)).toEqual(["app/t/tenant/1"]);
+  const wholeCustomer = { platformId: customer.platformId, tenantId: customer.tenantId };
+  expect(await finances.receiptKeysOfTenant(wholeCustomer)).toEqual(["app/t/tenant/1"]);
   expect(await finances.receiptKeysOfTenant(neighbour)).toEqual([]);
-  // Asked as one agent, it still reaches the other agent's rows: that is what the last agent's step needs.
-  await finances.eraseTenant(customersOther);
+  // Asked for the whole customer, with no agent, it reaches every agent's rows: that is what the last agent's step needs.
+  await finances.eraseTenant(wholeCustomer);
   expect(await finances.getCashbook(customer, first.cashbook.id)).toBeNull();
   expect(await finances.getTransaction(customer, spent.id)).toBeNull();
   expect(await finances.getCashbook(customersOther, second.id)).toBeNull();
   expect((await finances.getCashbook(neighbour, theirs.id))?.id).toBe(theirs.id);
   expect(await finances.receiptKeysOfTenant(customer)).toEqual([]);
+  // Asked as one agent, it reaches the same: the agent is not what the function looks at.
   await finances.eraseTenant(customersOther);
   expect((await finances.getCashbook(neighbour, theirs.id))?.id).toBe(theirs.id);
-  // A call that names no customer reaches nothing.
+  // A customer that holds nothing is reached and nothing of another customer changes.
   await finances.eraseTenant({ ...neighbour, tenantId: "no-such-customer" });
   expect((await finances.getCashbook(neighbour, theirs.id))?.id).toBe(theirs.id);
 });

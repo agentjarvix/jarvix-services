@@ -13,6 +13,7 @@ import type {
   ChangeDecision,
   ChangeSaved,
   FinanceScope,
+  FinanceTenantScope,
   IFinanceRepository,
   Period,
   PlatformTransactionSaved,
@@ -48,7 +49,7 @@ export class InMemoryFinances implements IFinanceRepository
   private readonly agents = new Map<string, Agent>();
 
   /** Every agent the store holds under the platform and the customer of the scope. */
-  private agentsOfTenant(scope: FinanceScope): readonly Agent[]
+  private agentsOfTenant(scope: FinanceTenantScope): readonly Agent[]
   {
     return [...this.agents.values()].filter((agent) =>
       agent.platformId === scope.platformId && agent.tenantId === scope.tenantId
@@ -384,12 +385,12 @@ export class InMemoryFinances implements IFinanceRepository
     return Promise.resolve();
   }
 
-  receiptKeysOfTenant(scope: FinanceScope): Promise<readonly string[]>
+  receiptKeysOfTenant(scope: FinanceTenantScope): Promise<readonly string[]>
   {
     return Promise.resolve(this.agentsOfTenant(scope).flatMap((agent) => this.keysOf(agent, () => true)));
   }
 
-  eraseTenant(scope: FinanceScope): Promise<void>
+  eraseTenant(scope: FinanceTenantScope): Promise<void>
   {
     for (const agent of this.agentsOfTenant(scope)) this.removeCashbooks(agent, () => true);
     return Promise.resolve();

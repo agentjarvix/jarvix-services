@@ -1,10 +1,12 @@
 import type pg from "pg";
 import type {
   IProviderHistoryRepository,
+  ProviderCallScope,
   ProviderCaseOwner,
   ProviderHistoryEntry,
   ProviderHistoryRead,
   ProviderHistoryScope,
+  ProviderTenantScope,
 } from "../../../domain/repositories/provider/i-provider-history-repository.ts";
 import type {
   ProviderAnonymousCaseHistory,
@@ -46,7 +48,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
 
   /** Runs the operation in one transaction that acts for the platform and the agent, and for nobody afterwards. */
   private async inScope<Result>(
-    scope: ProviderHistoryScope,
+    scope: ProviderCallScope,
     operation: (client: pg.PoolClient) => Promise<Result>,
   ): Promise<Result>
   {
@@ -59,7 +61,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
         [
           scope.platformId,
           scope.tenantId,
-          scope.agentId,
+          scope.agentId ?? "",
         ],
       );
       const result = await operation(client);
@@ -270,7 +272,7 @@ export class PostgreSqlProviderHistory implements IProviderHistoryRepository
     });
   }
 
-  async eraseTenant(scope: ProviderHistoryScope): Promise<void>
+  async eraseTenant(scope: ProviderTenantScope): Promise<void>
   {
     // The function runs with the rights of the table owner, so it reaches every agent of the customer that the call's own
     // settings name, and nothing when either the platform or the customer is missing.

@@ -2,6 +2,13 @@ import { z } from "zod";
 import { ProviderSearchCriteriaSchema } from "../../domain/repositories/provider/provider-operations.ts";
 import type { ProviderSearchModelOutput } from "./provider-search.ts";
 
+/** For whom the platform erases a customer as a whole: the platform and the customer, whichever agent kept what is erased. */
+export interface ProviderTenantCaller
+{
+  readonly platformId: string;
+  readonly tenantId: string;
+}
+
 /** For whom a call is made, in the platform's own ids: the service keys everything by platform, customer and agent. */
 export interface ProviderToolCaller
 {
@@ -18,6 +25,12 @@ export interface ProviderToolCaller
   readonly messageId?: string;
   /** True when the access that made the call belongs to a trusted platform, as the Runtime is; absent is not trusted. */
   readonly trusted?: boolean;
+}
+
+/** As `ProviderToolCaller`, for the platform's own path, where the agent may be missing: the call is for the whole customer. */
+export interface PlatformProviderCaller extends Omit<ProviderToolCaller, "agentId">
+{
+  readonly agentId?: string;
 }
 
 const criteria = ProviderSearchCriteriaSchema.shape;
@@ -233,7 +246,7 @@ export interface IProviderTools
   erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>;
   eraseGroup(caller: ProviderToolCaller, input: EraseGroupToolInput): Promise<ProviderHistoryErased>;
   eraseAgent(caller: ProviderToolCaller): Promise<ProviderHistoryErased>;
-  eraseTenant(caller: ProviderToolCaller): Promise<ProviderHistoryErased>;
+  eraseTenant(caller: ProviderTenantCaller): Promise<ProviderHistoryErased>;
 }
 
 /** A call that cannot be answered as asked; the message says what to give, for the model to read. */

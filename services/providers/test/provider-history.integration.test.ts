@@ -509,8 +509,8 @@ describe("Provider history", () =>
       await history.setPreference(scope, team, other, "AVOID");
       await addNeighborsOffer(scope, "work-1");
     }
-    // Asked as one agent, it still reaches the other agent's rows: that is what the last agent's step needs.
-    await history.eraseTenant(second);
+    // Asked for the whole customer, with no agent, it reaches every agent's rows: that is what the last agent's step needs.
+    await history.eraseTenant({ platformId: first.platformId, tenantId: first.tenantId });
     for (const gone of [first, second])
     {
       expect((await history.read(gone, ana, null, "case-c")).contributions.size).toBe(0);
@@ -526,6 +526,7 @@ describe("Provider history", () =>
       avoidedProviderIds: [other],
     });
     expect(await neighborsOffersOf(neighbour)).toBe(1);
+    // Asked as one agent, it reaches the same: the agent is not what the function looks at.
     await history.eraseTenant(first);
     expect(await neighborsOffersOf(neighbour)).toBe(1);
     // A call that names no customer reaches nothing.
