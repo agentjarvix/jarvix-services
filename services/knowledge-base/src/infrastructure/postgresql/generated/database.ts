@@ -12,11 +12,11 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface AnswerUse {
-  platformId: Generated<string>;
   createdAt: Generated<Timestamp>;
   documentId: string;
   id: Generated<string>;
   path: string;
+  platformId: Generated<string>;
   tenantId: Generated<string>;
   turnRef: string;
   versionId: string;
@@ -24,9 +24,9 @@ export interface AnswerUse {
 
 export interface Document {
   address: string;
-  platformId: Generated<string>;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
+  platformId: Generated<string>;
   removedAt: Timestamp | null;
   sourceId: string;
   tenantId: Generated<string>;
@@ -34,15 +34,14 @@ export interface Document {
 }
 
 export interface DocumentOriginal {
-  platformId: Generated<string>;
   content: Buffer;
   contentType: string;
+  platformId: Generated<string>;
   tenantId: Generated<string>;
   versionId: string;
 }
 
 export interface DocumentVersion {
-  platformId: Generated<string>;
   closedAt: Timestamp | null;
   confirmedAt: Generated<Timestamp | null>;
   confirmedBy: string | null;
@@ -51,13 +50,13 @@ export interface DocumentVersion {
   guidanceDigest: string | null;
   id: Generated<string>;
   number: number;
+  platformId: Generated<string>;
   scanned: Generated<boolean>;
   tenantId: Generated<string>;
   textHash: string;
 }
 
 export interface Passage {
-  platformId: Generated<string>;
   documentId: string;
   heading: string | null;
   id: Generated<string>;
@@ -66,6 +65,7 @@ export interface Passage {
   page: number | null;
   parentPath: string | null;
   path: string;
+  platformId: Generated<string>;
   scanned: Generated<boolean>;
   tenantId: Generated<string>;
   text: string;
@@ -76,7 +76,6 @@ export interface Passage {
 export interface Source {
   address: string;
   agentIds: string[] | null;
-  platformId: Generated<string>;
   checkIntervalSeconds: Generated<number>;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
@@ -86,6 +85,7 @@ export interface Source {
   lastError: string | null;
   needsBrowser: Generated<boolean>;
   nextCheckAt: Generated<Timestamp | null>;
+  platformId: Generated<string>;
   removedAt: Timestamp | null;
   replacesKey: string | null;
   replacesVersion: number | null;
@@ -96,9 +96,9 @@ export interface Source {
 
 export interface SourceProblem {
   address: string;
-  platformId: Generated<string>;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
+  platformId: Generated<string>;
   reason: string;
   resolvedAt: Timestamp | null;
   sourceId: string;
@@ -106,7 +106,6 @@ export interface SourceProblem {
 }
 
 export interface UnansweredQuestion {
-  platformId: Generated<string>;
   askedById: string | null;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
@@ -116,6 +115,7 @@ export interface UnansweredQuestion {
   passageFirstVersion: number | null;
   passageSecondKey: string | null;
   passageSecondVersion: number | null;
+  platformId: Generated<string>;
   question: string;
   sourceHint: string | null;
   tenantId: Generated<string>;

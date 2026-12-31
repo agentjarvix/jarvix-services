@@ -11,10 +11,6 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
 
 export type Int8 = ColumnType<string, bigint | number | string, bigint | number | string>;
 
-export type PipelineControlState = "DISABLED" | "DRAINING" | "ENABLED";
-
-export type PipelineMode = "BACKFILL" | "LIVE" | "RECONCILE";
-
 export type Json = JsonValue;
 
 export type JsonArray = JsonValue[];
@@ -27,7 +23,25 @@ export type JsonPrimitive = boolean | number | string | null;
 
 export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
+export type PipelineControlState = "DISABLED" | "DRAINING" | "ENABLED";
+
+export type PipelineMode = "BACKFILL" | "LIVE" | "RECONCILE";
+
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
+
+export interface GooglePlacesQuotaReservation {
+  id: Generated<Int8>;
+  monthStart: Timestamp;
+}
+
+export interface NeighborsOffer {
+  agentId: Generated<string>;
+  messageId: string | null;
+  offeredAt: Generated<Timestamp>;
+  platformId: Generated<string>;
+  tenantId: Generated<string>;
+  workReference: string;
+}
 
 export interface OvertureLoadProfile {
   catalogUrl: string;
@@ -76,16 +90,55 @@ export interface PipelineState {
   state: Generated<PipelineControlState>;
 }
 
+export interface ProviderHistory {
+  agentId: Generated<string>;
+  caseReference: string;
+  contactFirstReplyMinutes: number | null;
+  contactOutcome: string | null;
+  contactReplied: boolean | null;
+  groupId: string | null;
+  id: Generated<string>;
+  personId: string | null;
+  platformId: Generated<string>;
+  providerId: string;
+  result: string | null;
+  selected: Generated<boolean>;
+  tenantId: Generated<string>;
+  updatedAt: Generated<Timestamp>;
+}
+
 export interface ProviderKey {
   key: string;
   providerId: string;
 }
 
+export interface ProviderPreference {
+  agentId: Generated<string>;
+  ownerId: string;
+  ownerKind: string;
+  platformId: Generated<string>;
+  preference: string;
+  providerId: string;
+  tenantId: Generated<string>;
+  updatedAt: Generated<Timestamp>;
+}
+
+export interface TavilyQuota {
+  monthStart: Timestamp;
+  providerExhausted: Generated<boolean>;
+  reservations: number;
+}
+
 export interface DB {
-  "overtureLoadProfile": OvertureLoadProfile;
-  "overtureScanProgress": OvertureScanProgress;
-  "pipelineCompletion": PipelineCompletion;
-  "pipelineConfiguration": PipelineConfiguration;
-  "pipelineState": PipelineState;
+  googlePlacesQuotaReservation: GooglePlacesQuotaReservation;
+  neighborsOffer: NeighborsOffer;
+  overtureLoadProfile: OvertureLoadProfile;
+  overtureScanProgress: OvertureScanProgress;
+  pipelineCompletion: PipelineCompletion;
+  pipelineConfiguration: PipelineConfiguration;
+  pipelineState: PipelineState;
+  providerHistory: ProviderHistory;
   providerKey: ProviderKey;
+  providerPreference: ProviderPreference;
+  tavilyQuota: TavilyQuota;
 }

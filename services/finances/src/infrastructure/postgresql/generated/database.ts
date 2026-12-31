@@ -14,20 +14,20 @@ export type Int8 = ColumnType<string, bigint | number | string, bigint | number 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface Cashbook {
-  platformId: Generated<string>;
+  agentId: Generated<string>;
   createdAt: Generated<Timestamp>;
   currency: string;
   id: Generated<string>;
   name: string;
   ownerId: string | null;
   ownerKind: string;
+  platformId: Generated<string>;
   summaryOfferedAt: Timestamp | null;
-  agentId: Generated<string>;
   tenantId: Generated<string>;
 }
 
 export interface FinanceAccount {
-  platformId: Generated<string>;
+  agentId: Generated<string>;
   archivedAt: Timestamp | null;
   cardClosingDay: number | null;
   cardDueDay: number | null;
@@ -37,29 +37,29 @@ export interface FinanceAccount {
   kind: string;
   name: string;
   parentAccountId: string | null;
-  agentId: Generated<string>;
+  platformId: Generated<string>;
   tenantId: Generated<string>;
 }
 
 export interface FinanceReceipt {
-  platformId: Generated<string>;
+  agentId: Generated<string>;
   contentType: string;
   createdAt: Generated<Timestamp>;
   fileName: string;
   id: Generated<string>;
+  platformId: Generated<string>;
   readAmountCents: Int8 | null;
   readDate: Timestamp | null;
   readMerchant: string | null;
   sizeBytes: Int8;
   storageKey: string;
-  agentId: Generated<string>;
   tenantId: Generated<string>;
   transactionId: string;
 }
 
 export interface FinanceTransaction {
+  agentId: Generated<string>;
   amountCents: Int8;
-  platformId: Generated<string>;
   billDueDate: Timestamp | null;
   cashbookId: string;
   createdAt: Generated<Timestamp>;
@@ -69,11 +69,11 @@ export interface FinanceTransaction {
   fromAccountId: string | null;
   id: Generated<string>;
   origin: Generated<string>;
+  platformId: Generated<string>;
   refundOfId: string | null;
   reminderId: string | null;
   status: string;
   tags: Generated<string[]>;
-  agentId: Generated<string>;
   tenantId: Generated<string>;
   toAccountId: string | null;
   transactionDate: Timestamp;

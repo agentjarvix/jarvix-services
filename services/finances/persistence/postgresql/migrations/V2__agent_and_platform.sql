@@ -240,3 +240,7 @@ BEGIN
   END IF;
 END
 $s2_customer$;
+
+-- The helper exists only in this session. It is dropped so that this file can run again in the same session, as it does
+-- after its way back.
+DROP FUNCTION pg_temp.s2_rewrite(text);
