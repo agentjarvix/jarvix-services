@@ -11,7 +11,7 @@ import {
 import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { IKnowledgeRepository } from "../../domain/repositories/i-knowledge-repository.ts";
+import type { Asker, IKnowledgeRepository } from "../../domain/repositories/i-knowledge-repository.ts";
 import { registerKnowledgeManagementTools } from "./knowledge-management-tools.ts";
 import { registerDocumentReadingTools, registerKnowledgeTools } from "./knowledge-tools.ts";
 import type { ResultLog } from "./tool-result-size.ts";
@@ -53,7 +53,12 @@ const originalPath = /^\/originals\/([^/]+)$/u;
 export interface CustomerCaller extends PlatformCaller
 {
   readonly tenantId: string;
+  /** Who reads the reply. Only a trusted client can say it is the team; any other call, and one that says nothing, is a customer's. */
+  readonly asker: Asker;
 }
+
+/** The header with which the Runtime says that everyone who reads the reply is on the team. Any other value, or none, is a customer. */
+const askerHeader = "x-jarvix-asker";
 
 /** The tools offered to one call on one path, for the platform and the tenant the caller names. */
 export function createKnowledgeMcpServer(
@@ -77,7 +82,7 @@ export function createKnowledgeMcpServer(
     // The model's path reads its caller with the agent required, so a call with no agent never gets here: if one did,
     // it would see every source, and that is refused instead.
     if (caller.agentId === undefined) throw new Error("The model's path needs the agent");
-    registerKnowledgeTools(server, { ...owner, agentId: caller.agentId }, dependencies);
+    registerKnowledgeTools(server, { ...owner, agentId: caller.agentId, asker: caller.asker }, dependencies);
   }
   return server;
 }
@@ -115,7 +120,9 @@ async function callerOf(
       ? readPlatformCaller(headers, verified)
       : readServiceCaller(headers, verified);
     // A call of the earlier kind names no customer. The knowledge is the customer's, so it is refused, not served as the agent's.
-    return caller.tenantId === undefined ? 400 : { ...caller, tenantId: caller.tenantId };
+    if (caller.tenantId === undefined) return 400;
+    const asker = verified.trusted && header(request, askerHeader) === "TEAM" ? "TEAM" : "CUSTOMER";
+    return { ...caller, tenantId: caller.tenantId, asker };
   }
   catch (error)
   {
@@ -189,10 +196,10 @@ async function answerOriginal(
     response.writeHead(405, { allow: "GET" }).end();
     return;
   }
-  const { platformId, tenantId, agentId } = caller;
-  // A call that names its agent gets what that agent may read; one for the whole customer gets all of it.
+  const { platformId, tenantId, agentId, asker } = caller;
+  // A call that names its agent gets what that agent may read, and what its asker may; one for the whole customer gets all of it.
   const original = await dependencies.knowledge.readOriginal(
-    { platformId, tenantId, ...(agentId === undefined ? {} : { agentId }) },
+    { platformId, tenantId, ...(agentId === undefined ? {} : { agentId, asker }) },
     decoded(encodedKey),
   );
   if (original === null)

@@ -94,6 +94,7 @@ export interface Source {
   replacesVersion: number | null;
   saidById: string | null;
   siteHasSignIn: boolean | null;
+  teamOnly: Generated<boolean>;
   tenantId: Generated<string>;
   uploadLink: string | null;
 }

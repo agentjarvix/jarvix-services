@@ -238,3 +238,49 @@ it(
   },
   300000,
 );
+
+it(
+  "goes back from V17 only when no source, in use or removed, is for the team only, once and for all",
+  async () =>
+  {
+    const lookAt17 = scriptOf("V17", "0-look.sql");
+    const backFrom17 = scriptOf("V17", "1-columns.sql");
+    const environment17 = await startDatabaseEnvironment("17");
+    const owner17 = new pg.Client({ connectionString: environment17.connectionUrl("knowledge_owner") });
+    await owner17.connect();
+    try
+    {
+      await owner17.query(
+        `INSERT INTO source (platform_id, tenant_id, kind, address, language, team_only, removed_at)
+         VALUES ('app', 'one', 'SITE', 'https://um.exemplo.test/', 'portuguese', true, NULL),
+           ('app', 'one', 'SITE', 'https://dois.exemplo.test/', 'portuguese', false, NULL),
+           ('app', 'one', 'SITE', 'https://tres.exemplo.test/', 'portuguese', true, now())`,
+      );
+      // The one that was removed counts too: its corrections outlive it, with its limit.
+      const counts = { sources_for_the_team_only: "2", columns_to_drop: "1", migrations_to_forget: "1" };
+      expect((await owner17.query(lookAt17)).rows).toEqual([counts]);
+      await expect(owner17.query(backFrom17)).rejects.toThrow("2 sources are for the team only");
+      await owner17.query("ROLLBACK");
+      expect((await owner17.query(lookAt17)).rows).toEqual([counts]);
+      await owner17.query("UPDATE source SET team_only = false");
+      for (const time of ["first", "second"])
+      {
+        await owner17.query(backFrom17);
+        expect((await owner17.query(lookAt17)).rows, time).toEqual([{
+          sources_for_the_team_only: "0",
+          columns_to_drop: "0",
+          migrations_to_forget: "0",
+        }]);
+      }
+      expect((await owner17.query("SELECT count(*) AS sources FROM source")).rows).toEqual([{
+        sources: "3",
+      }]);
+    }
+    finally
+    {
+      await owner17.end();
+      await environment17.stop();
+    }
+  },
+  300000,
+);

@@ -363,12 +363,34 @@ interface SourceAgents
   readonly agentIds: string[] | null;
   /** The agents that a source for every agent leaves out. */
   readonly exceptAgentIds: string[];
+  /** Only the team finds the source. A correction takes it from the source it corrects. */
+  readonly teamOnly: boolean;
 }
 
 function agentsOfSource(transaction: Kysely<DB>, sourceId: string): Promise<SourceAgents>
 {
-  return transaction.selectFrom("source").select(["agentIds", "exceptAgentIds"]).where("id", "=", sourceId)
+  return transaction.selectFrom("source").select(["agentIds", "exceptAgentIds", "teamOnly"]).where(
+    "id",
+    "=",
+    sourceId,
+  )
     .executeTakeFirstOrThrow();
+}
+
+/** The source and the notes that correct its passages, and the notes that correct those. */
+function withCorrections(scope: KnowledgeScope, sourceId: string): RawBuilder<unknown>
+{
+  return sql`
+    WITH RECURSIVE corrected(id) AS (
+      SELECT ${sourceId}::uuid
+      UNION
+      SELECT note.id FROM source note
+      JOIN corrected ON note.kind = 'NOTE'
+        AND note.platform_id = ${scope.platformId} AND note.tenant_id = ${scope.tenantId}
+        AND note.replaces_key ~ '^d_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
+        AND substr(split_part(note.replaces_key, '/', 1), 3)::uuid
+          IN (SELECT d.id FROM document d WHERE d.source_id = corrected.id)
+    )`;
 }
 
 /**
@@ -383,17 +405,23 @@ async function giveAgents(
 ): Promise<void>
 {
   await sql`
-    WITH RECURSIVE corrected(id) AS (
-      SELECT ${sourceId}::uuid
-      UNION
-      SELECT note.id FROM source note
-      JOIN corrected ON note.kind = 'NOTE'
-        AND note.platform_id = ${scope.platformId} AND note.tenant_id = ${scope.tenantId}
-        AND note.replaces_key ~ '^d_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
-        AND substr(split_part(note.replaces_key, '/', 1), 3)::uuid
-          IN (SELECT d.id FROM document d WHERE d.source_id = corrected.id)
-    )
+    ${withCorrections(scope, sourceId)}
     UPDATE source SET agent_ids = ${agentIds}::text[], except_agent_ids = ${exceptAgentIds}::text[]
+    WHERE id IN (SELECT id FROM corrected)
+      AND platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}`.execute(transaction);
+}
+
+/** Makes a source, and the notes that correct it, for the team only or for everybody, at once: nothing is read again. */
+async function giveTeamOnly(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  sourceId: string,
+  teamOnly: boolean,
+): Promise<void>
+{
+  await sql`
+    ${withCorrections(scope, sourceId)}
+    UPDATE source SET team_only = ${teamOnly}
     WHERE id IN (SELECT id FROM corrected)
       AND platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}`.execute(transaction);
 }
@@ -723,7 +751,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         await freeAddress(transaction, holder.id, site.address);
       }
       const given = { address: site.address, language: site.language, siteHasSignIn: site.hasSignIn };
-      const agents = sourceAgentsOf(site.agentIds, site.exceptAgentIds);
+      const agents = sourceAgentsOf(site.agentIds, site.exceptAgentIds, site.teamOnly ?? false);
       if (existing === undefined)
       {
         await transaction.insertInto("source").values({
@@ -758,6 +786,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       {
         await giveAgents(transaction, scope, site.siteId, agents);
       }
+      if (site.teamOnly !== undefined) await giveTeamOnly(transaction, scope, site.siteId, site.teamOnly);
       if (existing.language === site.language) return;
       // A search looks for a passage in the language it was kept with, and the same text read again is not kept again.
       await transaction.updateTable("passage").set({ language: site.language })
@@ -971,6 +1000,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         ...noteFieldsOf(noteOf.get(row.id)),
         agentIds: row.agentIds,
         exceptAgentIds: row.exceptAgentIds,
+        teamOnly: row.teamOnly,
       }));
     });
   }
@@ -980,6 +1010,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     sourceId: string,
     agentIds: readonly string[] | null,
     exceptAgentIds: readonly string[] = [],
+    teamOnly?: boolean,
   ): Promise<boolean>
   {
     return inScope(this.database, scope, async (transaction) =>
@@ -989,6 +1020,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       if (source === undefined) return false;
       if (agentIds?.length === 0 && source.kind !== "SITE") throw new SourceNeedsAgentsError();
       await giveAgents(transaction, scope, sourceId, sourceAgentsOf(agentIds, exceptAgentIds));
+      if (teamOnly !== undefined) await giveTeamOnly(transaction, scope, sourceId, teamOnly);
       return true;
     });
   }
@@ -1590,15 +1622,17 @@ function decodedPart(part: string): string
 }
 
 /**
- * The part of a read's query that leaves out a source limited to other agents. The source is `s`. A call with no agent
- * sees every source; with one, a source answers when it has no list or the list has the agent, and does not leave it out.
+ * The part of a read's query that leaves out a source limited to other agents, and one for the team only when the
+ * asker is not the team. The source is `s`. A call with no agent sees every source; with one, a source answers when it
+ * has no list or the list has the agent, and does not leave it out, and when it is not for the team only or the asker is
+ * the team. A call that does not say who asks is a customer's.
  */
 function answersFor(scope: KnowledgeScope): RawBuilder<boolean>
 {
-  return scope.agentId === undefined
-    ? sql<boolean>`true`
-    : sql<boolean>`((s.agent_ids IS NULL OR ${scope.agentId}::text = ANY(s.agent_ids))
-        AND NOT ${scope.agentId}::text = ANY(s.except_agent_ids))`;
+  if (scope.agentId === undefined) return sql<boolean>`true`;
+  const forThisAsker = scope.asker === "TEAM" ? sql<boolean>`true` : sql<boolean>`NOT s.team_only`;
+  return sql<boolean>`((s.agent_ids IS NULL OR ${scope.agentId}::text = ANY(s.agent_ids))
+        AND NOT ${scope.agentId}::text = ANY(s.except_agent_ids) AND ${forThisAsker})`;
 }
 
 interface SourceToKeep extends SourceToAdd
@@ -1691,11 +1725,13 @@ async function freeAddress(transaction: Kysely<DB>, sourceId: string, address: s
 function sourceAgentsOf(
   agentIds: readonly string[] | null | undefined,
   exceptAgentIds: readonly string[] = [],
+  teamOnly = false,
 ): SourceAgents
 {
   return {
     agentIds: agentIds === undefined || agentIds === null ? null : [...new Set(agentIds)],
     exceptAgentIds: [...new Set(exceptAgentIds)],
+    teamOnly,
   };
 }
 

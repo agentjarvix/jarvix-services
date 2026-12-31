@@ -12,13 +12,19 @@ import type {
  * Whom every call acts for: the platform that asked and the tenant it names. Nothing outside it is visible. With an
  * agent, a call sees only the sources that answer for that agent: the ones limited to other agents are left out. The
  * model's tools always have one; the owner's tools and the background work have none and see every source.
+ * With an agent, a source for the team only is left out as well, unless the asker is the team: a call that does not say
+ * who asks is a customer's.
  */
 export interface KnowledgeScope
 {
   readonly platformId: string;
   readonly tenantId: string;
   readonly agentId?: string;
+  readonly asker?: Asker;
 }
+
+/** Who reads the reply: the team of the customer, or anybody else. */
+export type Asker = "TEAM" | "CUSTOMER";
 
 /** A passage to keep: where it is in the document, and its text. */
 export interface PassageToSave
@@ -60,6 +66,8 @@ export interface SiteToKeep
   readonly agentIds?: readonly string[] | null;
   /** With `agentIds` null, the agents that the site leaves out. */
   readonly exceptAgentIds?: readonly string[];
+  /** Whether only the team finds the site, with its corrections. Left out, a new site is for everybody and one that is there keeps its own. */
+  readonly teamOnly?: boolean;
 }
 
 /** A file the person sent: it is read once from a link the platform gave, and kept under its name. */
@@ -208,6 +216,8 @@ export interface SourceSummary
   readonly agentIds: readonly string[] | null;
   /** The agents that a source for every agent leaves out. */
   readonly exceptAgentIds: readonly string[];
+  /** Only the team finds it, and a customer does not. */
+  readonly teamOnly: boolean;
 }
 
 /** A file or a page that could not be read, for the customer to see. */
@@ -364,13 +374,15 @@ export interface IKnowledgeRepository
   /**
    * Changes the agents a source answers for, with the notes that correct it: a list names only those, and null says every
    * agent but `exceptAgentIds`, which is only for null. False when the source does not exist or was removed. Throws
-   * SourceNeedsAgentsError for an empty list of anything but a site.
+   * SourceNeedsAgentsError for an empty list of anything but a site. `teamOnly`, when given, is set on the source and on
+   * those notes at once; left out, it stays as it is.
    */
   setSourceAgents(
     scope: KnowledgeScope,
     sourceId: string,
     agentIds: readonly string[] | null,
     exceptAgentIds?: readonly string[],
+    teamOnly?: boolean,
   ): Promise<boolean>;
   /** The three below say false when the source does not exist. */
   setCheckInterval(scope: KnowledgeScope, sourceId: string, seconds: number): Promise<boolean>;

@@ -125,6 +125,9 @@ const AddSourceInputSchema = z.strictObject({
     "The agents of the tenant the source answers for, by their ids. Null, or left out, for every agent, which includes the ones created later. An empty list is only for a siteId: no agent finds the site until it is given one.",
   ),
   exceptAgentIds: ExceptAgentIdsSchema.optional(),
+  teamOnly: z.boolean().optional().describe(
+    "Only for a siteId: whether only the team finds the site, with the notes that correct it. Left out, a new site is for everybody and one that is there keeps its own.",
+  ),
   siteId: z.uuid().optional().describe(
     "For a site that the platform reads itself: the platform's id of it, which the source takes. Its pages come only by keep_site_page, and it is never checked here.",
   ),
@@ -133,7 +136,16 @@ const AddSourceInputSchema = z.strictObject({
   ),
 }).check((context) =>
 {
-  const { siteId, hasSignIn, kind, checkIntervalSeconds, agentIds, exceptAgentIds } = context.value;
+  const { siteId, hasSignIn, kind, checkIntervalSeconds, agentIds, exceptAgentIds, teamOnly } = context.value;
+  if (siteId === undefined && teamOnly !== undefined)
+  {
+    context.issues.push({
+      code: "custom",
+      message: "teamOnly is only for a site with a siteId",
+      input: context.value,
+      path: ["teamOnly"],
+    });
+  }
   if (siteId === undefined && (agentIds?.length === 0 || exceptAgentIds !== undefined))
   {
     context.issues.push({
@@ -228,6 +240,9 @@ const SetSourceAgentsInputSchema = z.strictObject({
     "The agents the source answers for, or null for every agent, which includes the ones created later. An empty list is only for a site: no agent finds it until it is given one.",
   ),
   exceptAgentIds: ExceptAgentIdsSchema.default([]),
+  teamOnly: z.boolean().optional().describe(
+    "Whether only the team finds the source, with the notes that correct it. Left out, it stays as it is.",
+  ),
 }).check((context) =>
 {
   if (context.value.exceptAgentIds.length === 0 || context.value.agentIds === null) return;
@@ -275,6 +290,7 @@ const SourceSummarySchema = z.strictObject({
     "The agents the source answers for; null says every agent, and an empty list none for now.",
   ),
   exceptAgentIds: z.array(z.string()).describe("With agentIds null, the agents that do not find the source."),
+  teamOnly: z.boolean().describe("Only the team finds the source: a customer does not."),
 });
 const ListSourcesOutputSchema = z.strictObject({ sources: z.array(SourceSummarySchema) });
 
@@ -362,7 +378,7 @@ export function registerKnowledgeManagementTools(
 {
   server.registerTool("add_source", {
     description:
-      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent. With siteId and hasSignIn, it is a site that the platform reads: it is not read here, and calling again for the same siteId changes the address, the language, hasSignIn and, when agentIds is given, its agents; with an address of another origin, the pages of the old one stop answering. With the id of a site that is read here as siteId, the platform takes it over: it is not read here any more, and what it says, its corrections and its agents stay. It is refused when another source in use has the address.",
+      "Add a site or a file, by its address, for the Knowledge Base to read and keep up to date. It is read at its next check, which is now. One that is there already is given back as it is, with the agents it has, and one that was removed comes back with the agents given now and answers once it is read again. Without agentIds it answers for every agent. With siteId and hasSignIn, it is a site that the platform reads: it is not read here, and calling again for the same siteId changes the address, the language, hasSignIn and, when agentIds or teamOnly is given, its agents or its team-only choice; with an address of another origin, the pages of the old one stop answering. With the id of a site that is read here as siteId, the platform takes it over: it is not read here any more, and what it says, its corrections and its agents stay. It is refused when another source in use has the address.",
     inputSchema: AddSourceInputSchema,
     outputSchema: SourceIdOutputSchema,
   }, (input) =>
@@ -378,6 +394,7 @@ export function registerKnowledgeManagementTools(
           hasSignIn,
           ...(input.agentIds === undefined ? {} : { agentIds: input.agentIds }),
           ...(input.exceptAgentIds === undefined ? {} : { exceptAgentIds: input.exceptAgentIds }),
+          ...(input.teamOnly === undefined ? {} : { teamOnly: input.teamOnly }),
         });
         return { sourceId: siteId };
       }
@@ -496,12 +513,18 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("set_source_agents", {
     description:
-      "Change the agents a source answers for: a list names only those, null says every agent but exceptAgentIds. An agent left out no longer finds the source nor the notes that correct it, at once, and finds them again when it is given back. The source is not read again and nothing is lost.",
+      "Change the agents a source answers for: a list names only those, null says every agent but exceptAgentIds. An agent left out no longer finds the source nor the notes that correct it, at once, and finds them again when it is given back. With teamOnly, only the team finds the source and those notes, and a customer does not; left out, that stays as it is. The source is not read again and nothing is lost.",
     inputSchema: SetSourceAgentsInputSchema,
     outputSchema: DoneOutputSchema,
   }, (input) =>
     sized(log, "set_source_agents", async () => ({
-      done: await knowledge.setSourceAgents(scope, input.sourceId, input.agentIds, input.exceptAgentIds),
+      done: await knowledge.setSourceAgents(
+        scope,
+        input.sourceId,
+        input.agentIds,
+        input.exceptAgentIds,
+        input.teamOnly,
+      ),
     })));
 
   server.registerTool("set_source_interval", {
