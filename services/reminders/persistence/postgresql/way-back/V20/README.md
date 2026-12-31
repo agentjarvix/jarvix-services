@@ -10,7 +10,7 @@ production database, so each use needs approval on that day. Run after the way b
    and when a later migration is in the history.
 3. Run `split-notices.sql`. Each Reminder of a notice not yet delivered gets a notice of its own, and V20 leaves
    Flyway's history.
-4. Start the version before.
+4. Go on to `way-back/V19`, then start the version before.
 
 Each script runs as the owner of the tables, against the database of the deployment:
 `PGOPTIONS='-c role=reminders_owner' psql -X -v ON_ERROR_STOP=1 -d <database> < 0-function.sql`
