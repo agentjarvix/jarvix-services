@@ -10,6 +10,7 @@ import {
 import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
 import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
 import { ExternalIdSchema } from "../../domain/services/external-id.ts";
+import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
 import { isFromUploadHost } from "../web/upload-fetch.ts";
 import { ReplacedPassageSchema } from "./knowledge-tools.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
@@ -53,7 +54,7 @@ const AddUploadInputSchema = z.strictObject({
     "The file's name, as the person knows it: it is how the file is shown.",
   ),
   contentType: z.enum(uploadContentTypes).describe(
-    "text/plain is what was said in an audio, written down by the application: the storage has to give it as text/plain too.",
+    "text/plain is what was said in an audio, written down by the platform: the storage has to give it as text/plain too.",
   ),
   language: LanguageSchema,
   replacesSourceId: z.uuid().optional().describe(
@@ -90,7 +91,19 @@ const AddNoteInputSchema = z.strictObject({
     "The person who said it, as the platform knows them. Erasing the person keeps the note as a fact of the business, with no author.",
   ),
   replaces: ReplacesInputSchema.optional(),
-  agentIds: AgentIdsSchema.optional(),
+  agentIds: AgentIdsSchema.optional().describe(
+    "The agents the note answers for. Not given with replaces: a note that corrects a passage answers for the agents of the source it corrects.",
+  ),
+}).check((context) =>
+{
+  if (context.value.replaces === undefined || context.value.agentIds === undefined) return;
+  context.issues.push({
+    code: "custom",
+    message:
+      "A note that corrects a passage answers for the agents of the source it corrects, so it takes none of its own",
+    input: context.value,
+    path: ["agentIds"],
+  });
 });
 
 const AddSourceInputSchema = z.strictObject({
@@ -151,7 +164,7 @@ const ProblemSchema = z.strictObject({
   address: z.string(),
   reason: z.string(),
   code: z.enum(problemCodes).describe(
-    "The reason in a word, for a text of the application's own: it was not reached or is not something that is read, no text came out of it, it is larger than what is read, or anything else.",
+    "The reason in a word, for a text of the platform's own: it was not reached or is not something that is read, no text came out of it, it is larger than what is read, or anything else.",
   ),
   createdAt: z.string(),
 });
@@ -270,7 +283,7 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("add_note", {
     description:
-      "Keep a short note the team taught, a fact and not a rule, as a source of its own. It answers at once. A note is corrected or removed like any other source. With replaces, it corrects what a passage says: refused when the passage was never in that version.",
+      "Keep a short note the team taught, a fact and not a rule, as a source of its own. It answers at once. A note is corrected or removed like any other source. With replaces, it corrects what a passage says and answers for the agents of the source that passage is in: refused when the passage was never in that version.",
     inputSchema: AddNoteInputSchema,
     outputSchema: SourceIdOutputSchema,
   }, (input) =>

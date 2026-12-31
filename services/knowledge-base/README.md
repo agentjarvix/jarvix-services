@@ -39,11 +39,11 @@ is divided by its headings. A passage is marked as scanned when any page it span
 so. The bytes are kept with the version; a file whose bytes did not change is not converted again. A file over 200
 pages (`KNOWLEDGE_FILE_MAX_PAGES`), an Office file that says it has more than 200 MB or 10,000 parts inside, a link that
 gives something else than these files, and a file with no text become a problem the customer can read, with a code beside
-it for the application. The page where a passage starts is kept with
+it for the platform. The page where a passage starts is kept with
 it; it comes from the page breaks Docling writes, which is approximate on some layouts.
 
 A file the person sent comes through `add_upload`: a PDF, a photo of a page, or what was said in an audio. The
-application writes the audio down, because this service has no AI key, and its storage gives the text as `text/plain`.
+platform writes the audio down, because this service has no AI key, and its storage gives the text as `text/plain`.
 It is divided by sentences, without Docling, and marked as scanned, because a word may have been misheard.
 
 **Production condition:** run one `check` process. It converts one file at a time, with a pause after each, so that

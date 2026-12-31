@@ -272,3 +272,110 @@ it("keeps the agents of a source that is there already, and gives a source that 
   await manage(tenant, "add_source", { kind: "SITE", address, language: "portuguese" }, SourceIdSchema);
   expect((await manage(tenant, "list_sources", {}, SourcesSchema)).sources[0]?.agentIds).toBeNull();
 });
+
+interface FoundPassage
+{
+  readonly key: string;
+  readonly text: string;
+}
+
+/** What the model of one agent finds for a question: each passage with its key and its text. */
+async function hitsFor(tenant: string, agent: string, question: string): Promise<readonly FoundPassage[]>
+{
+  const client = await connect(tenant, agent, "/mcp");
+  try
+  {
+    return SearchSchema.parse(
+      (await client.callTool({ name: "search", arguments: { question } })).structuredContent,
+    ).passages;
+  }
+  finally
+  {
+    await client.close();
+  }
+}
+
+/** The key of the passage that says `text`, as the agent finds it. */
+async function keyOf(tenant: string, agent: string, question: string, text: string): Promise<string>
+{
+  const found = (await hitsFor(tenant, agent, question)).find((passage) => passage.text.includes(text));
+  if (found === undefined) throw new Error(`No passage says: ${text}`);
+  return found.key;
+}
+
+async function agentsOfSources(tenant: string): Promise<ReadonlyMap<string, readonly string[] | null>>
+{
+  const listed = await manage(tenant, "list_sources", {}, SourcesSchema);
+  return new Map(listed.sources.map((source) => [source.id, source.agentIds]));
+}
+
+it("makes a correction answer for the agents of the source it corrects, and refuses agents of its own", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  await note(tenant, "A mensalidade da clínica é cem reais.", ["agent-one"]);
+  const key = await keyOf(tenant, "agent-one", "mensalidade da clínica", "cem reais");
+  const client = await connect(tenant, "the-owner", "/mcp/platform");
+  try
+  {
+    const refused = await client.callTool({
+      name: "add_note",
+      arguments: {
+        text: "A mensalidade agora é cento e vinte reais.",
+        language: "portuguese",
+        replaces: { key, version: 1 },
+        agentIds: ["agent-two"],
+      },
+    });
+    expect(refused.isError).toBe(true);
+  }
+  finally
+  {
+    await client.close();
+  }
+  const correction = (await manage(tenant, "add_note", {
+    text: "A mensalidade agora é cento e vinte reais.",
+    language: "portuguese",
+    replaces: { key, version: 1 },
+  }, SourceIdSchema)).sourceId;
+  expect((await agentsOfSources(tenant)).get(correction)).toEqual(["agent-one"]);
+  // The agent of the source finds the correction with the passage; another agent finds neither.
+  const found = (await hitsFor(tenant, "agent-one", "mensalidade da clínica")).map(({ text }) => text);
+  expect(found).toEqual(expect.arrayContaining([expect.stringContaining("cento e vinte")]));
+  expect(await hitsFor(tenant, "agent-two", "mensalidade da clínica")).toEqual([]);
+});
+
+it("moves the corrections of a source, and the corrections of those, when its agents change", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const source = await note(tenant, "O convênio da clínica cobre consultas.", ["agent-one"]);
+  const key = await keyOf(tenant, "agent-one", "convênio da clínica", "cobre consultas");
+  const first = (await manage(tenant, "add_note", {
+    text: "O convênio da clínica cobre consultas e exames.",
+    language: "portuguese",
+    replaces: { key, version: 1 },
+  }, SourceIdSchema)).sourceId;
+  const firstKey = await keyOf(tenant, "agent-one", "convênio da clínica", "e exames");
+  const second = (await manage(tenant, "add_note", {
+    text: "O convênio da clínica cobre consultas, exames e cirurgias.",
+    language: "portuguese",
+    replaces: { key: firstKey, version: 1 },
+  }, SourceIdSchema)).sourceId;
+  expect((await agentsOfSources(tenant)).get(second)).toEqual(["agent-one"]);
+  // Narrowing to another agent moves the whole chain; the first agent loses it, the new one gets it.
+  expect(await manage(tenant, "set_source_agents", { sourceId: source, agentIds: ["agent-two"] }, DoneSchema))
+    .toEqual({ done: true });
+  const moved = await agentsOfSources(tenant);
+  expect([moved.get(source), moved.get(first), moved.get(second)]).toEqual([
+    ["agent-two"],
+    ["agent-two"],
+    ["agent-two"],
+  ]);
+  expect(await hitsFor(tenant, "agent-one", "convênio da clínica")).toEqual([]);
+  expect((await hitsFor(tenant, "agent-two", "convênio da clínica")).length).toBeGreaterThan(0);
+  // Widening gives it back to every agent, with its corrections.
+  expect(await manage(tenant, "set_source_agents", { sourceId: source, agentIds: null }, DoneSchema))
+    .toEqual({ done: true });
+  const widened = await agentsOfSources(tenant);
+  expect([widened.get(source), widened.get(first), widened.get(second)]).toEqual([null, null, null]);
+  expect((await hitsFor(tenant, "agent-three", "convênio da clínica")).length).toBeGreaterThan(0);
+});

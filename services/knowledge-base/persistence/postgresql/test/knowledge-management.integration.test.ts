@@ -748,7 +748,7 @@ function keysOf(passages: readonly PassageHit[]): readonly string[]
 
 it("gives the owner's note right before the passage it corrects, and says how that passage is now", async () =>
 {
-  const scope = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const scope = { platformId, tenantId: `tenant-${randomUUID()}` };
   const store = new PostgreSqlKnowledge(database);
   const site = await store.addSource(scope, {
     kind: "SITE",
@@ -823,7 +823,7 @@ it("gives the owner's note right before the passage it corrects, and says how th
 
 it("takes several notes for a passage, gives each one once, and gives the passage alone when they are removed", async () =>
 {
-  const scope = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const scope = { platformId, tenantId: `tenant-${randomUUID()}` };
   const store = new PostgreSqlKnowledge(database);
   const site = await store.addSource(scope, {
     kind: "SITE",
@@ -867,8 +867,8 @@ it("takes several notes for a passage, gives each one once, and gives the passag
 
 it("refuses a note about a passage that was never there, of another tenant, or that is itself", async () =>
 {
-  const scope = { applicationId, tenantId: `tenant-${randomUUID()}` };
-  const other = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const scope = { platformId, tenantId: `tenant-${randomUUID()}` };
+  const other = { platformId, tenantId: `tenant-${randomUUID()}` };
   const store = new PostgreSqlKnowledge(database);
   const site = await store.addSource(other, {
     kind: "SITE",

@@ -14,6 +14,7 @@ import type {
   ReplacedState,
 } from "../../../domain/entities/passage.ts";
 import { replacedStates, type SourceLanguage, sourceLanguages } from "../../../domain/entities/passage.ts";
+import { CorrectionHasItsOwnAgentsError } from "../../../domain/exceptions/correction-has-its-own-agents-error.ts";
 import { PassageNotInVersionError } from "../../../domain/exceptions/passage-not-in-version-error.ts";
 import type {
   AddedUpload,
@@ -267,7 +268,7 @@ const replacedState = sql<string | null>`CASE WHEN s.replaces_key IS NULL THEN N
       AND read_one.confirmed_at IS NOT NULL
     LEFT JOIN passage as_read ON as_read.version_id = read_one.id AND as_read.path = now_there.path
     WHERE rd.id = substr(s.replaces_key, 3, 36)::uuid AND rd.removed_at IS NULL
-      AND rd.application_id = s.application_id AND rd.tenant_id = s.tenant_id
+      AND rd.platform_id = s.platform_id AND rd.tenant_id = s.tenant_id
   ), 'GONE') END`;
 
 /** The columns of a passage `p`, with its version `v`, its document `d` and its source `s`, as PassageRow names them. */
@@ -308,8 +309,8 @@ async function correctionsOf(
     JOIN document d ON d.source_id = s.id AND d.removed_at IS NULL
     JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
     JOIN passage p ON p.version_id = v.id
-    WHERE s.application_id = ${scope.applicationId} AND s.tenant_id = ${scope.tenantId}
-      AND s.replaces_key IN (${sql.join(keys)}) AND s.removed_at IS NULL
+    WHERE s.platform_id = ${scope.platformId} AND s.tenant_id = ${scope.tenantId}
+      AND s.replaces_key IN (${sql.join(keys)}) AND s.removed_at IS NULL AND ${answersFor(scope)}
     ORDER BY s.created_at, s.id`.execute(transaction);
   for (const row of rows) byKey.set(row.replacesKey, [...byKey.get(row.replacesKey) ?? [], row]);
   return byKey;
@@ -329,7 +330,7 @@ async function assertReplaceable(
   scope: KnowledgeScope,
   { key, version }: PassageInVersion,
   noteId: string | null,
-): Promise<void>
+): Promise<string>
 {
   const parsed = parsePassageKey(key);
   if (parsed === null) throw new PassageNotInVersionError();
@@ -337,11 +338,20 @@ async function assertReplaceable(
     .innerJoin("documentVersion", "documentVersion.id", "passage.versionId")
     .innerJoin("document", "document.id", "documentVersion.documentId")
     .select("document.sourceId")
-    .where("document.applicationId", "=", scope.applicationId).where("document.tenantId", "=", scope.tenantId)
+    .where("document.platformId", "=", scope.platformId).where("document.tenantId", "=", scope.tenantId)
     .where("document.id", "=", parsed.documentId).where("documentVersion.number", "=", version)
     .where("documentVersion.confirmedAt", "is not", null)
     .where("passage.path", "=", parsed.path).executeTakeFirst();
   if (found === undefined || found.sourceId === noteId) throw new PassageNotInVersionError();
+  return found.sourceId;
+}
+
+/** The agents a source answers for; null says every agent. */
+async function agentsOfSource(transaction: Kysely<DB>, sourceId: string): Promise<string[] | null>
+{
+  const source = await transaction.selectFrom("source").select("agentIds").where("id", "=", sourceId)
+    .executeTakeFirstOrThrow();
+  return source.agentIds;
 }
 
 function hitOf(row: PassageRow, limit: number, corrections: readonly CorrectionRow[]): PassageHit
@@ -666,14 +676,24 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      if (note.replaces !== undefined) await assertReplaceable(transaction, scope, note.replaces, null);
+      // A correction is part of the source it corrects, so it answers for that source's agents and for no others.
+      if (note.replaces !== undefined && note.agentIds !== undefined)
+      {
+        throw new CorrectionHasItsOwnAgentsError();
+      }
+      const corrected = note.replaces === undefined
+        ? null
+        : await assertReplaceable(transaction, scope, note.replaces, null);
+      const agentIds = corrected === null
+        ? note.agentIds
+        : await agentsOfSource(transaction, corrected) ?? undefined;
       const address = `note:${randomUUID()}`;
       const sourceId = await insertSource(transaction, {
         kind: "NOTE",
         address,
         language: note.language,
         ...(note.saidById === undefined ? {} : { saidById: note.saidById }),
-        ...(note.agentIds === undefined ? {} : { agentIds: note.agentIds }),
+        ...(agentIds === undefined ? {} : { agentIds }),
       }, note.replaces);
       await insertVersion(transaction, noteVersion(sourceId, address, note.text));
       return sourceId;
@@ -694,9 +714,14 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       if (note === undefined) return false;
       if (replaces !== undefined)
       {
-        await assertReplaceable(transaction, scope, replaces, sourceId);
+        const corrected = await assertReplaceable(transaction, scope, replaces, sourceId);
+        // The note follows the source it now corrects.
         await transaction.updateTable("source")
-          .set({ replacesKey: replaces.key, replacesVersion: replaces.version })
+          .set({
+            replacesKey: replaces.key,
+            replacesVersion: replaces.version,
+            agentIds: await agentsOfSource(transaction, corrected),
+          })
           .where("id", "=", sourceId).execute();
       }
       await insertVersion(transaction, noteVersion(sourceId, note.address, text));
@@ -748,7 +773,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         JOIN document d ON d.source_id = s.id AND d.removed_at IS NULL
         JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
         JOIN passage p ON p.version_id = v.id
-        WHERE s.application_id = ${scope.applicationId} AND s.tenant_id = ${scope.tenantId}
+        WHERE s.platform_id = ${scope.platformId} AND s.tenant_id = ${scope.tenantId}
           AND s.kind = 'NOTE' AND s.removed_at IS NULL`.execute(transaction);
       const noteOf = new Map(notes.rows.map((note) => [note.sourceId, note]));
       return rows.map((row): SourceSummary => ({
@@ -780,11 +805,26 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const result = await transaction.updateTable("source").set({
-        agentIds: agentIdsOf(agentIds ?? undefined),
-      })
+      const given = agentIdsOf(agentIds ?? undefined);
+      const result = await transaction.updateTable("source").set({ agentIds: given })
         .where("id", "=", sourceId).where("removedAt", "is", null).executeTakeFirst();
-      return result.numUpdatedRows > 0n;
+      if (result.numUpdatedRows === 0n) return false;
+      // The notes that correct its passages, and the notes that correct those, answer for the same agents.
+      await sql`
+        WITH RECURSIVE corrected(id) AS (
+          SELECT ${sourceId}::uuid
+          UNION
+          SELECT note.id FROM source note
+          JOIN corrected ON note.kind = 'NOTE'
+            AND note.platform_id = ${scope.platformId} AND note.tenant_id = ${scope.tenantId}
+            AND note.replaces_key ~ '^d_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
+            AND substr(split_part(note.replaces_key, '/', 1), 3)::uuid
+              IN (SELECT d.id FROM document d WHERE d.source_id = corrected.id)
+        )
+        UPDATE source SET agent_ids = ${given}::text[]
+        WHERE id IN (SELECT id FROM corrected) AND id <> ${sourceId}::uuid
+          AND platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}`.execute(transaction);
+      return true;
     });
   }
 

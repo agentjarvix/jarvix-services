@@ -223,7 +223,10 @@ export interface NoteToAdd
   readonly saidById?: string;
   /** The passage it corrects, as the owner read it. A version that is closed by now is as good. */
   readonly replaces?: PassageInVersion;
-  /** The agents the note answers for; absent says every agent. */
+  /**
+   * The agents the note answers for; absent says every agent. A note that corrects a passage takes the agents of the
+   * source that passage is in, and is refused with agents of its own (CorrectionHasItsOwnAgentsError).
+   */
   readonly agentIds?: readonly string[];
 }
 
