@@ -30,7 +30,6 @@ function requestOf(row: Selectable<CodingRequest>): WorkRequest
     limits: {
       tenantMost: row.tenantMost,
       timeLimitSeconds: row.timeLimitSeconds,
-      moneyLimitUsd: Number(row.moneyLimitUsd),
     },
     endReason: EndReasonSchema.parse(row.endReason),
     machineSeconds: row.machineSeconds,
@@ -57,7 +56,6 @@ export class PostgreSqlWorkLine implements IWorkLine
         personId,
         tenantMost: limits.tenantMost,
         timeLimitSeconds: limits.timeLimitSeconds,
-        moneyLimitUsd: limits.moneyLimitUsd,
         waitsUntil: sql<Date>`clock_timestamp() + make_interval(secs => ${longestWaitSeconds}::integer)`,
       }).onConflict((conflict) => conflict.columns(["applicationId", "tenantId", "id"]).doNothing())
         .returningAll().executeTakeFirst();
@@ -139,12 +137,12 @@ export class PostgreSqlWorkLine implements IWorkLine
     });
   }
 
-  public async endOverdue(silentSeconds: number): Promise<readonly WorkRequest[]>
+  public async endOverdue(silentSeconds: number, startSeconds: number): Promise<readonly WorkRequest[]>
   {
     // Whoever ends them looks for the next request right after, so nobody else has to be told.
     const ended = await sql<
       Selectable<CodingRequest>
-    >`SELECT * FROM coding_end_overdue(${silentSeconds}::integer)`
+    >`SELECT * FROM coding_end_overdue(${silentSeconds}::integer, ${startSeconds}::integer)`
       .execute(this.database);
     return ended.rows.map(requestOf);
   }

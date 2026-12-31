@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { serveLine, silentSeconds } from "../src/application/line/serve-line.ts";
+import { serveLine, silentSeconds, startSeconds } from "../src/application/line/serve-line.ts";
 import type { WorkRequest } from "../src/domain/entities/line/work-request.ts";
 
 function request(id: string): WorkRequest
@@ -9,7 +9,7 @@ function request(id: string): WorkRequest
     id,
     personId: "person",
     state: "RUNNING",
-    limits: { tenantMost: 1, timeLimitSeconds: 60, moneyLimitUsd: 1 },
+    limits: { tenantMost: 1, timeLimitSeconds: 60 },
     endReason: null,
     machineSeconds: null,
   };
@@ -23,9 +23,9 @@ it("tells of the overdue ones, begins everyone who gets a place, and looks again
   let waits = 0;
   await serveLine({
     line: {
-      endOverdue: (seconds) =>
+      endOverdue: (silent, start) =>
       {
-        expect(seconds).toBe(silentSeconds);
+        expect([silent, start]).toEqual([silentSeconds, startSeconds]);
         return Promise.resolve(waits === 0 ? [request("old")] : []);
       },
       takePlace: (places) =>

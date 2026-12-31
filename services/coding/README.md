@@ -11,10 +11,11 @@ the first part of the service: it has no command to run yet.
   to the one that was served longest ago. None goes above its most, and a person has one piece of work at a time.
 - **Waiting.** A pod looks at the line when a request comes in, when a place is freed, and every 2 seconds in case a
   notice was lost. A request that waits longer than `CODING_LONGEST_WAIT_MINUTES` ends without starting.
-- **Limits.** Each request keeps the limits it came with. Its time counts from when its computer starts.
+- **Limits.** Each request keeps the most of its tenant and the time it came with. Its time counts from when its computer
+  starts. The limit of money is the Runtime's, which stops at it, so it is not kept here.
 - **Machine time** goes from the start of the computer to its end, by the database's clock, rounded up to a second. The
   time in the line does not count. A computer says that it is alive every 30 seconds; after 90 without a sign it is taken
-  as dead, and is counted only until the last one.
+  as dead, and is counted only until the last one. One that has not started has 300 seconds to do so.
 
 ## Settings
 

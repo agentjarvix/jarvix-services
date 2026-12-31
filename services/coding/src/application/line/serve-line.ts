@@ -6,6 +6,8 @@ import type { IWorkLine } from "../../domain/repositories/line/i-work-line.ts";
 export const signOfLifeSeconds = 30;
 /** Three signs missed in a row: the computer is taken as dead. */
 export const silentSeconds = signOfLifeSeconds * 3;
+/** How long a computer may take to start, with its image still to be brought to the server. */
+export const startSeconds = 300;
 /** How long a pod waits before it looks at the line again, in case a notice was lost. */
 const pollMs = 2_000;
 
@@ -25,7 +27,7 @@ export interface ServeLineDependencies
 async function look(dependencies: ServeLineDependencies, stopped: () => boolean): Promise<void>
 {
   const { begin, line, overdue, places } = dependencies;
-  for (const request of await line.endOverdue(silentSeconds)) overdue(request);
+  for (const request of await line.endOverdue(silentSeconds, startSeconds)) overdue(request);
   while (!stopped())
   {
     const next = await line.takePlace(places);

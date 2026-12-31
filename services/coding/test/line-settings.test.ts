@@ -3,21 +3,20 @@ import { lineSettings } from "../src/application/line/line-settings.ts";
 
 const asked = { CODING_PLACES: "4", CODING_TENANT_MOST: "2", CODING_LONGEST_WAIT_MINUTES: "30" };
 
-it("begins with 60 minutes and US$ 3 for each piece of work", () =>
+it("begins with 60 minutes for each piece of work", () =>
 {
   expect(lineSettings(asked)).toEqual({
     places: 4,
     tenantMost: 2,
     longestWaitSeconds: 1800,
     timeLimitSeconds: 3600,
-    moneyLimitUsd: 3,
   });
 });
 
-it("takes other limits from the environment", () =>
+it("takes another limit from the environment", () =>
 {
-  expect(lineSettings({ ...asked, CODING_TIME_LIMIT_MINUTES: "20", CODING_MONEY_LIMIT_USD: "1.5" }))
-    .toMatchObject({ timeLimitSeconds: 1200, moneyLimitUsd: 1.5 });
+  expect(lineSettings({ ...asked, CODING_TIME_LIMIT_MINUTES: "20" }))
+    .toMatchObject({ timeLimitSeconds: 1200 });
 });
 
 it.each(["CODING_PLACES", "CODING_TENANT_MOST", "CODING_LONGEST_WAIT_MINUTES"])(

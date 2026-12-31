@@ -9,7 +9,7 @@ import { PostgreSqlLineBell } from "../../../src/infrastructure/postgresql/postg
 import { PostgreSqlWorkLine } from "../../../src/infrastructure/postgresql/postgresql-work-line.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
-const limits: WorkLimits = { tenantMost: 10, timeLimitSeconds: 3600, moneyLimitUsd: 3 };
+const limits: WorkLimits = { tenantMost: 10, timeLimitSeconds: 3600 };
 
 let environment: DatabaseEnvironment;
 let database: Kysely<DB>;
@@ -132,7 +132,7 @@ it("counts a request that is asked for again once, with its first limits", async
   const again = await line.add({
     ...reference,
     personId: "ana",
-    limits: { ...limits, moneyLimitUsd: 99 },
+    limits: { tenantMost: 99, timeLimitSeconds: 99 },
     longestWaitSeconds: 600,
   });
   expect(again).toMatchObject({ state: "RUNNING", limits });
@@ -181,8 +181,12 @@ it("ends a computer that died at its last sign of life, once, and frees its plac
   await goBack(dead, "started_at", 400);
   await goBack(dead, "seen_at", 100);
   expect(await line.takePlace(1)).toBeNull();
-  expect(await line.endOverdue(200)).toEqual([]);
-  const ended = (await Promise.all([line.endOverdue(90), line.endOverdue(90), line.endOverdue(90)])).flat();
+  expect(await line.endOverdue(200, 1)).toEqual([]);
+  const ended = (await Promise.all([
+    line.endOverdue(90, 900),
+    line.endOverdue(90, 900),
+    line.endOverdue(90, 900),
+  ])).flat();
   expect(ended).toHaveLength(1);
   expect(ended[0]).toMatchObject({ id: dead.id, state: "DONE", endReason: "LOST" });
   expect(ended[0]?.machineSeconds).toBeGreaterThanOrEqual(300);
@@ -190,12 +194,26 @@ it("ends a computer that died at its last sign of life, once, and frees its plac
   expect((await line.takePlace(1))?.personId).toBe("bia");
 });
 
+it("gives a computer its own time to start, and counts nothing when it never does", async () =>
+{
+  const reference = await add("tenant", "ana");
+  await line.takePlace(9);
+  await goBack(reference, "seen_at", 100);
+  expect(await line.endOverdue(90, 300)).toEqual([]);
+  await goBack(reference, "seen_at", 300);
+  expect(await line.endOverdue(90, 300)).toMatchObject([{
+    id: reference.id,
+    endReason: "LOST",
+    machineSeconds: 0,
+  }]);
+});
+
 it("ends a request that waited too long, which then never gets a place", async () =>
 {
   const reference = await add("tenant", "ana");
   await goBack(reference, "waits_until", 600);
   expect(await line.takePlace(9)).toBeNull();
-  expect(await line.endOverdue(90)).toMatchObject([{
+  expect(await line.endOverdue(90, 900)).toMatchObject([{
     id: reference.id,
     endReason: "WAITED_TOO_LONG",
     machineSeconds: 0,

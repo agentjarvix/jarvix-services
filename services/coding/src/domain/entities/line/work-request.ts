@@ -19,8 +19,6 @@ export interface WorkLimits
   readonly tenantMost: number;
   /** Counted from when the computer starts, and not from entering the line. */
   readonly timeLimitSeconds: number;
-  /** Of the model and the machine together. */
-  readonly moneyLimitUsd: number;
 }
 
 export type WorkRequestState = "WAITING" | "RUNNING" | "DONE";

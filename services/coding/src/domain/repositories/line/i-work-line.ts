@@ -30,6 +30,9 @@ export interface IWorkLine
   signOfLife(reference: WorkRequestReference): Promise<SignOfLifeAnswer>;
   /** The computer ended, which frees its place. Gives the request as it is now, also when it had ended before. */
   end(reference: WorkRequestReference): Promise<WorkRequest | null>;
-  /** Ends the requests that waited too long and those with no sign of life for `silentSeconds`, and gives them. */
-  endOverdue(silentSeconds: number): Promise<readonly WorkRequest[]>;
+  /**
+   * Ends the requests that waited too long, those with no sign of life for `silentSeconds` and those that did not start
+   * in `startSeconds`, and gives them.
+   */
+  endOverdue(silentSeconds: number, startSeconds: number): Promise<readonly WorkRequest[]>;
 }

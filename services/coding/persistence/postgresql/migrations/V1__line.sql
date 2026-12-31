@@ -15,7 +15,6 @@ CREATE TABLE IF NOT EXISTS ${flyway:defaultSchema}.coding_request (
   tenant_most integer NOT NULL CONSTRAINT coding_request_tenant_most_check CHECK (tenant_most > 0),
   time_limit_seconds integer NOT NULL
     CONSTRAINT coding_request_time_limit_check CHECK (time_limit_seconds > 0),
-  money_limit_usd numeric NOT NULL CONSTRAINT coding_request_money_limit_check CHECK (money_limit_usd > 0),
   requested_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
   waits_until timestamp with time zone NOT NULL,
   started_at timestamp with time zone,
@@ -111,14 +110,15 @@ REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.coding_take_place(integer) FROM P
 GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}.coding_take_place(integer) TO coding_runtime;
 
 -- Ends what nobody else will: a request that waited too long, and a computer that stopped giving signs of life, which is
--- counted only until the last one. Several pods may ask at once, and each request is ended by one of them.
-CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}.coding_end_overdue(silent_seconds integer)
+-- counted only until the last one. One that has not started yet has `start_seconds` to do so. Several pods may ask at once, and each request is ended by one of them.
+CREATE OR REPLACE FUNCTION ${flyway:defaultSchema}.coding_end_overdue(silent_seconds integer, start_seconds integer)
 RETURNS SETOF ${flyway:defaultSchema}.coding_request
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
   WITH overdue AS (
     SELECT request.application_id, request.tenant_id, request.id FROM ${flyway:defaultSchema}.coding_request AS request
     WHERE (request.state = 'WAITING' AND request.waits_until <= clock_timestamp())
-      OR (request.state = 'RUNNING' AND request.seen_at <= clock_timestamp() - make_interval(secs => silent_seconds))
+      OR (request.state = 'RUNNING' AND request.seen_at <= clock_timestamp()
+        - make_interval(secs => CASE WHEN request.started_at IS NULL THEN start_seconds ELSE silent_seconds END))
     FOR UPDATE SKIP LOCKED
   )
   UPDATE ${flyway:defaultSchema}.coding_request AS request
@@ -130,5 +130,5 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 
       AND request.id = overdue.id
     RETURNING request.*
 $$;
-REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.coding_end_overdue(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}.coding_end_overdue(integer) TO coding_runtime;
+REVOKE ALL ON FUNCTION ${flyway:defaultSchema}.coding_end_overdue(integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ${flyway:defaultSchema}.coding_end_overdue(integer, integer) TO coding_runtime;

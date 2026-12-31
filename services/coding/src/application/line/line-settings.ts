@@ -8,7 +8,6 @@ const LineEnvironmentSchema = z.object({
   CODING_TENANT_MOST: WholeNumberSchema,
   CODING_LONGEST_WAIT_MINUTES: WholeNumberSchema,
   CODING_TIME_LIMIT_MINUTES: WholeNumberSchema.default(60),
-  CODING_MONEY_LIMIT_USD: z.coerce.number().positive().default(3),
 });
 
 export interface LineSettings
@@ -20,7 +19,6 @@ export interface LineSettings
   readonly longestWaitSeconds: number;
   /** For a piece of work whose application says no other limit. */
   readonly timeLimitSeconds: number;
-  readonly moneyLimitUsd: number;
 }
 
 /** Reads the settings, and fails with the name of each one that is missing or wrong. An empty variable is a missing one. */
@@ -35,6 +33,5 @@ export function lineSettings(environment: NodeJS.ProcessEnv): LineSettings
     tenantMost: settings.CODING_TENANT_MOST,
     longestWaitSeconds: settings.CODING_LONGEST_WAIT_MINUTES * 60,
     timeLimitSeconds: settings.CODING_TIME_LIMIT_MINUTES * 60,
-    moneyLimitUsd: settings.CODING_MONEY_LIMIT_USD,
   };
 }
