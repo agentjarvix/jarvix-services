@@ -462,7 +462,7 @@ type SaveReminderOutput = z.infer<typeof SaveReminderOutputSchema>;
 const AcceptProposalsOutputSchema = z.strictObject({
   accepted: z.array(ModelReminderSchema),
   notWaiting: z.array(z.uuid()).describe(
-    "The ids that are no longer proposals: already noted, discarded or too old.",
+    "The ids that were not noted: no longer proposals, as already noted, discarded or too old, or tasks heard after the question, which the group is asked about later.",
   ),
   refused: z.string().optional(),
 });
@@ -878,7 +878,7 @@ export function registerReminderTools(
 
   server.registerTool("accept_proposals", {
     description:
-      "Note the tasks that the group was asked about, by their ids, when someone in it says yes: each becomes a Reminder with its alerts. Before it, correct with save_reminder any that the answer changes, such as \"a do Pedro é na sexta\". When the yes is for some only, accept those and discard the others. Get the ids with find_reminders, status PROPOSED.",
+      "Note the tasks that the group was asked about, by their ids, when someone in it says yes: each becomes a Reminder with its alerts. Before it, correct with save_reminder any that the answer changes, such as \"a do Pedro é na sexta\". When the yes is for some only, accept those and discard the others. Get the ids with find_reminders, status PROPOSED, and give only the ones whose proposal is ASKED: a WAITING one was heard later, the group has not read it, and it has its own question.",
     inputSchema: ProposalIdsInputSchema,
     outputSchema: AcceptProposalsOutputSchema,
   }, (input) =>
@@ -891,12 +891,14 @@ export function registerReminderTools(
         audience.actorId,
         timeZone,
       );
-      const ids = await reminders.acceptProposals(
-        audience.scope,
-        audience.owners,
-        input.reminderIds,
-        recipients,
+      const named = await Promise.all(
+        input.reminderIds.map((id) => reminders.read(audience.scope, audience.owners, id)),
       );
+      // A yes answers the question that the group read, so a task heard after it is left for its own.
+      const asked = named.flatMap((entry) =>
+        entry === null || entry.reminder.proposalAskedAt === null ? [] : [entry.reminder.id]
+      );
+      const ids = await reminders.acceptProposals(audience.scope, audience.owners, asked, recipients);
       const entries = await Promise.all(
         ids.map((id) => reminders.read(audience.scope, audience.owners, id)),
       );

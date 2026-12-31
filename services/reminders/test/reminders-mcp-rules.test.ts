@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { type Caller, type McpHarness, startHarness, tool as callTool } from "./support/mcp-harness.ts";
+import {
+  type Caller,
+  fixedNow,
+  type McpHarness,
+  startHarness,
+  tool as callTool,
+} from "./support/mcp-harness.ts";
 
 let harness: McpHarness;
 
@@ -61,6 +67,11 @@ const CompletedSchema = z.object({
 });
 const DeletedSchema = z.object({ deleted: z.boolean(), refused: z.string().optional() });
 const FoundSchema = z.object({ reminders: z.array(ReminderSchema) });
+const AskedSchema = z.object({ proposals: z.array(z.object({ reminderId: z.uuid() })) });
+const AcceptedSchema = z.object({
+  accepted: z.array(z.object({ id: z.uuid() })),
+  notWaiting: z.array(z.uuid()),
+});
 const OfferedSchema = z.object({ offered: z.boolean(), refused: z.string().optional() });
 
 const FiredSchema = z.object({
@@ -82,6 +93,9 @@ const call = <Schema extends z.ZodType>(
 ): Promise<z.infer<Schema>> => callTool(harness, caller, name, input, schema);
 const save = (caller: Caller, input: Record<string, unknown>) =>
   call(caller, "save_reminder", { newListName: "Casa", ...input }, SavedSchema);
+/** A task heard in the group, proposed: its id. */
+const propose = async (caller: Caller, title: string): Promise<string> =>
+  (await call(caller, "propose_reminder", { newListName: "Tarefas", title }, SavedSchema)).reminder?.id ?? "";
 const find = (caller: Caller, status = "OPEN") => call(caller, "find_reminders", { status }, FoundSchema);
 
 it("creates a list when a request needs one, names it once whatever its letters, and creates a list asked for alone with no Reminder (REM-003)", async () =>
@@ -378,6 +392,20 @@ it("creates the group's list for an offer only when the offer is made, and in a 
     SavedSchema,
   );
   expect(created.reminder?.list).toBe("Pendências");
+});
+
+it("notes with a yes only the tasks the group was asked about, and leaves one heard after the question for its own", async () =>
+{
+  const caller = person({ "x-jarvix-group": "group-1" });
+  const read = await propose(caller, "Enviar o contrato");
+  await call(caller, "ask_proposals", { askedAt: fixedNow.toISOString() }, AskedSchema);
+  const later = await propose(caller, "Reservar a sala");
+  expect(await call(caller, "accept_proposals", { reminderIds: [read, later] }, AcceptedSchema)).toEqual({
+    accepted: [{ id: read }],
+    notWaiting: [later],
+  });
+  expect((await find(caller, "OPEN")).reminders).toMatchObject([{ id: read }]);
+  expect((await find(caller, "PROPOSED")).reminders).toMatchObject([{ id: later }]);
 });
 
 it("offers exactly these tools on /mcp and on /mcp/application, and these three resources: no calendar sync, no place alerts, no sharing outside the group (REM-046)", async () =>

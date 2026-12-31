@@ -464,6 +464,7 @@ it("leaves the proposals out of a daily summary, and waits for nobody's talk", a
   const summary = events.find((event) => event.event === "reminder.daily_summary_due");
   if (summary?.event !== "reminder.daily_summary_due") throw new Error("There is no daily summary");
   expect(summary.payload.reminders).toEqual([]);
+  await ask(later(12));
   await tool(inGroup(ana), "accept_proposals", { reminderIds: [id] }, AcceptedSchema);
   expect(await waiting()).toBeGreaterThan(0);
 });
