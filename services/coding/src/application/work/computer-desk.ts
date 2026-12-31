@@ -15,7 +15,12 @@ function placesOf({ id, personId, scope }: WorkRequest): WorkFilePlaces
 /** Serves the computers: each one sees only the files of its own work and its own person. */
 export class ComputerDesk implements IComputerDesk
 {
-  public constructor(private readonly line: IWorkLine, private readonly storage: IObjectStorage)
+  /** `keptLimitBytes` is the most that stays of one person, between their files and the conversation. */
+  public constructor(
+    private readonly line: IWorkLine,
+    private readonly storage: IObjectStorage,
+    private readonly keptLimitBytes: number,
+  )
   {}
 
   public whose(token: string): Promise<WorkRequest | null>
@@ -53,9 +58,16 @@ export class ComputerDesk implements IComputerDesk
     folder: ComputerFolder,
     path: string,
     file: StoredObject,
-  ): Promise<void>
+  ): Promise<boolean>
   {
-    await this.storage.put(`${placesOf(request)[folder]}${path}`, file);
+    const places = placesOf(request);
+    const key = `${places[folder]}${path}`;
+    if ((folder === "saved" || folder === "thread") && !await this.isRoomFor(places, key, file.bytes.length))
+    {
+      return false;
+    }
+    await this.storage.put(key, file);
+    return true;
   }
 
   public async remove(request: WorkRequest, folder: ComputerFolder, path: string): Promise<void>
@@ -78,6 +90,15 @@ export class ComputerDesk implements IComputerDesk
       contentType: "application/json",
     });
     await this.line.end(request, outcome);
+  }
+
+  private async isRoomFor(places: WorkFilePlaces, key: string, bytes: number): Promise<boolean>
+  {
+    const kept = (await Promise.all([this.storage.list(places.saved), this.storage.list(places.thread)]))
+      .flat();
+    // The file that it takes the place of goes away.
+    const others = kept.reduce((total, object) => object.key === key ? total : total + object.bytes, 0);
+    return others + bytes <= this.keptLimitBytes;
   }
 
   private async names(prefix: string): Promise<readonly string[]>

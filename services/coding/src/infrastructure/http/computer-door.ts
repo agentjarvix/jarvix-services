@@ -12,7 +12,6 @@ import {
   CallRefused,
   decoded,
   problemsOf,
-  readBody,
   readFileBody,
   readJson,
 } from "./http-calls.ts";
@@ -26,8 +25,6 @@ export interface ComputerDoorDependencies
 }
 
 const bodyLimitBytes = 1024 * 1024;
-/** A call to the model carries the whole conversation, with its images. */
-const modelBodyLimitBytes = 64 * 1024 * 1024;
 
 const FolderSchema = z.enum(["inputs", "outputs", "saved", "thread"]);
 const EndSchema = z.strictObject({
@@ -59,10 +56,9 @@ async function answerModel(
   response: ServerResponse,
 ): Promise<void>
 {
-  const body = await readBody(request, modelBodyLimitBytes);
   const gone = new AbortController();
   response.on("close", () => gone.abort());
-  const answer = await callModel(token, body, gone.signal);
+  const answer = await callModel(token, request, gone.signal);
   if (!answer.ok || answer.body === null)
   {
     const code = await refusalOf(answer);
@@ -108,7 +104,10 @@ async function answerFiles(
   if (folder === "inputs") throw new CallRefused(405, "What came with the work is not changed");
   if (request.method === "PUT")
   {
-    await desk.write(work, folder, path, await readFileBody(request, fileLimitBytes));
+    if (!await desk.write(work, folder, path, await readFileBody(request, fileLimitBytes)))
+    {
+      throw new CallRefused(413, "No more can be kept for this person");
+    }
   }
   else if (request.method === "DELETE") await desk.remove(work, folder, path);
   else throw new CallRefused(405, "Only GET, PUT and DELETE");

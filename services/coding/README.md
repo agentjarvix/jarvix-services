@@ -21,7 +21,7 @@ machine time of an application.
 ## The files
 
 They are in the object storage, under the application, the tenant and the person. What a person's computer had stays for
-the next piece of work. The rule of the bucket deletes each object 30 days after it was last saved: this service has no
+the next piece of work. All that stays of one person is at most half of `CODING_COMPUTER_FILES_MB`, so that it fits in the next computer. The rule of the bucket deletes each object 30 days after it was last saved: this service has no
 job for it, so **the bucket needs that rule**.
 
 ## The line

@@ -126,7 +126,12 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     logError,
   });
   const machines = computerDoor({
-    desk: new ComputerDesk(line, storage),
+    // Half of what a computer holds, so that the next work has room for its own files.
+    desk: new ComputerDesk(
+      line,
+      storage,
+      positiveInteger("CODING_COMPUTER_FILES_MB") * 1024 * 1024 / 2,
+    ),
     callModel: (token, body, signal) => runtime.callModel(token, body, signal),
     fileLimitBytes,
     logError,

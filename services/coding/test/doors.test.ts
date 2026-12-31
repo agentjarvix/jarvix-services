@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
 import { ComputerDesk } from "../src/application/work/computer-desk.ts";
@@ -21,6 +24,7 @@ interface ModelAnswer
 interface AskedCall
 {
   readonly access: string | undefined;
+  readonly token: string | string[] | undefined;
   readonly body: string;
 }
 
@@ -33,6 +37,7 @@ let storage: MemoryStorage;
 let computers: FakeComputers;
 let applications: string;
 let machines: string;
+let folder: string;
 /** What the Runtime answers to a call to the model, and what it was asked. */
 let model: ModelAnswer;
 let asked: AskedCall[];
@@ -60,15 +65,27 @@ beforeEach(async () =>
   };
   const runtime = await addressOf(createServer((request, response) =>
   {
+    // A refusal may come before the whole body has.
+    if (model.status === 418)
+    {
+      response.writeHead(403).end(JSON.stringify({ code: "WORK_LIMIT_REACHED" }));
+      return;
+    }
     let body = "";
     request.on("data", (chunk: Buffer) => body += chunk.toString());
     request.on("end", () =>
     {
-      asked.push({ access: request.headers.authorization, body });
+      asked.push({
+        access: request.headers.authorization,
+        token: request.headers["x-jarvix-work-token"],
+        body,
+      });
       response.writeHead(model.status, { "content-type": model.type }).end(model.body);
     });
   }));
-  const runtimeWorks = new HttpRuntimeWorks({ url: runtime, keyFile: "/nowhere" });
+  folder = await mkdtemp(path.join(tmpdir(), "coding-doors-"));
+  await writeFile(path.join(folder, "key"), "service-key\n");
+  const runtimeWorks = new HttpRuntimeWorks({ url: runtime, keyFile: path.join(folder, "key") });
   applications = await addressOf(workDoor({
     verify: (access) => Promise.resolve(access),
     trustedClients: new Set(["runtime"]),
@@ -83,7 +100,7 @@ beforeEach(async () =>
     logError,
   }));
   machines = await addressOf(computerDoor({
-    desk: new ComputerDesk(line, storage),
+    desk: new ComputerDesk(line, storage, 12),
     callModel: (token, body, signal) => runtimeWorks.callModel(token, body, signal),
     fileLimitBytes: 10,
     logError,
@@ -97,6 +114,7 @@ afterEach(async () =>
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+  await rm(folder, { recursive: true });
 });
 
 function ask(path: string, init: RequestInit = {}, headers: Record<string, string> = {}): Promise<Response>
@@ -238,7 +256,7 @@ it("passes a call to the model on with the token of the work, and says each limi
   await workOf("one");
   const answer = await call("one", "POST", "/v1/responses", "{\"stream\":true}");
   expect([answer.headers.get("content-type"), await answer.text()]).toEqual([model.type, model.body]);
-  expect(asked).toEqual([{ access: "Bearer one", body: "{\"stream\":true}" }]);
+  expect(asked).toEqual([{ access: "Bearer service-key", token: "one", body: "{\"stream\":true}" }]);
   for (const [status, code] of [[403, "WORK_LIMIT_REACHED"], [429, "ACCOUNT_USED_UP"]] as const)
   {
     model = { status, type: "application/json", body: JSON.stringify({ code }) };
@@ -254,6 +272,37 @@ it("passes a call to the model on with the token of the work, and says each limi
   ]);
   expect((await call("two", "POST", "/v1/responses", "{}")).status).toBe(401);
   expect(asked).toHaveLength(4);
+});
+
+it("says the limit even when the Runtime refuses before it has read a large call", async () =>
+{
+  await workOf("one");
+  model = { ...model, status: 418 };
+  for (let time = 0; time < 5; time++)
+  {
+    const refused = await call("one", "POST", "/v1/responses", "x".repeat(8 * 1024 * 1024));
+    expect([refused.status, await refused.json()]).toEqual([
+      403,
+      { error: { code: "WORK_LIMIT_REACHED", message: "WORK_LIMIT_REACHED" } },
+    ]);
+  }
+});
+
+it("keeps no more of a person than the limit, between their files and the conversation", async () =>
+{
+  await workOf("one");
+  await storage.put("app/tenant/bia/saved/x", { bytes: Buffer.alloc(100), contentType: "text/plain" });
+  const put = async (path: string, bytes: number): Promise<number> =>
+    (await call("one", "PUT", `/computer/files/${path}`, "x".repeat(bytes))).status;
+  expect(await put("saved/a", 8)).toBe(204);
+  expect(await put("thread/t", 4)).toBe(204);
+  expect(await put("saved/b", 1)).toBe(413);
+  expect(await put("thread/t", 5)).toBe(413);
+  expect(storage.text("app/tenant/ana/thread/t")).toBe("xxxx");
+  // The file that takes the place of another counts once, and what is given back does not count.
+  expect(await put("saved/a", 7)).toBe(204);
+  expect(await put("saved/b", 1)).toBe(204);
+  expect(await put("outputs/big", 10)).toBe(204);
 });
 
 it("erases a person: the computer, the place and the files, and nobody else's", async () =>

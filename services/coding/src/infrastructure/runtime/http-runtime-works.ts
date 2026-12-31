@@ -15,6 +15,20 @@ const timeoutMs = 30_000;
 
 const TokenAnswerSchema = z.object({ token: z.string().min(1) });
 
+/** Gives each part only when it is asked for. The source is left open when nobody wants the rest. */
+function streamOf(source: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array>
+{
+  const parts = source[Symbol.asyncIterator]();
+  return new ReadableStream<Uint8Array>({
+    pull: async (controller) =>
+    {
+      const part = await parts.next();
+      if (part.done === true) controller.close();
+      else controller.enqueue(part.value);
+    },
+  });
+}
+
 /** The Runtime, which holds the credential of the model, counts what it costs and stops at the limit of money. */
 export class HttpRuntimeWorks implements IRuntimeWorks
 {
@@ -46,28 +60,40 @@ export class HttpRuntimeWorks implements IRuntimeWorks
     return true;
   }
 
-  /** Passes on a call to the model with the token of the work, which is all that the Runtime needs to know. */
-  public callModel(token: string, body: Uint8Array<ArrayBuffer>, signal: AbortSignal): Promise<Response>
+  /** Passes on a call to the model, as it comes. The token alone opens nothing: the Runtime asks for this service's key too. */
+  public async callModel(
+    token: string,
+    body: AsyncIterable<Uint8Array>,
+    signal: AbortSignal,
+  ): Promise<Response>
   {
-    return fetch(`${this.settings.url}/responses`, {
+    // `duplex` lets the body go as it comes; the type of the platform does not know it yet.
+    const call = {
       method: "POST",
       headers: {
-        authorization: `Bearer ${token}`,
+        authorization: await this.access(),
+        "x-jarvix-work-token": token,
         "content-type": "application/json",
         accept: "text/event-stream",
       },
-      body,
+      body: streamOf(body),
+      duplex: "half",
       redirect: "error",
       signal,
-    });
+    } as const;
+    return fetch(`${this.settings.url}/responses`, call);
+  }
+
+  private async access(): Promise<string>
+  {
+    return `Bearer ${(await readFile(this.settings.keyFile, "utf8")).trim()}`;
   }
 
   private async post(path: string, body: object): Promise<Response>
   {
-    const key = (await readFile(this.settings.keyFile, "utf8")).trim();
     return fetch(`${this.settings.url}${path}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      headers: { authorization: await this.access(), "content-type": "application/json" },
       body: JSON.stringify(body),
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),

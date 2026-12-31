@@ -67,15 +67,16 @@ export interface IComputerDesk
   /** True to go on, and false to stop and give back what it managed to do. */
   isToGoOn(request: WorkRequest): Promise<boolean>;
   read(request: WorkRequest, folder: ComputerFolder, path: string): Promise<StoredObject | null>;
-  write(request: WorkRequest, folder: ComputerFolder, path: string, file: StoredObject): Promise<void>;
+  /** False when what stays for the person would be more than a computer can hold. */
+  write(request: WorkRequest, folder: ComputerFolder, path: string, file: StoredObject): Promise<boolean>;
   remove(request: WorkRequest, folder: ComputerFolder, path: string): Promise<void>;
   end(request: WorkRequest, end: ComputerEnd): Promise<void>;
 }
 
-/** Passes on a call to the model; the token of the work is what the Runtime knows it by. */
+/** Passes on a call to the model, with the token of the work that it is for. */
 export type ModelCall = (
   token: string,
-  body: Uint8Array<ArrayBuffer>,
+  body: AsyncIterable<Uint8Array>,
   signal: AbortSignal,
 ) => Promise<Response>;
 
