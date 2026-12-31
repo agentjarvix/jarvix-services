@@ -4,6 +4,9 @@ The lists and the reminders of the people and groups of an application's tenants
 subtasks and assignees. It says which alerts are due; it does not deliver them: it signs a notice and sends it to the
 application, which writes to the person. It has its own data, tests, version and deploy.
 
+The alerts of one person, or of one group, due in the same minute go in one notice, `reminder.due_together`. One alone goes as
+`reminder.due`. An application must read both before it receives notices from this version.
+
 ## Commands
 
 One program, one command per kind of work:

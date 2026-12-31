@@ -126,3 +126,22 @@ it("reads a daily summary with its Reminders, or one kept before they were told,
   expect(ReminderEventSchema.safeParse(counted(7)).success).toBe(true);
   expect(ReminderEventSchema.safeParse(counted(-1)).success).toBe(false);
 });
+
+it("reads the alerts of one person, or of one Group, told together, and refuses those of both or of nobody", () =>
+{
+  const read = (
+    recipientId: string | null,
+    groupId: string | null,
+    reminders: readonly unknown[] = [event.payload],
+  ) =>
+    ReminderEventSchema.safeParse({
+      ...event,
+      event: "reminder.due_together",
+      payload: { recipientId, groupId, idempotencyKey: `reminder-together:${event.id}`, reminders },
+    }).success;
+  expect(read("ana", null)).toBe(true);
+  expect(read(null, "casa")).toBe(true);
+  expect(read("ana", "casa")).toBe(false);
+  expect(read(null, null)).toBe(false);
+  expect(read("ana", null, [])).toBe(false);
+});

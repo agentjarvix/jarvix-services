@@ -3,6 +3,33 @@ import { EventEnvelopeSchema } from "@agentjarvix/sdk/webhook";
 import { z } from "zod";
 import { ApplicationIdSchema } from "../../domain/services/reminder/application-id.ts";
 
+/** What an alert tells of its Reminder. */
+const ReminderDuePayloadSchema = z.strictObject({
+  reminderId: z.uuid(),
+  /** Null for a Group's alert, which then names its Group in `groupId`. */
+  recipientId: ApplicationIdSchema.nullable(),
+  title: z.string().min(1),
+  dueAt: z.iso.datetime(),
+  insistUntilConfirmed: z.boolean(),
+  idempotencyKey: z.string().min(1),
+  assigneeId: ApplicationIdSchema.nullable(),
+  recipient: CapabilitySettingsSchema.nullable(),
+  caseId: z.uuid().nullable(),
+  // A notice kept before the notes were told has none.
+  notes: z.string().nullable().default(null),
+  // A notice kept before these were told has none of them.
+  listName: z.string().min(1).optional(),
+  dueDate: z.iso.date().nullable().optional(),
+  dueTime: z.iso.time({ precision: -1 }).nullable().optional(),
+  /** The Group that owns the Reminder's list; null for a personal list. */
+  groupId: ApplicationIdSchema.nullable().optional(),
+  /** Who created the Reminder, told only for a Group's alert with no assignee, so the application tells them. */
+  createdById: ApplicationIdSchema.nullable().optional(),
+}).refine(
+  ({ recipientId, groupId }) => recipientId !== null || (groupId !== undefined && groupId !== null),
+  { error: "A Group's alert names its Group", path: ["groupId"] },
+);
+
 /**
  * A reminder's alert has come for one recipient, or for a Group when `recipientId` is null: a Reminder of a Group has one
  * alert, which the application tells in the Group, naming its assignee when it has one. The key tells the application
@@ -10,31 +37,27 @@ import { ApplicationIdSchema } from "../../domain/services/reminder/application-
  */
 export const ReminderDueEventSchema = EventEnvelopeSchema.extend({
   event: z.literal("reminder.due"),
+  payload: ReminderDuePayloadSchema,
+});
+
+/**
+ * The alerts of one person, or of one Group when `recipientId` is null, due in the same minute: the application tells them in
+ * one message. Each Reminder is told as it would be alone, with a key of its own. A daily summary, or a Reminder written
+ * to someone outside, never comes here.
+ */
+export const RemindersDueTogetherEventSchema = EventEnvelopeSchema.extend({
+  event: z.literal("reminder.due_together"),
   payload: z.strictObject({
-    reminderId: z.uuid(),
-    /** Null for a Group's alert, which then names its Group in `groupId`. */
     recipientId: ApplicationIdSchema.nullable(),
-    title: z.string().min(1),
-    dueAt: z.iso.datetime(),
-    insistUntilConfirmed: z.boolean(),
+    /** The Group whose alerts these are; null for a person's, whose Reminders may each name a Group. */
+    groupId: ApplicationIdSchema.nullable(),
     idempotencyKey: z.string().min(1),
-    assigneeId: ApplicationIdSchema.nullable(),
-    recipient: CapabilitySettingsSchema.nullable(),
-    caseId: z.uuid().nullable(),
-    // A notice kept before the notes were told has none.
-    notes: z.string().nullable().default(null),
-    // A notice kept before these were told has none of them.
-    listName: z.string().min(1).optional(),
-    dueDate: z.iso.date().nullable().optional(),
-    dueTime: z.iso.time({ precision: -1 }).nullable().optional(),
-    /** The Group that owns the Reminder's list; null for a personal list. */
-    groupId: ApplicationIdSchema.nullable().optional(),
-    /** Who created the Reminder, told only for a Group's alert with no assignee, so the application tells them. */
-    createdById: ApplicationIdSchema.nullable().optional(),
-  }).refine(
-    ({ recipientId, groupId }) => recipientId !== null || (groupId !== undefined && groupId !== null),
-    { error: "A Group's alert names its Group", path: ["groupId"] },
-  ),
+    /** Two or more, unless a Group erased since then took its own out. */
+    reminders: z.array(ReminderDuePayloadSchema).min(1),
+  }).refine(({ recipientId, groupId }) => (recipientId === null) !== (groupId === null), {
+    error: "The alerts are of one person or of one Group",
+    path: ["groupId"],
+  }),
 });
 
 /** The sender of an input of a group is offered a pending item, which the application asks them to keep. */
@@ -170,6 +193,7 @@ export const RoutineChangedEventSchema = EventEnvelopeSchema.extend({
 
 export const ReminderEventSchema = z.discriminatedUnion("event", [
   ReminderDueEventSchema,
+  RemindersDueTogetherEventSchema,
   DailySummaryDueEventSchema,
   ReminderOfferedEventSchema,
   ReminderTalkAlertFiredEventSchema,
