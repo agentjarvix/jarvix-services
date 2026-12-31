@@ -17,15 +17,27 @@ export interface CodingCapacity {
 
 export interface CodingRequest {
   applicationId: Generated<string>;
+  /**
+   * SHA-256 of the token its computer calls with. The token itself is never kept, and this goes away when the work ends.
+   */
   computerTokenHash: string | null;
   endedAt: Timestamp | null;
   endReason: string | null;
   id: string;
+  /**
+   * From when the computer started until it ended, rounded up. The time in the line does not count.
+   */
   machineSeconds: Generated<number | null>;
   outcome: string | null;
   personId: string | null;
   requestedAt: Generated<Timestamp>;
+  /**
+   * The last sign of life since it took a place. A computer that dies is counted only until here.
+   */
   seenAt: Timestamp | null;
+  /**
+   * When to take the computer away and to give the result again. Null before the end, and once both are done.
+   */
   settleAfter: Timestamp | null;
   settleAttempts: Generated<number>;
   startedAt: Timestamp | null;

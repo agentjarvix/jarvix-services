@@ -285,10 +285,11 @@ it("gives each ended request to one pod to settle, again later until it is settl
 {
   const done = await add("tenant", "ana");
   const lost = await add("tenant", "bia");
+  await line.takePlace(2);
+  await line.takePlace(2);
+  // Only now: another tenant that waits would go in before this one's second request.
   const late = await add("other", "ana");
-  await line.takePlace(2);
-  await line.takePlace(2);
-  await line.start(lost);
+  expect(await line.start(lost)).toBe(true);
   await line.end(done, "MONEY_LIMIT");
   await goBack(lost, "seen_at", 100);
   await goBack(late, "waits_until", 600);
