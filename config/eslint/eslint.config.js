@@ -21,6 +21,7 @@ const entitiesByModule = {
   reminders: ["Reminder", "ReminderList", "Routine"],
   finances: [],
   coding: [],
+  "coding-computer": [],
 };
 
 /** Named static definitions: no anonymous object types at use sites, no schemas built at run time. */
@@ -81,6 +82,7 @@ export default typescript.config(
             "services/finances/tsconfig.json",
             "services/finances/persistence/postgresql/tsconfig.json",
             "services/coding/tsconfig.json",
+            "services/coding-computer/tsconfig.json",
             "services/coding/persistence/postgresql/tsconfig.json",
           ],
           noWarnOnMultipleProjects: true,

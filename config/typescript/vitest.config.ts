@@ -162,6 +162,15 @@ export default defineConfig({
       },
       {
         test: {
+          name: "coding-computer",
+          root: "services/coding-computer",
+          include: ["test/**/*.test.ts"],
+          environment: "node",
+          testTimeout: 60000,
+        },
+      },
+      {
+        test: {
           name: "finances",
           globalSetup: [financesPostgresql],
           // Files share the run's PostgreSQL, each file with its own database.
