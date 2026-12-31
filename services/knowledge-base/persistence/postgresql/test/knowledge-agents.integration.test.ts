@@ -168,15 +168,16 @@ async function note(tenant: string, text: string, agentIds?: readonly string[]):
 it("answers for every agent when no list is given, and for only the listed ones when it is", async () =>
 {
   const tenant = `tenant-${randomUUID()}`;
-  const open = await note(tenant, "A recepção da clínica abre às oito horas.");
-  const limited = await note(tenant, "A diretoria da clínica recebe às quartas.", ["agent-one"]);
+  const open = await note(tenant, "O balcão do consultório abre cedo.");
+  const limited = await note(tenant, "A diretoria da clínica recebe quartas.", ["agent-one"]);
+  // The two notes share no word, so a search for one never finds the other.
   // The first note answers for both agents; the second only for the one it names, by search, read, list and read_document.
-  expect(await seenBy(tenant, "agent-one", open, "recepção da clínica")).toEqual(everything);
-  expect(await seenBy(tenant, "agent-two", open, "recepção da clínica")).toEqual(everything);
+  expect(await seenBy(tenant, "agent-one", open, "balcão do consultório")).toEqual(everything);
+  expect(await seenBy(tenant, "agent-two", open, "balcão do consultório")).toEqual(everything);
   expect(await seenBy(tenant, "agent-one", limited, "diretoria da clínica")).toEqual(everything);
   expect(await seenBy(tenant, "agent-two", limited, "diretoria da clínica")).toEqual(nothing);
   // An agent that is created later is served the one with no list, and not the one limited to others.
-  expect(await seenBy(tenant, "agent-three", open, "recepção da clínica")).toEqual(everything);
+  expect(await seenBy(tenant, "agent-three", open, "balcão do consultório")).toEqual(everything);
   expect(await seenBy(tenant, "agent-three", limited, "diretoria da clínica")).toEqual(nothing);
 });
 
