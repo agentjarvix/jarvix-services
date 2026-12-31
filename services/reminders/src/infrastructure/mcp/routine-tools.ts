@@ -91,11 +91,39 @@ const RecordRoutineRunInputSchema = z.strictObject({
   routineId: z.uuid(),
   runId: z.uuid(),
   outcome: z.enum(["CHANGED", "UNCHANGED", "FAILED"]),
+  hasReport: z.boolean().describe("Whether the run has something to send."),
   keepForNextTime: z.string().min(1).nullable().describe(
     "What the next run compares with, of which the first 4,000 characters are kept; null keeps what there is.",
   ),
 });
-const RecordRoutineRunOutputSchema = z.strictObject({ recorded: z.boolean(), paused: z.boolean() });
+const RecordRoutineRunOutputSchema = z.strictObject({
+  recorded: z.boolean(),
+  outcome: z.enum(["CHANGED", "UNCHANGED", "FAILED"]).nullable().describe(
+    "The outcome recorded, by which to send its report or what else is due. Null when nothing was recorded.",
+  ),
+  paused: z.boolean().describe(
+    "Whether this run's failure paused the routine, which a routine.changed notice tells.",
+  ),
+  runsAgain: z.boolean().describe(
+    "Whether a next run is coming: not when the routine is paused, nor when its recurrence has ended.",
+  ),
+  firstRun: z.boolean().describe("Whether there was no earlier result."),
+  name: z.string().nullable(),
+  recipientId: z.string().nullable().describe(
+    "Who the result goes to in private, as the routine is now; null for the Group.",
+  ),
+  groupId: z.string().nullable(),
+});
+const notRecorded: z.infer<typeof RecordRoutineRunOutputSchema> = {
+  recorded: false,
+  outcome: null,
+  paused: false,
+  runsAgain: false,
+  firstRun: false,
+  name: null,
+  recipientId: null,
+  groupId: null,
+};
 
 const noPersonRefusal =
   "Routines are kept for an identified person, in their own conversation or their group's.";
@@ -346,11 +374,13 @@ export function registerApplicationRoutineTools(
 
   server.registerTool("record_routine_run", {
     description:
-      "Tell what came of a run of a routine, by the ids its routine.due notice gave: CHANGED or UNCHANGED since the last run, or FAILED. The third failure in a row pauses the routine, which a routine.changed notice tells. A run already told of, given up, or of a deleted routine is not recorded, and repeating a call changes nothing.",
+      "Tell what came of a run of a routine, by the ids its routine.due notice gave: CHANGED or UNCHANGED since the last run, or FAILED. A first run is recorded as CHANGED with a report and as FAILED without one; a later one told as CHANGED with no report, as UNCHANGED. The third failure in a row pauses the routine, which a routine.changed notice tells. A run already told of, given up, or of a deleted routine is not recorded, and repeating a call changes nothing.",
     inputSchema: RecordRoutineRunInputSchema,
     outputSchema: RecordRoutineRunOutputSchema,
   }, (input) =>
-    sized(log, "record_routine_run", async () => ({
-      ...await routines.recordRun(scope, input, now().toISOString()),
-    })));
+    sized(log, "record_routine_run", async () =>
+    {
+      const recorded = await routines.recordRun(scope, input, now().toISOString());
+      return recorded === null ? notRecorded : { recorded: true, ...recorded };
+    }));
 }

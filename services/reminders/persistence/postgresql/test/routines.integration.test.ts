@@ -47,7 +47,16 @@ const FoundSchema = z.object({ routines: z.array(RoutineSchema) });
 const PausedSchema = z.object({ paused: z.boolean(), refused: z.string().optional() });
 const StartedSchema = z.object({ started: z.boolean(), refused: z.string().optional() });
 const DeletedSchema = z.object({ deleted: z.boolean(), refused: z.string().optional() });
-const RecordedSchema = z.object({ recorded: z.boolean(), paused: z.boolean() });
+const RecordedSchema = z.object({
+  recorded: z.boolean(),
+  outcome: z.string().nullable(),
+  paused: z.boolean(),
+  runsAgain: z.boolean(),
+  firstRun: z.boolean(),
+  name: z.string().nullable(),
+  recipientId: z.string().nullable(),
+  groupId: z.string().nullable(),
+});
 const ErasedSchema = z.object({ erased: z.boolean() });
 
 type RoutineDue = z.infer<typeof RoutineDueEventSchema>["payload"];
@@ -212,12 +221,17 @@ function changedIn(events: readonly ReminderEvent[]): readonly RoutineChanged[]
   return events.flatMap((event) => event.event === "routine.changed" ? [event.payload] : []);
 }
 
-function record(run: RoutineDue | undefined, outcome: string, keepForNextTime: string | null = null)
+function record(
+  run: RoutineDue | undefined,
+  outcome: string,
+  keepForNextTime: string | null = null,
+  hasReport = outcome === "CHANGED",
+)
 {
   return tool(
     alone(ana),
     "record_routine_run",
-    { routineId: run?.routineId, runId: run?.runId, outcome, keepForNextTime },
+    { routineId: run?.routineId, runId: run?.runId, outcome, hasReport, keepForNextTime },
     RecordedSchema,
   );
 }
@@ -247,9 +261,13 @@ it("runs a person's routine at its time, once, with what the last run kept", asy
   });
   expect(await only(alone(ana))).toMatchObject({ running: true, nextRunAt: "2027-01-11T14:00" });
   expect(await sweptAt("2027-01-04T17:01:00Z")).toEqual([]);
-  expect(await record(first, "CHANGED", "Edital 12, até 30/01")).toEqual({ recorded: true, paused: false });
+  expect(await record(first, "CHANGED", "Edital 12, até 30/01")).toMatchObject({
+    recorded: true,
+    paused: false,
+    runsAgain: true,
+  });
   // Told again, the same run changes nothing.
-  expect(await record(first, "FAILED")).toEqual({ recorded: false, paused: false });
+  expect(await record(first, "FAILED")).toMatchObject({ recorded: false, paused: false, runsAgain: false });
   const [second] = dueIn(await sweptAt("2027-01-11T17:00:00Z"));
   expect(second).toMatchObject({ lastResult: "Edital 12, até 30/01", lastRunAt: "2027-01-04T17:01:00Z" });
   // Nothing new and nothing to keep leaves what was kept.
@@ -348,18 +366,29 @@ it("pauses after three failures in a row, tells it once, and starts counting aga
   for (const [index, day] of days.entries())
   {
     const [run] = dueIn(await sweptAt(`2027-01-${day}T17:00:00Z`));
-    expect(await record(run, outcomes[index] ?? "")).toEqual({ recorded: true, paused: false });
+    expect(await record(run, outcomes[index] ?? "")).toMatchObject({
+      recorded: true,
+      paused: false,
+      runsAgain: true,
+    });
   }
   const [last] = dueIn(await sweptAt("2027-02-01T17:00:00Z"));
-  expect(await record(last, "FAILED")).toEqual({ recorded: true, paused: true });
+  expect(await record(last, "FAILED")).toMatchObject({ recorded: true, paused: true, runsAgain: false });
   expect(await sweptAt("2027-02-01T17:01:00Z")).toMatchObject([{
     event: "routine.changed",
-    payload: { action: "PAUSED", pauseReason: "FAILURES", byId: null, recipientId: ana, groupId: null },
+    payload: {
+      action: "PAUSED",
+      pauseReason: "FAILURES",
+      runsAgain: null,
+      byId: null,
+      recipientId: ana,
+      groupId: null,
+    },
   }]);
   expect(await sweptAt("2027-02-08T17:00:00Z")).toEqual([]);
   await tool(alone(ana), "resume_routine", { routineId: id }, SavedSchema);
   const [again] = dueIn(await sweptAt("2027-02-15T17:00:00Z"));
-  expect(await record(again, "FAILED")).toEqual({ recorded: true, paused: false });
+  expect(await record(again, "FAILED")).toMatchObject({ recorded: true, paused: false, runsAgain: true });
 });
 
 it("skips a run due while another is going on, and gives up one nobody answers for", async () =>
@@ -376,11 +405,75 @@ it("skips a run due while another is going on, and gives up one nobody answers f
   expect(await only(alone(ana))).toMatchObject({ running: true, nextRunAt: "2027-01-02T14:00" });
   expect(changedIn(await sweptAt("2027-01-01T19:31:00Z"))).toMatchObject([{
     action: "RUN_FAILED",
+    runsAgain: true,
     byId: null,
     recipientId: ana,
   }]);
-  expect(await record(asked, "CHANGED", "tarde demais")).toEqual({ recorded: false, paused: false });
+  expect(await record(asked, "CHANGED", "tarde demais")).toMatchObject({
+    recorded: false,
+    paused: false,
+    runsAgain: false,
+  });
   expect(await only(alone(ana))).toMatchObject({ running: false, lastOutcome: "FAILED", state: "ACTIVE" });
+});
+
+it("records a first run with nothing to tell as a failure, and a later one as unchanged", async () =>
+{
+  await created(alone(ana));
+  const [first] = dueIn(await sweptAt("2027-01-04T17:00:00Z"));
+  expect(await record(first, "UNCHANGED")).toEqual({
+    recorded: true,
+    outcome: "FAILED",
+    paused: false,
+    runsAgain: true,
+    firstRun: true,
+    name: "Editais novos",
+    recipientId: ana,
+    groupId: null,
+  });
+  // Still a first one: the run before it told nothing.
+  const [second] = dueIn(await sweptAt("2027-01-11T17:00:00Z"));
+  expect(await record(second, "CHANGED")).toMatchObject({ outcome: "CHANGED", firstRun: true });
+  const [third] = dueIn(await sweptAt("2027-01-18T17:00:00Z"));
+  expect(await record(third, "UNCHANGED")).toMatchObject({ outcome: "UNCHANGED", firstRun: false });
+});
+
+it("answers where a result goes as the routine is when its run ends, and starts anew in the Group", async () =>
+{
+  const id = await created(inTeam(ana), { resultsInPrivate: true });
+  const [before] = dueIn(await sweptAt("2027-01-04T17:00:00Z"));
+  expect(await record(before, "CHANGED", "Edital 12")).toMatchObject({ recipientId: ana, groupId: team });
+  const [moved] = dueIn(await sweptAt("2027-01-11T17:00:00Z"));
+  await tool(inTeam(ana), "save_routine", { routineId: id, resultsInPrivate: false }, SavedSchema);
+  expect(await record(moved, "UNCHANGED")).toMatchObject({
+    outcome: "FAILED",
+    firstRun: true,
+    recipientId: null,
+    groupId: team,
+  });
+});
+
+it("tells that a run asked by hand of a paused routine failed, with no next one, whoever finds it out", async () =>
+{
+  const id = await created(alone(ana));
+  await tool(alone(ana), "pause_routine", { routineId: id }, PausedSchema);
+  await sweptAt("2027-01-01T12:01:00Z");
+  // More failures than the three that pause an active one: there is nothing to pause, so each is told as a failure.
+  for (const hour of ["13", "14", "15"])
+  {
+    clock = new Date(`2027-01-01T${hour}:00:00Z`);
+    expect((await tool(alone(ana), "run_routine_now", { routineId: id }, StartedSchema)).started).toBe(true);
+    const [run] = dueIn(await sweptAt(`2027-01-01T${hour}:01:00Z`));
+    expect(await record(run, "FAILED")).toMatchObject({ recorded: true, paused: false, runsAgain: false });
+  }
+  clock = new Date("2027-01-01T16:00:00Z");
+  await tool(alone(ana), "run_routine_now", { routineId: id }, StartedSchema);
+  await sweptAt("2027-01-01T16:01:00Z");
+  expect(changedIn(await sweptAt("2027-01-01T19:01:00Z"))).toMatchObject([{
+    action: "RUN_FAILED",
+    runsAgain: false,
+    recipientId: ana,
+  }]);
 });
 
 it("opens one run when two sweeps pass at once, and one for several missed while nothing swept", async () =>
@@ -445,8 +538,9 @@ it("ends with its last day, and refuses one that would never run", async () =>
   expect((await tool(alone(ana), "save_routine", { ...monday, ...until("2026-12-31") }, SavedSchema)).refused)
     .toContain("never run");
   await created(alone(ana), until("2027-01-01"));
-  expect(dueIn(await sweptAt("2027-01-01T17:00:00Z"))).toHaveLength(1);
+  const [last] = dueIn(await sweptAt("2027-01-01T17:00:00Z"));
   expect((await only(alone(ana)))?.state).toBe("ENDED");
+  expect(await record(last, "FAILED")).toMatchObject({ recorded: true, paused: false, runsAgain: false });
 });
 
 it("erases routines and what they kept with their person, Group and tenant, and keeps tenants apart", async () =>

@@ -14,6 +14,7 @@ import type {
   RoutineSaved,
   RoutineTerms,
 } from "../../../domain/repositories/routine/i-routine-repository.ts";
+import { outcomeToRecord } from "../../../domain/services/routine/routine-run-outcome.ts";
 import type { DB } from "../generated/database.ts";
 import { inScope } from "../tenant-transaction.ts";
 
@@ -124,6 +125,8 @@ export class PostgreSqlRoutines implements IRoutineRepository
           // What was kept from results sent in private is not for the Group.
           lastResult: sql`CASE WHEN routine.results_in_private AND NOT ${routine.resultsInPrivate}::boolean
             THEN NULL ELSE routine.last_result END`,
+          lastOutcome: sql`CASE WHEN routine.results_in_private AND NOT ${routine.resultsInPrivate}::boolean
+            THEN NULL ELSE routine.last_outcome END`,
         })
       ).execute();
       await this.tell(transaction, routine.id, "CHANGED", terms.toldById, terms.now);
@@ -195,6 +198,13 @@ export class PostgreSqlRoutines implements IRoutineRepository
         ...(createdById === routine.createdById || !routine.resultsInPrivate
           ? {}
           : { resultsInPrivate: null, lastResult: null }),
+        // With no result left for whoever takes it over, their first run is a first one.
+        ...(createdById === routine.createdById
+          ? {}
+          : {
+            lastOutcome: sql`CASE WHEN routine.last_result IS NULL OR routine.results_in_private THEN NULL
+              ELSE routine.last_outcome END`,
+          }),
       }).where("id", "=", routineId).execute();
       await this.tell(transaction, routineId, "RESUMED", terms.toldById, terms.now);
       return this.saved(transaction, routineId);
@@ -223,14 +233,36 @@ export class PostgreSqlRoutines implements IRoutineRepository
     });
   }
 
-  recordRun(scope: ReminderScope, result: RoutineRunResult, now: string): Promise<RoutineRunRecorded>
+  recordRun(scope: ReminderScope, result: RoutineRunResult, now: string): Promise<RoutineRunRecorded | null>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
+      const run = await transaction.selectFrom("routine").select([
+        "name",
+        "ownerId",
+        "ownerKind",
+        "createdById",
+        "resultsInPrivate",
+        "lastResult",
+        "lastOutcome",
+      ]).where("id", "=", result.routineId).where("runId", "=", result.runId).forUpdate().executeTakeFirst();
+      if (run === undefined) return null;
+      const firstRun = run.lastResult === null && (run.lastOutcome === null || run.lastOutcome === "FAILED");
+      const outcome = outcomeToRecord(result.outcome, result.hasReport, firstRun);
       const { rows } = await sql<EndedRow>`SELECT routine_end_run(${result.routineId}, ${result.runId},
-        ${result.outcome}, ${result.keepForNextTime}, ${now}::timestamptz) AS paused`.execute(transaction);
-      const paused = rows[0]?.paused ?? null;
-      return { recorded: paused !== null, paused: paused === true };
+        ${outcome}, ${result.keepForNextTime}, ${now}::timestamptz) AS paused`.execute(transaction);
+      const next = await transaction.selectFrom("routine").select("id").where("id", "=", result.routineId)
+        .where("pausedAt", "is", null).where("nextRunAt", "is not", null).executeTakeFirst();
+      const isPerson = run.ownerKind === "PERSON";
+      return {
+        outcome,
+        paused: rows[0]?.paused === true,
+        runsAgain: next !== undefined,
+        firstRun,
+        name: run.name,
+        recipientId: isPerson || run.resultsInPrivate === true ? run.createdById : null,
+        groupId: isPerson ? null : run.ownerId,
+      };
     });
   }
 

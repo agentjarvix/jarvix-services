@@ -158,6 +158,8 @@ export const RoutineChangedEventSchema = EventEnvelopeSchema.extend({
     byId: ApplicationIdSchema.nullable(),
     /** Why a paused one stopped; null for every other action. */
     pauseReason: z.enum(["ASKED", "FAILURES", "CREATOR_LEFT"]).nullable(),
+    /** After a run that failed, whether a next one is coming; null for every other action. */
+    runsAgain: z.boolean().nullable(),
     recipientId: ApplicationIdSchema.nullable(),
     groupId: ApplicationIdSchema.nullable(),
     idempotencyKey: z.string().min(1),

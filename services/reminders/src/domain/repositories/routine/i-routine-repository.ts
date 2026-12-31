@@ -52,16 +52,27 @@ export interface RoutineRunResult
   readonly routineId: string;
   readonly runId: string;
   readonly outcome: RoutineOutcome;
+  /** Whether the run has something to send. */
+  readonly hasReport: boolean;
   /** What the next run compares with; null keeps what there is. */
   readonly keepForNextTime: string | null;
 }
 
-/** Whether a run's result was kept, and whether the routine is paused now. */
+/** What was recorded of a run, and what telling of it needs, as the routine is when the run ends. */
 export interface RoutineRunRecorded
 {
-  /** False when that run is not the one going on: already told, given up, or its routine deleted. */
-  readonly recorded: boolean;
+  /** The outcome kept, which a first run or one with no report can make another than the one told. */
+  readonly outcome: RoutineOutcome;
+  /** Whether this run's failure paused the routine. One that was already paused is false. */
   readonly paused: boolean;
+  /** Whether a next run is coming: not when the routine is paused, nor when its recurrence has ended. */
+  readonly runsAgain: boolean;
+  /** Whether there was no earlier result, for where its results go now. */
+  readonly firstRun: boolean;
+  readonly name: string;
+  /** Who its result is for in private; null when it is for the Group. */
+  readonly recipientId: string | null;
+  readonly groupId: string | null;
 }
 
 /** The routines of the people and Groups of an application's tenants. The sweep of the Reminders opens their runs. */
@@ -88,5 +99,6 @@ export interface IRoutineRepository
   /** Open a run now, apart from its schedule; false when one is going on. */
   runNow(scope: ReminderScope, routineId: string, now: string): Promise<boolean>;
   delete(scope: ReminderScope, routineId: string, now: string, toldById: string | null): Promise<void>;
-  recordRun(scope: ReminderScope, result: RoutineRunResult, now: string): Promise<RoutineRunRecorded>;
+  /** Null when that run is not the one going on: already told, given up, or its routine deleted. */
+  recordRun(scope: ReminderScope, result: RoutineRunResult, now: string): Promise<RoutineRunRecorded | null>;
 }
