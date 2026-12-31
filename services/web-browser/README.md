@@ -10,6 +10,7 @@ for a place, with ids, times and kinds.
 - One MCP tool at `/mcp`, `open_page`, with a public address, a lane and, optionally, less time than the lane gives.
   The result is one text block of JSON: the final address, the status the site answered, the content type and the HTML
   without `script`, `style` and `noscript`. A page over 5 MB (counted after that) is refused with `TOO_LARGE`, never cut.
+  With `format: "TEXT"` it gives only the words of the page, in `text`, instead of the HTML.
 - When it cannot give the page it answers an error with a code: `BUSY`, `TOO_LARGE`, `NOT_PUBLIC` (blocked), `TIMEOUT`,
   `NOT_A_PAGE` (a PDF or a download) or `CANNOT_OPEN`.
 - Two lanes, each with places of its own: `CONVERSATION` (3 places, 8 s) for a person who waits, and `SITE` (1 place,

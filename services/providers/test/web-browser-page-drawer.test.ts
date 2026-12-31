@@ -15,22 +15,29 @@ interface AskedPage
   readonly address: string;
   readonly lane: string;
   readonly seconds: number | undefined;
+  readonly format: string | undefined;
   readonly authorization: string | undefined;
   readonly caller: string;
 }
 
-const InputSchema = z.object({ address: z.string(), lane: z.string(), seconds: z.number().optional() });
+const InputSchema = z.object({
+  address: z.string(),
+  lane: z.string(),
+  seconds: z.number().optional(),
+  format: z.string().optional(),
+});
 const pageAddress = "https://lima.example/";
 const asked: AskedPage[] = [];
+let requests = 0;
 /** What the made-up Web Browser answers; it never answers while this is null. */
 let answer: Answer | null = null;
 let server: Server;
 let url: URL;
 
-function opened(html: string, httpStatus = 200): Answer
+function opened(text: string, httpStatus = 200): Answer
 {
   return {
-    text: JSON.stringify({ finalAddress: pageAddress, httpStatus, contentType: "text/html", html }),
+    text: JSON.stringify({ finalAddress: pageAddress, httpStatus, contentType: "text/html", text }),
   };
 }
 
@@ -38,6 +45,7 @@ beforeAll(async () =>
 {
   server = createServer((request, response) =>
   {
+    requests += 1;
     const { authorization, ...headers } = request.headers;
     const caller = `${String(headers["x-jarvix-application"])}/${String(headers["x-jarvix-tenant"])}`;
     const handler = createMcpHandler(() =>
@@ -49,6 +57,7 @@ beforeAll(async () =>
           address: input.address,
           lane: input.lane,
           seconds: input.seconds,
+          format: input.format,
           authorization,
           caller,
         });
@@ -76,6 +85,7 @@ beforeAll(async () =>
 beforeEach(() =>
 {
   asked.length = 0;
+  requests = 0;
 });
 
 afterAll(async () =>
@@ -88,7 +98,7 @@ const caller = { applicationId: "app", tenantId: "clínica 1" };
 
 it("asks for the page as one of a conversation, for the tenant of each search, and gives its words", async () =>
 {
-  answer = opened("<body><h1>Lima</h1><p>Open today</p></body>");
+  answer = opened("Lima Open today");
   const drawer = new WebBrowserPageDrawer(url, () => Promise.resolve("token"));
   const pages = await Promise.all([
     drawer.draw(pageAddress, caller, 5900),
@@ -98,7 +108,7 @@ it("asks for the page as one of a conversation, for the tenant of each search, a
     { status: "DRAWN", text: "Lima Open today" },
     { status: "DRAWN", text: "Lima Open today" },
   ]);
-  const page = { address: pageAddress, lane: "CONVERSATION", authorization: "Bearer token" };
+  const page = { address: pageAddress, lane: "CONVERSATION", format: "TEXT", authorization: "Bearer token" };
   expect(asked.toSorted((one, other) => Number(one.seconds) - Number(other.seconds))).toEqual([
     { ...page, seconds: 5, caller: "app/cl%C3%ADnica%201" },
     { ...page, seconds: 8, caller: "app/2" },
@@ -121,7 +131,7 @@ it.each([
 
 it("does not take the page of an error or of a block of the site for the page", async () =>
 {
-  answer = opened("<p>Access denied</p>", 403);
+  answer = opened("Access denied", 403);
   const drawer = new WebBrowserPageDrawer(url, () => Promise.resolve("token"));
   expect(await drawer.draw(pageAddress, caller, 5000)).toEqual({ status: "REFUSED" });
   await drawer.close();
@@ -139,9 +149,26 @@ it("answers in its time when the service does not, also while it still asks for 
   await drawer.close();
 });
 
+it("keeps the connection when a page takes too long", async () =>
+{
+  answer = opened("Ready");
+  const drawer = new WebBrowserPageDrawer(url, () => Promise.resolve("token"));
+  expect(await drawer.draw(pageAddress, caller, 5000)).toEqual({ status: "DRAWN", text: "Ready" });
+  const connecting = requests - asked.length;
+  expect(connecting).toBeGreaterThan(0);
+  answer = null;
+  expect(await drawer.draw(pageAddress, caller, 200)).toEqual({ status: "TIMEOUT" });
+  expect(await drawer.draw(pageAddress, caller, 200)).toEqual({ status: "TIMEOUT" });
+  answer = opened("Ready");
+  expect(await drawer.draw(pageAddress, caller, 5000)).toEqual({ status: "DRAWN", text: "Ready" });
+  expect(asked).toHaveLength(4);
+  expect(requests - asked.length).toBe(connecting);
+  await drawer.close();
+});
+
 it("says that the browser is down when it is not reached or gives no access, and asks again at the next page", async () =>
 {
-  answer = opened("<p>Back</p>");
+  answer = opened("Back");
   const nowhere = new WebBrowserPageDrawer(
     new URL("http://127.0.0.1:1/mcp"),
     () => Promise.resolve("token"),

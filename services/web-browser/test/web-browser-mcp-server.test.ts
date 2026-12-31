@@ -146,6 +146,24 @@ describe("The door of the Web Browser", () =>
     }
   });
 
+  it("gives only the words of a page when the caller asks for text", async () =>
+  {
+    renderer.html = "<html><head><title>City</title></head><body><h1>Hours</h1><p>8 to 18</p></body></html>";
+    const client = await connect();
+    const result = await client.callTool({
+      name: "open_page",
+      arguments: { address: "https://example.test/horarios", lane: "CONVERSATION", format: "TEXT" },
+    });
+    await client.close();
+    const [block] = Array.isArray(result.content) ? result.content : [];
+    expect(JSON.parse(block?.type === "text" ? block.text : "")).toEqual({
+      finalAddress: "https://example.test/horarios",
+      httpStatus: 200,
+      contentType: "text/html",
+      text: "Hours 8 to 18",
+    });
+  });
+
   it("counts a page for the application and the tenant that the caller names, and for the caller itself when it names none", async () =>
   {
     const arguments_ = { address: "https://example.test/horarios", lane: "SITE" };

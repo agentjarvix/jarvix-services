@@ -11,8 +11,9 @@ const paragraph =
   "We fix pipes, taps and water heaters every day of the week, from eight in the morning to ten at night.";
 
 /**
- * The same table is in the web-search capability (jarvix-capabilities) and in providers (jarvix-services): each has its
- * own copy of the page reader, and a change made in only one of them fails here. Change both tables together.
+ * The same table is in the web-search capability (jarvix-capabilities) and, in jarvix-services, in providers and
+ * web-browser: each has its own copy of the page reader, and a change made in only one of them fails its test. Change the
+ * tables together.
  */
 export const readablePages: readonly ReadablePage[] = [
   { name: "an empty page", html: "", text: "", isSparse: true },
