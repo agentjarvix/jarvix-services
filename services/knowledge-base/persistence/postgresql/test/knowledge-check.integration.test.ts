@@ -939,6 +939,11 @@ it("keeps answering with a file that cannot be reached for a while, and stops an
   await pass(web, [], checkSettings(), files.dependencies());
   expect(await store.search(scope, "ingresso custa", 5)).toEqual([]);
   expect((await documentsOf(sourceId))[0]?.removed).toBe(true);
+  // The same bytes are there again: it answers as before.
+  files.files.set(manual, pdfOf("um"));
+  web.time += 86_400_000;
+  expect(await pass(web, [], checkSettings(), files.dependencies())).toMatchObject({ files: 1, failed: 0 });
+  expect((await store.search(scope, "ingresso", 5))[0]).toMatchObject({ address: manual, version: 1 });
 });
 
 it("reads a new tenant's files in one pass, one conversion and a pause after each, and re-checks them one file per tenant per pass", async () =>

@@ -817,7 +817,9 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
         JOIN document_original o ON o.version_id = v.id
         WHERE d.application_id = ${scope.applicationId} AND d.tenant_id = ${scope.tenantId}
-          AND d.source_id = ${sourceId} AND d.address = ${address}`.execute(transaction);
+          AND d.source_id = ${sourceId} AND d.address = ${address} AND d.removed_at IS NULL`.execute(
+        transaction,
+      );
       return rows[0]?.hash ?? null;
     });
   }

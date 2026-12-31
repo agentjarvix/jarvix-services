@@ -86,7 +86,7 @@ export interface IKnowledgeSchedule
     seen: readonly string[],
     keep: string,
   ): Promise<number>;
-  /** The SHA-256 of the original of the version in force of a document of the source, in hex; null when there is none. */
+  /** The SHA-256 of the original of the version in force of a document of the source, in hex; null when there is none, or it no longer answers. */
   openOriginalHash(scope: KnowledgeScope, sourceId: string, address: string): Promise<string | null>;
   /** The site needed the Web Browser: its next pages go straight to it. */
   markNeedsBrowser(scope: KnowledgeScope, sourceId: string): Promise<void>;
