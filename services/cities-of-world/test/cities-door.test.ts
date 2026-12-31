@@ -106,10 +106,10 @@ beforeAll(async () =>
   door = createCitiesDoor(
     {
       access: { issuer, audience, jwksUri: `${jwksUrl}/jwks` },
-      trustedApplications: new Set([runtimeClient]),
+      trustedPlatforms: new Set([runtimeClient]),
     },
     {
-      servers: { "/mcp": whoamiServer, "/mcp/application": whoamiServer },
+      servers: { "/mcp": whoamiServer, "/mcp/platform": whoamiServer },
       log: (entry) => entries.push(entry),
     },
   );
@@ -121,38 +121,57 @@ afterAll(async () =>
   await Promise.all([close(door), close(jwksServer)]);
 });
 
-describe.each(["/mcp", "/mcp/application"])("the door of the cities service at %s", (path) =>
+describe.each(["/mcp", "/mcp/platform"])("the door of the cities service at %s", (path) =>
 {
   it("gives the same caller to a direct call and to a call through the Runtime", async () =>
   {
     const direct = await whoami(path, {
       authorization: `Bearer ${await access("app-one")}`,
-      "x-jarvix-tenant": "tenant-1",
+      "x-jarvix-platform": "app-one",
+      "x-jarvix-tenant": "customer-1",
+      "x-jarvix-agent": "agent-1",
       "x-jarvix-person": encodeURIComponent("pessoa João"),
     });
     const throughRuntime = await whoami(path, {
       authorization: `Bearer ${await access(runtimeClient)}`,
-      "x-jarvix-application": "app-one",
-      "x-jarvix-tenant": "tenant-1",
+      "x-jarvix-platform": "app-one",
+      "x-jarvix-tenant": "customer-1",
+      "x-jarvix-agent": "agent-1",
       "x-jarvix-person": encodeURIComponent("pessoa João"),
       "x-jarvix-run": "CAPTURE",
     });
     expect(direct).toEqual({
-      caller: { applicationId: "app-one", tenantId: "tenant-1", personId: "pessoa João" },
+      caller: { platformId: "app-one", tenantId: "customer-1", agentId: "agent-1", personId: "pessoa João" },
     });
     expect(throughRuntime).toEqual({
-      caller: { applicationId: "app-one", tenantId: "tenant-1", personId: "pessoa João", run: "CAPTURE" },
+      caller: {
+        platformId: "app-one",
+        tenantId: "customer-1",
+        agentId: "agent-1",
+        personId: "pessoa João",
+        run: "CAPTURE",
+      },
     });
     expect(entries.at(-1)).toEqual({ status: 200, run: "CAPTURE" });
   });
 
-  it("refuses a direct call that names another application", async () =>
+  it("still serves a call of the earlier kind: the application header is the platform and the tenant header is the agent", async () =>
+  {
+    const earlier = await whoami(path, {
+      authorization: `Bearer ${await access("app-one")}`,
+      "x-jarvix-tenant": "agent-1",
+    });
+    expect(earlier).toEqual({ caller: { platformId: "app-one", agentId: "agent-1" } });
+  });
+
+  it("refuses a direct call that names another platform", async () =>
   {
     expect(
       await status(path, {
         authorization: `Bearer ${await access("app-one")}`,
-        "x-jarvix-application": "app-two",
-        "x-jarvix-tenant": "tenant-1",
+        "x-jarvix-platform": "app-two",
+        "x-jarvix-tenant": "customer-1",
+        "x-jarvix-agent": "agent-1",
       }),
     ).toBe(403);
   });
@@ -161,16 +180,23 @@ describe.each(["/mcp", "/mcp/application"])("the door of the cities service at %
   {
     const authorization = `Bearer ${await access("app-one")}`;
     expect(await status(path, { authorization })).toBe(400);
-    expect(await status(path, { authorization, "x-jarvix-tenant": "" })).toBe(400);
-    expect(await status(path, { authorization, "x-jarvix-tenant": "t".repeat(201) })).toBe(400);
-    expect(await status(path, { authorization, "x-jarvix-tenant": "%E0%A4%A" })).toBe(400);
-    expect(await status(path, { authorization, "x-jarvix-tenant": "%20%20" })).toBe(400);
+    const named = { authorization, "x-jarvix-platform": "app-one", "x-jarvix-tenant": "customer-1" };
+    expect(await status(path, { ...named, "x-jarvix-agent": "" })).toBe(400);
+    expect(await status(path, { ...named, "x-jarvix-agent": "t".repeat(201) })).toBe(400);
+    expect(await status(path, { ...named, "x-jarvix-agent": "%E0%A4%A" })).toBe(400);
+    expect(await status(path, { ...named, "x-jarvix-agent": "%20%20" })).toBe(400);
+    // A call of the new kind needs all three: the agent is never read as its customer, nor the customer as its agent.
+    expect(await status(path, { authorization, "x-jarvix-platform": "app-one", "x-jarvix-agent": "agent-1" }))
+      .toBe(400);
+    expect(
+      await status(path, { authorization, "x-jarvix-tenant": "customer-1", "x-jarvix-agent": "agent-1" }),
+    ).toBe(400);
   });
 
   it("refuses a call whose access is missing or not valid, before reading any header", async () =>
   {
-    expect(await status(path, { "x-jarvix-tenant": "tenant-1" })).toBe(401);
-    expect(await status(path, { authorization: "Bearer not-an-access", "x-jarvix-tenant": "tenant-1" })).toBe(
+    expect(await status(path, { "x-jarvix-tenant": "agent-1" })).toBe(401);
+    expect(await status(path, { authorization: "Bearer not-an-access", "x-jarvix-tenant": "agent-1" })).toBe(
       401,
     );
   });
@@ -178,7 +204,7 @@ describe.each(["/mcp", "/mcp/application"])("the door of the cities service at %
 
 it("answers only at the two paths, exactly", async () =>
 {
-  for (const path of ["/other", "/", "/mcp/", "/mcp/application/", "/mcp/application/more", "/mcp/other"])
+  for (const path of ["/other", "/", "/mcp/", "/mcp/platform/", "/mcp/platform/more", "/mcp/other"])
   {
     expect((await fetch(`${doorUrl}${path}`)).status).toBe(404);
   }

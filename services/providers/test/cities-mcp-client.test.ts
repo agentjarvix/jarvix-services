@@ -16,8 +16,9 @@ const revision = { divisionId: "d1", release: "2026-11-19.0", boundaryDigest: di
 interface Seen
 {
   readonly authorization: string | undefined;
-  readonly application: string | undefined;
+  readonly platform: string | undefined;
   readonly tenant: string | undefined;
+  readonly agent: string | undefined;
   readonly tool: string;
 }
 
@@ -45,8 +46,9 @@ const ClassifyPointsInput = z.strictObject({
 interface SeenHeaders
 {
   readonly authorization?: string;
-  readonly application?: string;
+  readonly platform?: string;
   readonly tenant?: string;
+  readonly agent?: string;
 }
 
 function tools(headers: SeenHeaders): McpServer
@@ -57,8 +59,9 @@ function tools(headers: SeenHeaders): McpServer
     calls.push(tool);
     seen.push({
       authorization: headers.authorization,
-      application: headers.application,
+      platform: headers.platform,
       tenant: headers.tenant,
+      agent: headers.agent,
       tool,
     });
   };
@@ -122,11 +125,14 @@ beforeAll(async () =>
         ...(request.headers.authorization === undefined
           ? {}
           : { authorization: request.headers.authorization }),
-        ...(typeof request.headers["x-jarvix-application"] === "string"
-          ? { application: request.headers["x-jarvix-application"] }
+        ...(typeof request.headers["x-jarvix-platform"] === "string"
+          ? { platform: request.headers["x-jarvix-platform"] }
           : {}),
         ...(typeof request.headers["x-jarvix-tenant"] === "string"
           ? { tenant: request.headers["x-jarvix-tenant"] }
+          : {}),
+        ...(typeof request.headers["x-jarvix-agent"] === "string"
+          ? { agent: request.headers["x-jarvix-agent"] }
           : {}),
       })
     );
@@ -136,7 +142,7 @@ beforeAll(async () =>
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port");
-  url = new URL(`http://127.0.0.1:${String(address.port)}/mcp/application`);
+  url = new URL(`http://127.0.0.1:${String(address.port)}/mcp/platform`);
 });
 
 afterAll(async () =>
@@ -148,11 +154,12 @@ afterAll(async () =>
   });
 });
 
-it("asks cities in one call for each batch, naming its application and tenant and sending its access", async () =>
+it("asks cities in one call for each batch, naming its platform and agent and sending its access", async () =>
 {
   const cities = new CitiesMcpClient(url, {
-    applicationId: "providers app",
-    tenantId: "tenant/1",
+    platformId: "providers app",
+    tenantId: "customer/1",
+    agentId: "agent/1",
     accessToken: () => Promise.resolve("the-access"),
   });
   const regions = await cities.readRegions([regionId]);
@@ -175,8 +182,9 @@ it("asks cities in one call for each batch, naming its application and tenant an
   for (const entry of seen)
   {
     expect(entry.authorization).toBe("Bearer the-access");
-    expect(decodeURIComponent(entry.application ?? "")).toBe("providers app");
-    expect(decodeURIComponent(entry.tenant ?? "")).toBe("tenant/1");
+    expect(decodeURIComponent(entry.platform ?? "")).toBe("providers app");
+    expect(decodeURIComponent(entry.tenant ?? "")).toBe("customer/1");
+    expect(decodeURIComponent(entry.agent ?? "")).toBe("agent/1");
   }
 });
 
@@ -184,8 +192,9 @@ it("makes no call for an empty batch", async () =>
 {
   seen.length = 0;
   const cities = new CitiesMcpClient(url, {
-    applicationId: "a",
-    tenantId: "t",
+    platformId: "a",
+    tenantId: "c",
+    agentId: "t",
     accessToken: () => Promise.resolve("x"),
   });
   expect(await cities.readRegions([])).toEqual([]);
@@ -251,8 +260,9 @@ function ids(count: number, offset = 0): string[]
 function client(): CitiesMcpClient
 {
   return new CitiesMcpClient(url, {
-    applicationId: "a",
-    tenantId: "t",
+    platformId: "a",
+    tenantId: "c",
+    agentId: "t",
     accessToken: () => Promise.resolve("x"),
   });
 }
@@ -297,8 +307,9 @@ it("keeps one connection and sends the renewed access on each request", async ()
   seen.length = 0;
   let issued = 0;
   const cities = new CitiesMcpClient(url, {
-    applicationId: "a",
-    tenantId: "t",
+    platformId: "a",
+    tenantId: "c",
+    agentId: "t",
     accessToken: () =>
     {
       issued += 1;
@@ -346,8 +357,9 @@ it("asks cities for the neighbors of one city, and gets none for a city without 
 {
   calls.length = 0;
   const cities = new CitiesMcpClient(url, {
-    applicationId: "providers app",
-    tenantId: "tenant/1",
+    platformId: "providers app",
+    tenantId: "customer/1",
+    agentId: "agent/1",
     accessToken: () => Promise.resolve("the-access"),
   });
   expect(await cities.readNeighboringCities(regionId)).toEqual([{

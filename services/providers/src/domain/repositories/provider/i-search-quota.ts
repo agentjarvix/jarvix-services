@@ -1,6 +1,6 @@
 export type GooglePlacesQuotaAdmission = "RESERVED" | "EXHAUSTED";
 
-/** Every Places call reserves one request of the billing month's cap; the count is the service's, not a tenant's. */
+/** Every Places call reserves one request of the billing month's cap; the count is the service's, not an agent's. */
 export interface IGooglePlacesQuota
 {
   reserve(cap: number, timeoutMs: number): Promise<GooglePlacesQuotaAdmission>;

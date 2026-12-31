@@ -24,8 +24,8 @@ import { providerSearchResultFixture } from "./support/provider-search-result-fi
 const cityId = "0199d000-0000-7000-8000-000000000011";
 const neighborId = "0199d000-0000-7000-8000-000000000022";
 const personId = "0199d000-0000-7000-8000-0000000000a1";
-const closedForTenantA = "019b1000-0000-7000-8000-0000000000aa";
-const closedForTenantB = "019b1000-0000-7000-8000-0000000000bb";
+const closedForAgentA = "019b1000-0000-7000-8000-0000000000aa";
+const closedForAgentB = "019b1000-0000-7000-8000-0000000000bb";
 const refusedProvider = "019b1000-0000-7000-8000-0000000000cc";
 const refusedWork = "0199e000-0000-7000-8000-000000000001";
 const otherWork = "0199e000-0000-7000-8000-000000000002";
@@ -46,11 +46,11 @@ const tokens: Readonly<Record<string, string>> = {
   "token-jarvix-runtime": "jarvix-runtime",
 };
 
-/** What each tenant's history says: tenant A closed one Provider, tenant B another. */
+/** What each agent's history says: agent A closed one Provider, agent B another. */
 function historyOf(scope: ProviderHistoryScope): readonly string[]
 {
-  if (scope.applicationId === "app-1" && scope.tenantId === "tenant-a") return [closedForTenantA];
-  if (scope.applicationId === "app-1" && scope.tenantId === "tenant-b") return [closedForTenantB];
+  if (scope.platformId === "app-1" && scope.agentId === "tenant-a") return [closedForAgentA];
+  if (scope.platformId === "app-1" && scope.agentId === "tenant-b") return [closedForAgentB];
   return [];
 }
 
@@ -88,7 +88,7 @@ const erased: ErasedRecord[] = [];
 const sizes: ToolResultSize[] = [];
 let server: Server;
 let url: URL;
-let applicationUrl: URL;
+let platformUrl: URL;
 
 beforeAll(async () =>
 {
@@ -105,7 +105,7 @@ beforeAll(async () =>
       erased.push({ kind: "GROUP", scope, id });
       return Promise.resolve();
     },
-    eraseTenant: (scope) =>
+    eraseAgent: (scope) =>
     {
       erased.push({ kind: "TENANT", scope, id: null });
       return Promise.resolve();
@@ -125,7 +125,7 @@ beforeAll(async () =>
         refusedProviderIds: workReference === refusedWork ? [refusedProvider] : [],
       }),
   };
-  let scope: ProviderHistoryScope = { applicationId: "", tenantId: "" };
+  let scope: ProviderHistoryScope = { platformId: "", agentId: "" };
   const dependencies: ProviderSearchDependencies = {
     providers: {
       search: (_criteria, location, _limits, _timeout, signals) =>
@@ -168,7 +168,7 @@ beforeAll(async () =>
     logger: { info: () => undefined, warn: () => undefined },
   };
   const offers = new InMemoryNeighborsOffers();
-  await offers.offer({ applicationId: "app-1", tenantId: "tenant-a" }, neighborsWork, neighborsOfferMessage);
+  await offers.offer({ platformId: "app-1", agentId: "tenant-a" }, neighborsWork, neighborsOfferMessage);
   const tools = new ProviderTools(
     new ProviderSearch(dependencies),
     history,
@@ -185,17 +185,17 @@ beforeAll(async () =>
     log: (size) => sizes.push(size),
     verifyAccess: (token) =>
     {
-      const application = tokens[token];
-      if (application === undefined) return Promise.reject(new AccessRefused("signature"));
-      return Promise.resolve(application);
+      const platform = tokens[token];
+      if (platform === undefined) return Promise.reject(new AccessRefused("signature"));
+      return Promise.resolve(platform);
     },
-    trustedApplications: new Set(["jarvix-runtime"]),
+    trustedPlatforms: new Set(["jarvix-runtime"]),
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port");
   url = new URL(`http://127.0.0.1:${String(address.port)}/mcp`);
-  applicationUrl = new URL(`http://127.0.0.1:${String(address.port)}/mcp/application`);
+  platformUrl = new URL(`http://127.0.0.1:${String(address.port)}/mcp/platform`);
 });
 
 afterAll(async () =>
@@ -268,57 +268,67 @@ const neighborsAnswerMessage = "0199d000-0000-7000-8000-0000000000b2";
 
 const direct = {
   authorization: "Bearer token-app-1",
-  "x-jarvix-tenant": "tenant-a",
+  "x-jarvix-platform": "app-1",
+  "x-jarvix-tenant": "customer-a",
+  "x-jarvix-agent": "agent-a",
   "x-jarvix-person": personId,
 };
 const viaRuntime = {
   authorization: "Bearer token-jarvix-runtime",
-  "x-jarvix-application": "app-1",
-  "x-jarvix-tenant": "tenant-a",
+  "x-jarvix-platform": "app-1",
+  "x-jarvix-tenant": "customer-a",
+  "x-jarvix-agent": "agent-a",
   "x-jarvix-person": personId,
   "x-jarvix-run": "CASE",
 };
 
-it("reads the same data for an application calling directly and for the Runtime calling for it, and logs each result's size", async () =>
+it("reads the same data for a platform calling directly and for the Runtime calling for it, and logs each result's size", async () =>
 {
   const first = await callSearch(direct);
   const second = await callSearch(viaRuntime);
   expect(second).toEqual(first);
   expect(searches.map(({ scope }) => scope)).toEqual([
-    { applicationId: "app-1", tenantId: "tenant-a" },
-    { applicationId: "app-1", tenantId: "tenant-a" },
+    { platformId: "app-1", agentId: "agent-a" },
+    { platformId: "app-1", agentId: "agent-a" },
   ]);
   expect(sizes.map(({ tool }) => tool)).toEqual(["provider_search", "provider_search"]);
   expect(sizes.every(({ bytes }) => bytes > 0)).toBe(true);
   expect(sizes[0]?.bytes).toBe(Buffer.byteLength(JSON.stringify(first)));
 });
 
-it("never returns another tenant's history, and keys the history by application and tenant", async () =>
+it("never returns another agent's history, and keys the history by platform and agent", async () =>
 {
   searches.length = 0;
   await callSearch(direct);
-  await callSearch({ ...direct, "x-jarvix-tenant": "tenant-b" });
-  await callSearch({ ...direct, authorization: "Bearer token-app-2" });
-  expect(searches.map(({ scope, avoided }) => [scope.applicationId, scope.tenantId, avoided])).toEqual([
-    ["app-1", "tenant-a", [closedForTenantA]],
-    ["app-1", "tenant-b", [closedForTenantB]],
-    ["app-2", "tenant-a", []],
+  await callSearch({ ...direct, "x-jarvix-agent": "agent-b" });
+  await callSearch({ ...direct, authorization: "Bearer token-app-2", "x-jarvix-platform": "app-2" });
+  expect(searches.map(({ scope, avoided }) => [scope.platformId, scope.agentId, avoided])).toEqual([
+    ["app-1", "agent-a", [closedForAgentA]],
+    ["app-1", "agent-b", [closedForAgentB]],
+    ["app-2", "agent-a", []],
   ]);
 });
 
-it("refuses a direct caller that names another application with 403, a bad access with 401", async () =>
+it("refuses a direct caller that names another platform with 403, a bad access with 401", async () =>
 {
-  expect(await status({ ...direct, "x-jarvix-application": "app-2" })).toBe(403);
+  expect(await status({ ...direct, "x-jarvix-platform": "app-2" })).toBe(403);
   expect(await status({ ...direct, authorization: "Bearer nobody" })).toBe(401);
   expect(await status({ "x-jarvix-tenant": "tenant-a" })).toBe(401);
-  // A trusted caller that names no application is a bad call, not a call for itself.
-  expect(await status({ ...viaRuntime, "x-jarvix-application": "" })).toBe(400);
+  // A trusted caller that names no platform is a bad call, not a call for itself.
+  expect(await status({ ...viaRuntime, "x-jarvix-platform": "" })).toBe(400);
 });
 
 it("refuses a header that is blank, missing or cannot be decoded with 400", async () =>
 {
-  expect(await status({ ...direct, "x-jarvix-tenant": "" })).toBe(400);
-  expect(await status({ ...direct, "x-jarvix-tenant": "%E0%A4%A" })).toBe(400);
+  expect(await status({ ...direct, "x-jarvix-agent": "" })).toBe(400);
+  expect(await status({ ...direct, "x-jarvix-agent": "%E0%A4%A" })).toBe(400);
+  // A call of the new kind needs the platform, the customer and the agent: the agent is never read as the customer.
+  const { "x-jarvix-tenant": _customer, ...withoutCustomer } = direct;
+  expect(await status(withoutCustomer)).toBe(400);
+  // A call of the earlier kind is still served, its tenant header being the agent.
+  const { "x-jarvix-platform": _platform, "x-jarvix-tenant": _tenant, "x-jarvix-agent": _agent, ...earlier } =
+    direct;
+  expect(await status({ ...earlier, "x-jarvix-tenant": "agent-a" })).toBe(200);
   expect(await status({ authorization: "Bearer token-app-1" })).toBe(400);
   expect(await status(direct)).toBe(200);
 });
@@ -428,13 +438,13 @@ it("lands a Group preference on the Group of the call only, and a person's on th
   expect(await setPreference(inGroup, { providerId, preference: "PREFER", target: "PERSON" })).toBe(true);
   expect(preferences).toEqual([
     {
-      scope: { applicationId: "app-1", tenantId: "tenant-a" },
+      scope: { platformId: "app-1", agentId: "tenant-a" },
       owner: { kind: "GROUP", id: "group-1" },
       providerId,
       preference: "AVOID",
     },
     {
-      scope: { applicationId: "app-1", tenantId: "tenant-a" },
+      scope: { platformId: "app-1", agentId: "tenant-a" },
       owner: { kind: "PERSON", id: personId },
       providerId,
       preference: "PREFER",
@@ -460,7 +470,7 @@ describe("a Group preference stated in private", () =>
     )
       .toBe(true);
     expect(preferences).toEqual([{
-      scope: { applicationId: "app-1", tenantId: "tenant-a" },
+      scope: { platformId: "app-1", agentId: "tenant-a" },
       owner: { kind: "GROUP", id: "group-2" },
       providerId,
       preference: "AVOID",
@@ -516,7 +526,7 @@ it("refuses to record a Channel answer for a Provider the catalog does not hold,
 {
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
-    new StreamableHTTPClientTransport(applicationUrl, {
+    new StreamableHTTPClientTransport(platformUrl, {
       requestInit: { headers: { ...direct, "x-jarvix-run": "SOMETHING-NEW" } },
     }),
   );
@@ -558,12 +568,12 @@ it("reads the history of the groups the call's x-jarvix-person-groups header nam
   ]);
 });
 
-it("erases a person's and a group's history for the tenant the application call names, and no model is offered the tools", async () =>
+it("erases a person's and a group's history for the agent the platform call names, and no model is offered the tools", async () =>
 {
   erased.length = 0;
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
-    new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers: direct } }),
+    new StreamableHTTPClientTransport(platformUrl, { requestInit: { headers: direct } }),
   );
   try
   {
@@ -576,7 +586,7 @@ it("erases a person's and a group's history for the tenant the application call 
   {
     await client.close();
   }
-  const scope = { applicationId: "app-1", tenantId: "tenant-a" };
+  const scope = { platformId: "app-1", agentId: "tenant-a" };
   expect(erased).toEqual([
     { kind: "PERSON", scope, id: "person-9" },
     { kind: "GROUP", scope, id: "group-9" },
@@ -594,31 +604,31 @@ it("erases a person's and a group's history for the tenant the application call 
   }
 });
 
-it("erases a tenant for the application and tenant the application call names, repeats with no change, takes no input, and offers no model the tool", async () =>
+it("erases an agent for the platform and agent the platform call names, repeats with no change, takes no input, and offers no model the tool", async () =>
 {
   erased.length = 0;
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
-    new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers: direct } }),
+    new StreamableHTTPClientTransport(platformUrl, { requestInit: { headers: direct } }),
   );
   try
   {
-    expect((await client.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
-    expect((await client.callTool({ name: "erase_tenant", arguments: {} })).isError).not.toBe(true);
-    expect((await client.callTool({ name: "erase_tenant", arguments: { tenantId: "tenant-b" } })).isError)
+    expect((await client.callTool({ name: "erase_agent", arguments: {} })).isError).not.toBe(true);
+    expect((await client.callTool({ name: "erase_agent", arguments: {} })).isError).not.toBe(true);
+    expect((await client.callTool({ name: "erase_agent", arguments: { agentId: "tenant-b" } })).isError)
       .toBe(true);
   }
   finally
   {
     await client.close();
   }
-  const scope = { applicationId: "app-1", tenantId: "tenant-a" };
+  const scope = { platformId: "app-1", agentId: "tenant-a" };
   expect(erased).toEqual([{ kind: "TENANT", scope, id: null }, { kind: "TENANT", scope, id: null }]);
   const model = new Client({ name: "test", version: "0.0.0" });
   await model.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: direct } }));
   try
   {
-    await expect(model.callTool({ name: "erase_tenant", arguments: {} })).rejects.toMatchObject({
+    await expect(model.callTool({ name: "erase_agent", arguments: {} })).rejects.toMatchObject({
       code: -32602,
     });
   }
@@ -642,26 +652,26 @@ async function toolsOn(path: URL, headers: Record<string, string>): Promise<stri
   }
 }
 
-it("offers the model only the model-facing tools at /mcp and the application only its write tools at /mcp/application", async () =>
+it("offers the model only the model-facing tools at /mcp and the platform only its write tools at /mcp/platform", async () =>
 {
   expect(await toolsOn(url, direct)).toEqual([
     "provider_search",
     "set_provider_preference",
   ]);
-  expect(await toolsOn(applicationUrl, direct)).toEqual([
+  expect(await toolsOn(platformUrl, direct)).toEqual([
     "erase_group",
     "erase_person",
-    "erase_tenant",
+    "erase_agent",
     "record_channel_verification",
     "record_work_contacts",
     "resolve_contact_reference",
   ]);
 });
 
-it("serves the application path with the same access check, calls its tools there, and refuses a model tool on it", async () =>
+it("serves the platform path with the same access check, calls its tools there, and refuses a model tool on it", async () =>
 {
   expect(await status({ "x-jarvix-tenant": "tenant-a" })).toBe(401);
-  const unauthenticated = await fetch(applicationUrl, {
+  const unauthenticated = await fetch(platformUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}",
@@ -669,7 +679,7 @@ it("serves the application path with the same access check, calls its tools ther
   expect(unauthenticated.status).toBe(401);
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
-    new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers: direct } }),
+    new StreamableHTTPClientTransport(platformUrl, { requestInit: { headers: direct } }),
   );
   try
   {
@@ -735,10 +745,10 @@ describe.each(["modern", "legacy"] as const)(
       for (
         const [at, names] of [
           [url, ["provider_search", "set_provider_preference"]],
-          [applicationUrl, [
+          [platformUrl, [
             "erase_group",
             "erase_person",
-            "erase_tenant",
+            "erase_agent",
             "record_channel_verification",
             "record_work_contacts",
             "resolve_contact_reference",
@@ -808,7 +818,7 @@ describe("resolve_contact_reference", () =>
   async function resolve(headers: Record<string, string>, reference: string): Promise<unknown>
   {
     const client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(new StreamableHTTPClientTransport(applicationUrl, { requestInit: { headers } }));
+    await client.connect(new StreamableHTTPClientTransport(platformUrl, { requestInit: { headers } }));
     try
     {
       const result = await client.callTool({
@@ -823,7 +833,7 @@ describe("resolve_contact_reference", () =>
     }
   }
 
-  it("resolves for the Runtime's trusted client, refuses an application calling directly, and the model path does not offer it", async () =>
+  it("resolves for the Runtime's trusted client, refuses a platform calling directly, and the model path does not offer it", async () =>
   {
     const reference = `provider:${knownProvider.providerId}`;
     expect(await resolve(viaRuntime, reference)).toEqual({
@@ -837,7 +847,7 @@ describe("resolve_contact_reference", () =>
 
   it("is refused with 401 when the access is revoked, before the tool runs", async () =>
   {
-    const response = await fetch(applicationUrl, {
+    const response = await fetch(platformUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",

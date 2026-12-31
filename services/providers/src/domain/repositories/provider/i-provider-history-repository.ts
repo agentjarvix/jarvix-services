@@ -6,14 +6,14 @@ import type {
   ProviderSearchPreferences,
 } from "./provider-operations.ts";
 
-/** Whom every call acts for: the application that asked and the tenant it names, by the application's own ids. */
+/** Whom every call acts for: the platform that asked and the agent it names, by the platform's own ids. */
 export interface ProviderHistoryScope
 {
-  readonly applicationId: string;
-  readonly tenantId: string;
+  readonly platformId: string;
+  readonly agentId: string;
 }
 
-/** The owner of a Case: one person or one group, by the application's own id. */
+/** The owner of a Case: one person or one group, by the platform's own id. */
 export interface ProviderCaseOwner
 {
   readonly kind: "PERSON" | "GROUP";
@@ -35,18 +35,18 @@ export interface ProviderHistoryEntry
   readonly contactOutcome?: ProviderContactOutcome;
 }
 
-/** What the audience of one search recorded for each Provider, and which Providers the tenant must not offer. */
+/** What the audience of one search recorded for each Provider, and which Providers the agent must not offer. */
 export interface ProviderHistoryRead
 {
   readonly contributions: ReadonlyMap<string, readonly ProviderCaseHistoryContribution[]>;
   readonly anonymous: ReadonlyMap<string, ProviderAnonymousCaseHistory>;
-  /** Providers any contact found closed or not theirs, in any tenant. */
+  /** Providers any contact found closed or not theirs, in any agent. */
   readonly closedProviderIds: readonly string[];
   /** Providers the case refused, for this Case only. */
   readonly refusedProviderIds: readonly string[];
 }
 
-/** The history of each tenant's Cases with a Provider, and the Providers a person or a group no longer wants. */
+/** The history of each agent's Cases with a Provider, and the Providers a person or a group no longer wants. */
 export interface IProviderHistoryRepository
 {
   record(scope: ProviderHistoryScope, entry: ProviderHistoryEntry): Promise<void>;
@@ -76,6 +76,6 @@ export interface IProviderHistoryRepository
   erasePerson(scope: ProviderHistoryScope, personId: string): Promise<void>;
   /** Erases the Cases and the preferences of one Group. The Providers themselves are not this repository's. */
   eraseGroup(scope: ProviderHistoryScope, groupId: string): Promise<void>;
-  /** Erases a tenant: every history row, preference and neighbors offer it holds. Asking again changes nothing. */
-  eraseTenant(scope: ProviderHistoryScope): Promise<void>;
+  /** Erases an agent: every history row, preference and neighbors offer it holds. Asking again changes nothing. */
+  eraseAgent(scope: ProviderHistoryScope): Promise<void>;
 }

@@ -348,7 +348,7 @@ export async function startOvertureSourceFixture(): Promise<OvertureSourceFixtur
   };
 }
 
-/** The two municipalities the fixture serves, as the regions the application hands the source. */
+/** The two municipalities the fixture serves, as the regions the platform hands the source. */
 export function fixtureBoundary(municipalityCode: string): OvertureBoundary
 {
   const santa = municipalityCode === "4124053";

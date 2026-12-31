@@ -38,7 +38,7 @@ export const uploadContentTypes = [
 
 /** A source is read from its address, so only an address of a site or file on the web is taken. */
 const WebAddressSchema = z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000);
-/** What the application says of a file the person sent: where to download it, and what it is called and is. */
+/** What the platform says of a file the person sent: where to download it, and what it is called and is. */
 const AddUploadInputSchema = z.strictObject({
   url: z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000).describe(
     "The link the file is downloaded from, once. It is valid for a day.",
@@ -80,7 +80,7 @@ const AddNoteInputSchema = z.strictObject({
   text: NoteTextSchema,
   language: LanguageSchema,
   saidById: z.string().min(1).max(200).optional().describe(
-    "The person who said it, as the application knows them. Erasing the person keeps the note as a fact of the business, with no author.",
+    "The person who said it, as the platform knows them. Erasing the person keeps the note as a fact of the business, with no author.",
   ),
   replaces: ReplacesInputSchema.optional(),
 });
@@ -155,7 +155,7 @@ const RecordUnansweredInputSchema = z.strictObject({
   question: z.string().trim().min(1).max(2000),
   sourceHint: z.string().max(500).optional(),
   askedById: z.string().min(1).max(200).optional().describe(
-    "Who asked, as the application knows them, so erasing the person erases the question. Runtime gives it, never the model; it is not shown to the customer.",
+    "Who asked, as the platform knows them, so erasing the person erases the question. Runtime gives it, never the model; it is not shown to the customer.",
   ),
   messageId: z.string().min(1).max(200).optional().describe(
     "The person's message that asked it: telling the same message again changes nothing.",
@@ -200,7 +200,7 @@ function unansweredOf(input: z.infer<typeof RecordUnansweredInputSchema>): Unans
 }
 
 /**
- * The tools of the application's own path, for the Console and for Runtime and never for the model: they change what the
+ * The tools of the platform's own path, for the Console and for Runtime and never for the model: they change what the
  * customer gave, and they say what happened in a turn. All of them act for the tenant the call names.
  */
 export function registerKnowledgeManagementTools(
@@ -228,7 +228,7 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("add_upload", {
     description:
-      "Keep a file the person sent, a PDF, a Word file, a spreadsheet, a photo of a page or what was said in an audio, as a source. The application gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that. A name that is in use is not taken again: replacesSourceId puts the file in the place of the one there.",
+      "Keep a file the person sent, a PDF, a Word file, a spreadsheet, a photo of a page or what was said in an audio, as a source. The platform gives a link to download it from, once, and the file is read from there as soon as a check can take it. The link is not kept after that. A name that is in use is not taken again: replacesSourceId puts the file in the place of the one there.",
     inputSchema: AddUploadInputSchema,
     outputSchema: AddUploadOutputSchema,
   }, (input) =>
@@ -371,7 +371,7 @@ export function registerKnowledgeManagementTools(
     "erase_person",
     {
       description:
-        "Erase a person: the questions they asked leave, and the notes they said stay as facts of the business with no author. Asking again changes nothing. The application repeats it until it is done.",
+        "Erase a person: the questions they asked leave, and the notes they said stay as facts of the business with no author. Asking again changes nothing. The platform repeats it until it is done.",
       inputSchema: ErasePersonInputSchema,
       outputSchema: ErasedOutputSchema,
     },

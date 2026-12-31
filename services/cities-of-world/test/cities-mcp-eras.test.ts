@@ -5,8 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createCitiesDoor } from "../src/infrastructure/mcp/cities-door.ts";
 import {
   type CitiesMcpDependencies,
-  createApplicationCitiesMcpServer,
   createModelCitiesMcpServer,
+  createPlatformCitiesMcpServer,
 } from "../src/infrastructure/mcp/cities-mcp-server.ts";
 
 const issuer = "https://access.example/realms/jarvix";
@@ -18,7 +18,7 @@ let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 let jwksServer: Server;
 let door: Server;
 let modelUrl: URL;
-let applicationUrl: URL;
+let platformUrl: URL;
 
 function listen(server: Server): Promise<URL>
 {
@@ -75,19 +75,19 @@ beforeAll(async () =>
   door = createCitiesDoor(
     {
       access: { issuer, audience, jwksUri: `${jwksUrl.href}jwks` },
-      trustedApplications: new Set(),
+      trustedPlatforms: new Set(),
     },
     {
       servers: {
         "/mcp": () => createModelCitiesMcpServer(tools),
-        "/mcp/application": () => createApplicationCitiesMcpServer(tools),
+        "/mcp/platform": () => createPlatformCitiesMcpServer(tools),
       },
       log: () => undefined,
     },
   );
   const doorUrl = await listen(door);
   modelUrl = new URL("/mcp", doorUrl);
-  applicationUrl = new URL("/mcp/application", doorUrl);
+  platformUrl = new URL("/mcp/platform", doorUrl);
 });
 
 afterAll(async () =>
@@ -113,7 +113,12 @@ async function connectOf(era: "modern" | "legacy", url: URL, authenticated = tru
     era === "modern" ? { versionNegotiation: { mode: { pin: "2026-07-28" } } } : {},
   );
   const headers = authenticated
-    ? { authorization: `Bearer ${await access()}`, "x-jarvix-tenant": "tenant-1" }
+    ? {
+      authorization: `Bearer ${await access()}`,
+      "x-jarvix-platform": "app-one",
+      "x-jarvix-tenant": "customer-1",
+      "x-jarvix-agent": "agent-1",
+    }
     : {};
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
   expect(client.getProtocolEra()).toBe(era);
@@ -124,22 +129,22 @@ describe.each(["modern", "legacy"] as const)(
   "the cities service, for a %s client at the same addresses",
   (era) =>
   {
-    it("offers the model exactly find_city at /mcp and the applications exactly the batch reads at /mcp/application, each input closed to what it does not name", async () =>
+    it("offers the model exactly find_city at /mcp and the platforms exactly the batch reads at /mcp/platform, each input closed to what it does not name", async () =>
     {
       const model = await connectOf(era, modelUrl);
-      const application = await connectOf(era, applicationUrl);
+      const application = await connectOf(era, platformUrl);
       try
       {
         const modelTools = (await model.listTools()).tools;
-        const applicationTools = (await application.listTools()).tools;
+        const platformTools = (await application.listTools()).tools;
         expect(modelTools.map((item) => item.name)).toEqual(["find_city"]);
-        expect(applicationTools.map((item) => item.name).sort()).toEqual([
+        expect(platformTools.map((item) => item.name).sort()).toEqual([
           "classify_points",
           "read_boundaries",
           "read_neighboring_cities",
           "read_regions",
         ]);
-        for (const item of [...modelTools, ...applicationTools])
+        for (const item of [...modelTools, ...platformTools])
         {
           expect(item.inputSchema).toMatchObject({ additionalProperties: false });
         }
@@ -153,7 +158,7 @@ describe.each(["modern", "legacy"] as const)(
     it("refuses on each path the tools of the other", async () =>
     {
       const model = await connectOf(era, modelUrl);
-      const application = await connectOf(era, applicationUrl);
+      const application = await connectOf(era, platformUrl);
       try
       {
         await expect(model.callTool({ name: "read_regions", arguments: { ids: [city] } })).rejects
@@ -169,7 +174,7 @@ describe.each(["modern", "legacy"] as const)(
 
     it("answers a call with the same result, and keeps the text of an error", async () =>
     {
-      const client = await connectOf(era, applicationUrl);
+      const client = await connectOf(era, platformUrl);
       try
       {
         const read = await client.callTool({ name: "read_regions", arguments: { ids: [city] } });
@@ -186,7 +191,7 @@ describe.each(["modern", "legacy"] as const)(
 
     it("refuses an unknown tool as invalid params", async () =>
     {
-      const client = await connectOf(era, applicationUrl);
+      const client = await connectOf(era, platformUrl);
       try
       {
         await expect(client.callTool({ name: "no_such_tool", arguments: {} })).rejects.toMatchObject({
@@ -202,7 +207,7 @@ describe.each(["modern", "legacy"] as const)(
     it("refuses a call without access with 401", async () =>
     {
       await expect(connectOf(era, modelUrl, false)).rejects.toMatchObject({ status: 401 });
-      await expect(connectOf(era, applicationUrl, false)).rejects.toMatchObject({ status: 401 });
+      await expect(connectOf(era, platformUrl, false)).rejects.toMatchObject({ status: 401 });
     });
   },
 );

@@ -8,10 +8,10 @@ import type {
   SourceLanguage,
 } from "../entities/passage.ts";
 
-/** Whom every call acts for: the application that asked and the tenant it names. Nothing outside it is visible. */
+/** Whom every call acts for: the platform that asked and the tenant it names. Nothing outside it is visible. */
 export interface KnowledgeScope
 {
-  readonly applicationId: string;
+  readonly platformId: string;
   readonly tenantId: string;
 }
 
@@ -37,7 +37,7 @@ export interface SourceToAdd
   readonly saidById?: string;
 }
 
-/** A file the person sent: it is read once from a link the application gave, and kept under its name. */
+/** A file the person sent: it is read once from a link the platform gave, and kept under its name. */
 export interface UploadToAdd
 {
   readonly name: string;
@@ -194,7 +194,7 @@ export interface UnansweredToRecord
 {
   readonly question: string;
   readonly sourceHint?: string;
-  /** Who asked, as the application knows them: erasing the person erases the question. */
+  /** Who asked, as the platform knows them: erasing the person erases the question. */
   readonly askedById?: string;
   /** The person's message: a repeat of it changes nothing. */
   readonly messageId?: string;
@@ -208,7 +208,7 @@ export interface NoteToAdd
 {
   readonly text: string;
   readonly language: SourceLanguage;
-  /** The person who said it, as the application knows them: erasing the person keeps the note, with no author. */
+  /** The person who said it, as the platform knows them: erasing the person keeps the note, with no author. */
   readonly saidById?: string;
   /** The passage it corrects, as the owner read it. A version that is closed by now is as good. */
   readonly replaces?: PassageInVersion;

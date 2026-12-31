@@ -74,7 +74,7 @@ function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbo
     record: vi.fn(),
     erasePerson: vi.fn(),
     eraseGroup: vi.fn(),
-    eraseTenant: vi.fn(),
+    eraseAgent: vi.fn(),
     setPreference: vi.fn(),
     preferences: vi.fn().mockResolvedValue({ preferredProviderIds: [], avoidedProviderIds: [] }),
     read: historyRead,
@@ -121,7 +121,7 @@ function fixture(regions: readonly CityRegion[], neighbors: readonly CityNeighbo
     place: { cityRegionId: cityId },
     limits: { results: 10, bytes: 32768 },
     audience: {
-      scope: { applicationId: "app", tenantId: "tenant" },
+      scope: { platformId: "app", agentId: "tenant" },
       requester: { kind: "PERSON", id: "person-1" },
       groupId: null,
     },

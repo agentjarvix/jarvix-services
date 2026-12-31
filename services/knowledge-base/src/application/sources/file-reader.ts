@@ -43,7 +43,7 @@ export interface ConversionLock
 export interface FileDependencies
 {
   readonly fetchFile: (address: string) => Promise<PublicFetchResult>;
-  /** Downloads a file the person sent, from the link the application gave: one GET, no redirect, one host. */
+  /** Downloads a file the person sent, from the link the platform gave: one GET, no redirect, one host. */
   readonly fetchUpload: (link: string) => Promise<PublicFetchResult>;
   /** Null when no Docling is set up: a file is then a problem that says so, and not silence. */
   readonly convert:

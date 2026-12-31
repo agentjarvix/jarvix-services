@@ -18,7 +18,7 @@ export const StatusSchema = z.enum(["DRAFT", "SCHEDULED", "RECORDED", "CANCELLED
 export const CurrencySchema = z.string().regex(/^[A-Z]{3}$/u);
 export const AccountKindSchema = z.enum(["MONEY", "DEBT", "INCOME", "EXPENSE"]);
 export const ExternalIdSchema = z.string().min(1).max(200).describe(
-  "The application's own id of this payment or refund. Sent again, it is still one transaction.",
+  "The platform's own id of this payment or refund. Sent again, it is still one transaction.",
 );
 const RefusedSchema = z.string().optional().describe("Why it was refused, in words to tell the person.");
 
@@ -26,7 +26,7 @@ export const NoInputSchema = z.strictObject({});
 
 export const SaveCashbookInputSchema = z.strictObject({
   owner: z.enum(["ME", "GROUP", "TENANT"]).describe(
-    "Whose cashbook (\"caixa\"): the person's own, a group's, or the tenant's own, which only some people may open.",
+    "Whose cashbook (\"caixa\"): the person's own, a group's, or the agent's own, which only some people may open.",
   ),
   groupId: z.string().min(1).max(200).nullable().optional().describe(
     "For a group's cashbook: the group's id.",
@@ -162,9 +162,9 @@ export const SendTransactionInputSchema = z.strictObject({
   tags: TagsSchema.nullable().optional(),
 });
 
-export const SaveTenantCashbookInputSchema = z.strictObject({ name: NameSchema, currency: CurrencySchema });
+export const SaveAgentCashbookInputSchema = z.strictObject({ name: NameSchema, currency: CurrencySchema });
 
-export const SaveTenantAccountInputSchema = z.strictObject({
+export const SaveAgentAccountInputSchema = z.strictObject({
   cashbookId: IdSchema,
   name: NameSchema,
   kind: AccountKindSchema,
@@ -226,7 +226,7 @@ export const SavedTransactionOutputSchema = z.strictObject({
 });
 export const SentTransactionOutputSchema = z.strictObject({
   transaction: TransactionViewSchema.optional(),
-  created: z.boolean().optional().describe("False when the application had sent it before."),
+  created: z.boolean().optional().describe("False when the platform had sent it before."),
   refused: RefusedSchema,
 });
 export const TransactionsOutputSchema = z.strictObject({

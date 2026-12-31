@@ -2,20 +2,20 @@ import { z } from "zod";
 import { ProviderSearchCriteriaSchema } from "../../domain/repositories/provider/provider-operations.ts";
 import type { ProviderSearchModelOutput } from "./provider-search.ts";
 
-/** For whom a call is made, in the application's own ids: the service keys everything by application and tenant. */
+/** For whom a call is made, in the platform's own ids: the service keys everything by platform and agent. */
 export interface ProviderToolCaller
 {
-  readonly applicationId: string;
-  readonly tenantId: string;
+  readonly platformId: string;
+  readonly agentId: string;
   readonly personId?: string;
   readonly groupId?: string;
-  /** The Groups the person belongs to, as the application last told; a personal search weighs their history too. */
+  /** The Groups the person belongs to, as the platform last told; a personal search weighs their history too. */
   readonly personGroupIds?: readonly string[];
   /** The work (Case) of the call, when the Runtime says it is a work run; information that scopes a search, never authority. */
   readonly work?: string;
   /** The message of the person that woke this call, when the Runtime says one did; none for a timer or an event. */
   readonly messageId?: string;
-  /** True when the access that made the call belongs to a trusted application, as the Runtime is; absent is not trusted. */
+  /** True when the access that made the call belongs to a trusted platform, as the Runtime is; absent is not trusted. */
   readonly trusted?: boolean;
 }
 
@@ -149,11 +149,11 @@ export type EraseGroupToolInput = z.infer<typeof EraseGroupToolInputSchema>;
 export const eraseGroupToolDescription =
   "A group was erased: its Cases' history with Providers and its Provider preferences leave. The Providers themselves, and everyone else's rows, stay. Calling again changes nothing.";
 
-export const EraseTenantToolInputSchema = z.strictObject({});
-export type EraseTenantToolInput = z.infer<typeof EraseTenantToolInputSchema>;
+export const EraseAgentToolInputSchema = z.strictObject({});
+export type EraseAgentToolInput = z.infer<typeof EraseAgentToolInputSchema>;
 
-export const eraseTenantToolDescription =
-  "A tenant was deleted: all its history with Providers, its Provider preferences and its neighbors offers leave. The Providers themselves, and every other tenant's rows, stay. Calling again changes nothing, so the application repeats it until it is done.";
+export const eraseAgentToolDescription =
+  "An agent was deleted: all its history with Providers, its Provider preferences and its neighbors offers leave. The Providers themselves, and every other agent's rows, stay. Calling again changes nothing, so the platform repeats it until it is done.";
 
 export const ResolveContactReferenceToolInputSchema = z.strictObject({
   contactReference: z.string().min(1).max(200).describe(
@@ -166,7 +166,7 @@ export const ResolveContactReferenceToolInputSchema = z.strictObject({
 export type ResolveContactReferenceToolInput = z.infer<typeof ResolveContactReferenceToolInputSchema>;
 
 export const resolveContactReferenceToolDescription =
-  "Resolve the contactReference a model chose in a Provider search into the Provider's name and phone, for the application's code to contact the Provider: the phone never reaches the model. Only the Runtime's trusted client calls it. It reads exactly the Provider the reference names, with no search and no substitute; a deleted Provider, an unknown or different id, or one with no phone is refused.";
+  "Resolve the contactReference a model chose in a Provider search into the Provider's name and phone, for the platform's code to contact the Provider: the phone never reaches the model. Only the Runtime's trusted client calls it. It reads exactly the Provider the reference names, with no search and no substitute; a deleted Provider, an unknown or different id, or one with no phone is refused.";
 
 /** Why a contact reference was not resolved. */
 export const ContactReferenceRefusalCodes = [
@@ -203,7 +203,7 @@ export interface ProviderPreferenceRecorded
   readonly providerId: string;
 }
 
-/** What the MCP surface asks of the service's application. */
+/** What the MCP surface asks of the service's platform. */
 export interface IProviderTools
 {
   search(caller: ProviderToolCaller, input: ProviderSearchToolInput): Promise<ProviderSearchModelOutput>;
@@ -225,7 +225,7 @@ export interface IProviderTools
   ): Promise<ContactReferenceResolution>;
   erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>;
   eraseGroup(caller: ProviderToolCaller, input: EraseGroupToolInput): Promise<ProviderHistoryErased>;
-  eraseTenant(caller: ProviderToolCaller): Promise<ProviderHistoryErased>;
+  eraseAgent(caller: ProviderToolCaller): Promise<ProviderHistoryErased>;
 }
 
 /** A call that cannot be answered as asked; the message says what to give, for the model to read. */

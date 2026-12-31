@@ -14,7 +14,7 @@ export interface CitiesMcpDependencies
 }
 
 /**
- * The tools offered to a run's model, at /mcp. The catalog belongs to no tenant, so they answer the same to every
+ * The tools offered to a run's model, at /mcp. The catalog belongs to no customer, so they answer the same to every
  * caller.
  */
 export function createModelCitiesMcpServer(
@@ -26,8 +26,8 @@ export function createModelCitiesMcpServer(
   return server;
 }
 
-/** The batch reads only the applications call, at /mcp/application, such as the providers service's. */
-export function createApplicationCitiesMcpServer(dependencies: CitiesMcpDependencies): McpServer
+/** The batch reads only the platforms call, at /mcp/platform, such as the providers service's. */
+export function createPlatformCitiesMcpServer(dependencies: CitiesMcpDependencies): McpServer
 {
   const server = new McpServer({ name: "cities-of-world", version: "0.1.0" });
   registerCityBatchTools(server, dependencies.batches, dependencies.regions, dependencies.log);

@@ -89,7 +89,7 @@ interface PassCounters
  * One pass. First the first-load lane: the sources never read, across tenants, interleaved by tenant, one after the
  * other, with no limit per tenant, so that a new customer's files are read in one pass and not three. A file goes only
  * when Docling's lock is free; otherwise it stays for the next pass and the lane goes on with sites. Then, for each
- * application and tenant with a source due at `now`, take some of its sites and read each, one after the other. A site
+ * platform and tenant with a source due at `now`, take some of its sites and read each, one after the other. A site
  * that cannot be read keeps answering with the version in force, and is tried again soon when its start page failed.
  * One source's failure is reported and never stops the others.
  */

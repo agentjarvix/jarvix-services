@@ -43,7 +43,7 @@ export interface ProviderSearchAudience
   readonly requester: ProviderCaseOwner;
   readonly groupId: string | null;
   /**
-   * The Groups the requester belongs to, as the application last told. In a personal Case (no `groupId`) the history of
+   * The Groups the requester belongs to, as the platform last told. In a personal Case (no `groupId`) the history of
    * those Groups weighs too, as in Jarvix; in a Group's Case only that Group's does.
    */
   readonly requesterGroupIds?: readonly string[];
@@ -52,7 +52,7 @@ export interface ProviderSearchAudience
 }
 
 /**
- * The cities one search covers. The application names the city and the neighborhood it narrows to, by
+ * The cities one search covers. The platform names the city and the neighborhood it narrows to, by
  * cities-of-world's ids, and says whether the person agreed to the neighboring cities; the service reads those from
  * the city, so no caller ever holds their ids.
  */
@@ -182,7 +182,7 @@ async function searchLocation(
 
 /**
  * Catalog, Google Places and the history of the audience's Cases, merged into one result. The service names no Case
- * authority: the application that calls it has already decided who may search and where.
+ * authority: the platform that calls it has already decided who may search and where.
  */
 export class ProviderSearch
 {

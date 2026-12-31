@@ -146,7 +146,7 @@ beforeAll(async () =>
       record: () => Promise.resolve(),
       erasePerson: () => Promise.resolve(),
       eraseGroup: () => Promise.resolve(),
-      eraseTenant: () => Promise.resolve(),
+      eraseAgent: () => Promise.resolve(),
       setPreference: () => Promise.resolve(),
       preferences: () => Promise.resolve({ preferredProviderIds: [], avoidedProviderIds: [] }),
       read: () =>
@@ -189,7 +189,7 @@ it.each(fixture.scenarios.map((scenario) => scenario.id))("%s", async (scenarioI
     place: { cityRegionId: clarifies ? unknownCityId : (expectedRegionId ?? unknownCityId) },
     limits: { results: 20, bytes: 65536 },
     audience: {
-      scope: { applicationId: "app", tenantId: "tenant" },
+      scope: { platformId: "app", agentId: "tenant" },
       requester: { kind: "PERSON", id: "person-1" },
       groupId: null,
     },

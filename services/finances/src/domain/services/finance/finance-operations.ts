@@ -37,7 +37,7 @@ export interface CashbookWithAccounts
 export interface SaveCashbookInput
 {
   readonly ownerKind: CashbookOwnerKind;
-  /** The group's id for a group's cashbook; the person's and the tenant's are the call's own. */
+  /** The group's id for a group's cashbook; the person's and the agent's are the call's own. */
   readonly groupId?: string;
   readonly name: string;
   readonly currency: string;
@@ -145,7 +145,7 @@ export class FinanceOperations
     let ownerId: string | null;
     if (input.ownerKind === "TENANT")
     {
-      if (!audience.owners.tenant) return refuse("This person may not open the tenant's cashbook.");
+      if (!audience.owners.agent) return refuse("This person may not open the agent's cashbook.");
       ownerId = null;
     }
     else if (input.ownerKind === "GROUP")
@@ -243,7 +243,7 @@ export class FinanceOperations
     }
     if (existing.origin === "APPLICATION")
     {
-      return refuse(applicationTransactionRefusal);
+      return refuse(platformTransactionRefusal);
     }
     const changed: FinanceTransaction = { ...content, id: existing.id, createdById: existing.createdById };
     await this.repository.updateTransaction(audience.scope, changed);
@@ -254,7 +254,7 @@ export class FinanceOperations
   {
     const found = await this.openTransaction(audience, transactionId);
     if (!found.ok) return found;
-    if (found.value.origin === "APPLICATION") return refuse(applicationTransactionRefusal);
+    if (found.value.origin === "APPLICATION") return refuse(platformTransactionRefusal);
     const receipts = await this.repository.listReceipts(audience.scope, [transactionId]);
     // The files first: the rows keep the keys until the files are gone, so a failure leaves something to retry.
     await this.storage.delete(receipts.map(({ storageKey }) => storageKey));
@@ -262,7 +262,7 @@ export class FinanceOperations
     return done(null);
   }
 
-  /** A person may change only the category of what the application sent: its amount and date change through the application. */
+  /** A person may change only the category of what the platform sent: its amount and date change through the platform. */
   async changeCategory(
     audience: CashbookAudience,
     transactionId: string,
@@ -346,7 +346,7 @@ export class FinanceOperations
   {
     const found = await this.openTransaction(audience, transactionId);
     if (!found.ok) return found;
-    if (found.value.origin === "APPLICATION") return refuse(applicationTransactionRefusal);
+    if (found.value.origin === "APPLICATION") return refuse(platformTransactionRefusal);
     if (found.value.status !== "SCHEDULED") return refuse("Only a scheduled bill is paid.");
     const paid: FinanceTransaction = { ...found.value, status: "RECORDED", date: paidDate };
     await this.repository.updateTransaction(audience.scope, paid);
@@ -380,8 +380,8 @@ export class FinanceOperations
       return refuse(`A receipt file has from 1 byte to ${String(receiptLimitBytes)} bytes.`);
     }
     const storageKey = [
-      audience.scope.applicationId,
-      audience.scope.tenantId,
+      audience.scope.platformId,
+      audience.scope.agentId,
       input.transactionId,
       randomUUID(),
     ]
@@ -537,8 +537,8 @@ export class FinanceOperations
   }
 }
 
-export const applicationTransactionRefusal =
-  "The application sent this one: only its category may change here. Its amount and date change through the application.";
+export const platformTransactionRefusal =
+  "The platform sent this one: only its category may change here. Its amount and date change through the platform.";
 
 export const exportLimit = 5000;
 

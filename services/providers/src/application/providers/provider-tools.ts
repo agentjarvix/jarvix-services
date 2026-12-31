@@ -35,14 +35,14 @@ export interface ProviderToolsConfiguration
   readonly searchTimeoutMs: number;
 }
 
-/** The tools a run reads Providers with, for the application and tenant its call names. */
+/** The tools a run reads Providers with, for the platform and agent its call names. */
 export class ProviderTools implements IProviderTools
 {
   constructor(
     private readonly providerSearch: Pick<ProviderSearch, "search">,
     private readonly history: Pick<
       IProviderHistoryRepository,
-      "setPreference" | "record" | "erasePerson" | "eraseGroup" | "eraseTenant"
+      "setPreference" | "record" | "erasePerson" | "eraseGroup" | "eraseAgent"
     >,
     private readonly verification: Pick<ChannelVerificationRecorder, "record">,
     private readonly neighborsOffers: INeighborsOffers,
@@ -57,7 +57,7 @@ export class ProviderTools implements IProviderTools
     {
       throw new ProviderToolRefusal("A Provider search is made on behalf of a person: this call names none.");
     }
-    const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
+    const scope = { platformId: caller.platformId, agentId: caller.agentId };
     const includeNeighboringCities = await this.mayIncludeNeighbors(caller, scope, input);
     const output = await this.providerSearch.search({
       operationId: randomUUID(),
@@ -139,7 +139,7 @@ export class ProviderTools implements IProviderTools
       }
       : { kind: "PERSON" as const, id: caller.personId };
     await this.history.setPreference(
-      { applicationId: caller.applicationId, tenantId: caller.tenantId },
+      { platformId: caller.platformId, agentId: caller.agentId },
       owner,
       input.providerId,
       input.preference,
@@ -207,7 +207,7 @@ export class ProviderTools implements IProviderTools
   async erasePerson(caller: ProviderToolCaller, input: ErasePersonToolInput): Promise<ProviderHistoryErased>
   {
     await this.history.erasePerson(
-      { applicationId: caller.applicationId, tenantId: caller.tenantId },
+      { platformId: caller.platformId, agentId: caller.agentId },
       input.personId,
     );
     return { erased: true };
@@ -216,15 +216,15 @@ export class ProviderTools implements IProviderTools
   async eraseGroup(caller: ProviderToolCaller, input: EraseGroupToolInput): Promise<ProviderHistoryErased>
   {
     await this.history.eraseGroup(
-      { applicationId: caller.applicationId, tenantId: caller.tenantId },
+      { platformId: caller.platformId, agentId: caller.agentId },
       input.groupId,
     );
     return { erased: true };
   }
 
-  async eraseTenant(caller: ProviderToolCaller): Promise<ProviderHistoryErased>
+  async eraseAgent(caller: ProviderToolCaller): Promise<ProviderHistoryErased>
   {
-    await this.history.eraseTenant({ applicationId: caller.applicationId, tenantId: caller.tenantId });
+    await this.history.eraseAgent({ platformId: caller.platformId, agentId: caller.agentId });
     return { erased: true };
   }
 
@@ -234,7 +234,7 @@ export class ProviderTools implements IProviderTools
     input: RecordWorkContactsToolInput,
   ): Promise<WorkContactsRecorded>
   {
-    const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
+    const scope = { platformId: caller.platformId, agentId: caller.agentId };
     const owner = input.forPerson === undefined
       ? { kind: "GROUP" as const, id: input.forGroup ?? "" }
       : { kind: "PERSON" as const, id: input.forPerson };
@@ -259,7 +259,7 @@ export class ProviderTools implements IProviderTools
 
 /**
  * The Group a person states a preference for: the Group of the conversation they are in, or in private one of the
- * Groups the application told they belong to. A Group the model names is never taken on its word.
+ * Groups the platform told they belong to. A Group the model names is never taken on its word.
  */
 function groupOfPreference(
   conversationGroupId: string | undefined,

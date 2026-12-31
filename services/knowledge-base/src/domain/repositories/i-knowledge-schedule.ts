@@ -42,7 +42,7 @@ export interface CheckEnd
 /** What the reading of the sources needs besides saving versions: which are due, and what a check leaves behind. */
 export interface IKnowledgeSchedule
 {
-  /** The application and tenant of every site due at `at`, for a pass that starts from nobody. */
+  /** The platform and tenant of every site due at `at`, for a pass that starts from nobody. */
   scopesDue(at: Date): Promise<readonly KnowledgeScope[]>;
   /**
    * Takes up to `limit` sites (or files, when `kind` says so) that are due for one pass and puts their next check `leaseSeconds` ahead, so that no

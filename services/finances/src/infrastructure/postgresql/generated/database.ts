@@ -14,7 +14,7 @@ export type Int8 = ColumnType<string, bigint | number | string, bigint | number 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface Cashbook {
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   createdAt: Generated<Timestamp>;
   currency: string;
   id: Generated<string>;
@@ -22,11 +22,11 @@ export interface Cashbook {
   ownerId: string | null;
   ownerKind: string;
   summaryOfferedAt: Timestamp | null;
-  tenantId: Generated<string>;
+  agentId: Generated<string>;
 }
 
 export interface FinanceAccount {
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   archivedAt: Timestamp | null;
   cardClosingDay: number | null;
   cardDueDay: number | null;
@@ -36,11 +36,11 @@ export interface FinanceAccount {
   kind: string;
   name: string;
   parentAccountId: string | null;
-  tenantId: Generated<string>;
+  agentId: Generated<string>;
 }
 
 export interface FinanceReceipt {
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   contentType: string;
   createdAt: Generated<Timestamp>;
   fileName: string;
@@ -50,13 +50,13 @@ export interface FinanceReceipt {
   readMerchant: string | null;
   sizeBytes: Int8;
   storageKey: string;
-  tenantId: Generated<string>;
+  agentId: Generated<string>;
   transactionId: string;
 }
 
 export interface FinanceTransaction {
   amountCents: Int8;
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   billDueDate: Timestamp | null;
   cashbookId: string;
   createdAt: Generated<Timestamp>;
@@ -70,7 +70,7 @@ export interface FinanceTransaction {
   reminderId: string | null;
   status: string;
   tags: Generated<string[]>;
-  tenantId: Generated<string>;
+  agentId: Generated<string>;
   toAccountId: string | null;
   transactionDate: Timestamp;
 }

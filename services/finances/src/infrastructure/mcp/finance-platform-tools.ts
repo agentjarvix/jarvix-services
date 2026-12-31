@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { FinanceScope } from "../../domain/repositories/finance/i-finance-repository.ts";
-import { ApplicationFinanceOperations } from "../../domain/services/finance/application-finance-operations.ts";
 import { FinanceErasure } from "../../domain/services/finance/finance-erasure.ts";
+import { PlatformFinanceOperations } from "../../domain/services/finance/platform-finance-operations.ts";
 import {
   AccountOutputSchema,
   CancelTransactionInputSchema,
@@ -11,8 +11,8 @@ import {
   EraseGroupInputSchema,
   ErasePersonInputSchema,
   RefundTransactionInputSchema,
-  SaveTenantAccountInputSchema,
-  SaveTenantCashbookInputSchema,
+  SaveAgentAccountInputSchema,
+  SaveAgentCashbookInputSchema,
   SendTransactionInputSchema,
   SentTransactionOutputSchema,
   TransactionOutputSchema,
@@ -22,35 +22,35 @@ import { accountView, answered, cashbookView, cents, transactionView } from "./f
 import { sized } from "./tool-result-size.ts";
 
 /**
- * The tools only the application calls, at /mcp/application, to write in the tenant's own cashbook on nobody's behalf. No
+ * The tools only the platform calls, at /mcp/platform, to write in the agent's own cashbook on nobody's behalf. No
  * model is offered them, and they reach no cashbook of a person or of a group.
  */
-export function registerApplicationFinanceTools(
+export function registerPlatformFinanceTools(
   server: McpServer,
   scope: FinanceScope,
   dependencies: FinanceToolDependencies,
 ): void
 {
   const { repository, log, storage } = dependencies;
-  const operations = new ApplicationFinanceOperations(repository);
+  const operations = new PlatformFinanceOperations(repository);
   const erasure = new FinanceErasure(repository, storage);
 
-  server.registerTool("save_tenant_cashbook", {
-    description: "Open the tenant's own cashbook in one currency, or get the one that already has that name.",
-    inputSchema: SaveTenantCashbookInputSchema,
+  server.registerTool("save_agent_cashbook", {
+    description: "Open the agent's own cashbook in one currency, or get the one that already has that name.",
+    inputSchema: SaveAgentCashbookInputSchema,
     outputSchema: CashbookOutputSchema,
   }, (input) =>
-    sized(log, "save_tenant_cashbook", async () => ({
+    sized(log, "save_agent_cashbook", async () => ({
       cashbook: cashbookView(await operations.saveCashbook(scope, input.name, input.currency)),
     })));
 
-  server.registerTool("save_tenant_account", {
+  server.registerTool("save_agent_account", {
     description:
-      "Create an account or a category in the tenant's cashbook, or get the one that already has that name. For a card, give its closing and due days.",
-    inputSchema: SaveTenantAccountInputSchema,
+      "Create an account or a category in the agent's cashbook, or get the one that already has that name. For a card, give its closing and due days.",
+    inputSchema: SaveAgentAccountInputSchema,
     outputSchema: AccountOutputSchema,
   }, (input) =>
-    sized(log, "save_tenant_account", async () =>
+    sized(log, "save_agent_account", async () =>
       answered(
         await operations.saveAccount(scope, {
           cashbookId: input.cashbookId,
@@ -65,7 +65,7 @@ export function registerApplicationFinanceTools(
 
   server.registerTool("send_transaction", {
     description:
-      "Record a payment the application received or made in the tenant's cashbook. It carries the application's own id: sent twice, it is one transaction, and created says whether this call made it.",
+      "Record a payment the platform received or made in the agent's cashbook. It carries the platform's own id: sent twice, it is one transaction, and created says whether this call made it.",
     inputSchema: SendTransactionInputSchema,
     outputSchema: SentTransactionOutputSchema,
   }, (input) =>
@@ -122,7 +122,7 @@ export function registerApplicationFinanceTools(
       )));
 
   server.registerTool("change_sent_transaction", {
-    description: "Change the amount or the date of a transaction the application sent. A person cannot.",
+    description: "Change the amount or the date of a transaction the platform sent. A person cannot.",
     inputSchema: ChangeSentTransactionInputSchema,
     outputSchema: TransactionOutputSchema,
   }, (input) =>
@@ -139,7 +139,7 @@ export function registerApplicationFinanceTools(
     "erase_person",
     {
       description:
-        "A person was erased: their own cashbooks leave with their receipts, and in a group's cashbooks and the tenant's the transactions stay, without who told them.",
+        "A person was erased: their own cashbooks leave with their receipts, and in a group's cashbooks and the agent's the transactions stay, without who told them.",
       inputSchema: ErasePersonInputSchema,
       outputSchema: ErasedOutputSchema,
     },

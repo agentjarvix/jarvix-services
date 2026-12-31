@@ -8,11 +8,11 @@ import type {
   TransactionStatus,
 } from "../../entities/finance/finance-transaction.ts";
 
-/** The application and the tenant together; nothing is ever read or written by the tenant alone. */
+/** The platform and the agent together; nothing is ever read or written by the agent alone. */
 export interface FinanceScope
 {
-  readonly applicationId: string;
-  readonly tenantId: string;
+  readonly platformId: string;
+  readonly agentId: string;
 }
 
 /** The owners whose cashbooks a call may open. */
@@ -20,7 +20,7 @@ export interface CashbookOwners
 {
   readonly personIds: readonly string[];
   readonly groupIds: readonly string[];
-  readonly tenant: boolean;
+  readonly agent: boolean;
 }
 
 /** A period of local dates, both ends inclusive; an end that is absent is open. */
@@ -51,10 +51,10 @@ export interface AccountFlow
   readonly outCents: number;
 }
 
-export interface ApplicationTransactionSaved
+export interface PlatformTransactionSaved
 {
   readonly transaction: FinanceTransaction;
-  /** False when the application had sent it before: the earlier one is what is kept. */
+  /** False when the platform had sent it before: the earlier one is what is kept. */
   readonly created: boolean;
 }
 
@@ -81,7 +81,7 @@ export type RefundDecision = LockedRefusal | RefundToInsert;
 export type ChangeDecision = LockedRefusal | ChangeToWrite;
 
 /** What a refund came to: refused, or kept (created false when it was kept before). */
-export interface RefundKept extends ApplicationTransactionSaved
+export interface RefundKept extends PlatformTransactionSaved
 {
   readonly kind: "SAVED";
 }
@@ -118,11 +118,11 @@ export interface IFinanceRepository
     scope: FinanceScope,
     transactions: readonly NewFinanceTransaction[],
   ): Promise<readonly FinanceTransaction[]>;
-  /** Keeps the application's transaction once for its external id, however many times it is sent. */
-  saveApplicationTransaction(
+  /** Keeps the platform's transaction once for its external id, however many times it is sent. */
+  savePlatformTransaction(
     scope: FinanceScope,
     transaction: NewFinanceTransaction,
-  ): Promise<ApplicationTransactionSaved>;
+  ): Promise<PlatformTransactionSaved>;
   /**
    * Saves a refund in ONE transaction that locks the original first, so two refunds sent at once are decided one after the
    * other, each seeing the one before. A refund already kept under its own id is returned as it is, without asking.
@@ -133,7 +133,7 @@ export interface IFinanceRepository
     refundExternalId: string,
     decide: (original: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => RefundDecision,
   ): Promise<RefundSaved>;
-  /** Changes what the application sent in ONE transaction that locks it first, seeing the refunds made against it. */
+  /** Changes what the platform sent in ONE transaction that locks it first, seeing the refunds made against it. */
   changeSent(
     scope: FinanceScope,
     externalId: string,

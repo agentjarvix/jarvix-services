@@ -45,7 +45,7 @@ function positiveInteger(name: string, fallback: number): number
 }
 
 /**
- * Answers the MCP door at /mcp for the Runtime and for the applications, as a process of its own. It checks each access
+ * Answers the MCP door at /mcp for the Runtime and for the platforms, as a process of its own. It checks each access
  * against the provider's keys. It runs until it is stopped.
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>
@@ -154,7 +154,7 @@ export async function runCheck(shutdown: AbortSignal): Promise<void>
       files,
       (scope, sourceId, error) =>
         logger.error(
-          { applicationId: scope.applicationId, tenantId: scope.tenantId, sourceId, error },
+          { platformId: scope.platformId, tenantId: scope.tenantId, sourceId, error },
           "check failed",
         ),
     ).catch((error: unknown) =>

@@ -1,12 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import {
+  eraseAgentToolDescription,
+  EraseAgentToolInputSchema,
   eraseGroupToolDescription,
   EraseGroupToolInputSchema,
   erasePersonToolDescription,
   ErasePersonToolInputSchema,
-  eraseTenantToolDescription,
-  EraseTenantToolInputSchema,
   type IProviderTools,
   providerSearchToolDescription,
   ProviderSearchToolInputSchema,
@@ -47,7 +47,7 @@ export async function answered(
 }
 
 /**
- * The tools offered to a run's model, at /mcp, for the application, tenant and person the call names. The run of the call is information
+ * The tools offered to a run's model, at /mcp, for the platform, agent and person the call names. The run of the call is information
  * only: no tool is offered or refused because of it.
  */
 /** Registers one set of tools on the server of a call. */
@@ -79,10 +79,10 @@ export function registerModelProviderTools(
 }
 
 /**
- * The tools only the application calls, at /mcp/application: they record what the application knows and what the
+ * The tools only the platform calls, at /mcp/platform: they record what the platform knows and what the
  * Channel answered, and no model is ever offered them.
  */
-export function registerApplicationProviderTools(
+export function registerPlatformProviderTools(
   server: McpServer,
   caller: ProviderToolCaller,
   tools: IProviderTools,
@@ -130,8 +130,8 @@ export function registerApplicationProviderTools(
     (input) => answered(log, "erase_group", async () => ({ ...await tools.eraseGroup(caller, input) })),
   );
   server.registerTool(
-    "erase_tenant",
-    { description: eraseTenantToolDescription, inputSchema: EraseTenantToolInputSchema },
-    () => answered(log, "erase_tenant", async () => ({ ...await tools.eraseTenant(caller) })),
+    "erase_agent",
+    { description: eraseAgentToolDescription, inputSchema: EraseAgentToolInputSchema },
+    () => answered(log, "erase_agent", async () => ({ ...await tools.eraseAgent(caller) })),
   );
 }

@@ -44,12 +44,13 @@ function optionalVariable(name: string): string | undefined
   return value === undefined || value === "" ? undefined : value;
 }
 
-/** The one way this process asks cities-of-world: as its own application and tenant, with an access it renews. */
+/** The one way this process asks cities-of-world: as its own platform, customer and agent, with an access it renews. */
 function citiesClient(): CitiesMcpClient
 {
   return new CitiesMcpClient(new URL(requiredVariable("PROVIDERS_CITIES_MCP_URL")), {
-    applicationId: requiredVariable("PROVIDERS_CITIES_APPLICATION_ID"),
+    platformId: requiredVariable("PROVIDERS_CITIES_PLATFORM_ID"),
     tenantId: requiredVariable("PROVIDERS_CITIES_TENANT_ID"),
+    agentId: requiredVariable("PROVIDERS_CITIES_AGENT_ID"),
     accessToken: createClientCredentialsToken({
       tokenUrl: new URL(requiredVariable("PROVIDERS_ACCESS_TOKEN_URL")),
       clientId: requiredVariable("PROVIDERS_ACCESS_CLIENT_ID"),
@@ -138,7 +139,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     },
     providers,
   );
-  const applicationClaim = optionalVariable("PROVIDERS_ACCESS_APPLICATION_CLAIM");
+  const platformClaim = optionalVariable("PROVIDERS_ACCESS_PLATFORM_CLAIM");
   const door = providersMcpHttpServer({
     tools,
     log: (size) => logger.info(size, "tool result"),
@@ -146,13 +147,13 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
       issuer: requiredVariable("PROVIDERS_ACCESS_ISSUER"),
       audience: requiredVariable("PROVIDERS_ACCESS_AUDIENCE"),
       jwksUri: requiredVariable("PROVIDERS_ACCESS_JWKS_URI"),
-      ...(applicationClaim === undefined ? {} : { applicationClaim }),
+      ...(platformClaim === undefined ? {} : { platformClaim }),
     }),
-    trustedApplications: new Set(
-      requiredVariable("PROVIDERS_TRUSTED_APPLICATIONS").split(",").map((application) => application.trim())
+    trustedPlatforms: new Set(
+      requiredVariable("PROVIDERS_TRUSTED_PLATFORMS").split(",").map((platform) => platform.trim())
         .filter((
-          application,
-        ) => application !== ""),
+          platform,
+        ) => platform !== ""),
     ),
   });
   try
@@ -183,7 +184,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
  * Loads the provider catalog from Overture, as a process of its own: every minute it looks for the cities that have no
  * receipt for their present input and scans each one, where it stopped, under that city's lock, so that any number of
  * these processes can run. It holds a login that writes the catalog, while the process that answers requests holds only
- * a reader. It asks cities-of-world over the network, as the application and tenant it is configured with, and runs
+ * a reader. It asks cities-of-world over the network, as the platform and agent it is configured with, and runs
  * until it is stopped.
  */
 export async function runLoad(shutdown: AbortSignal): Promise<void>

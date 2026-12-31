@@ -12,11 +12,13 @@ import {
   type ICities,
 } from "../../domain/repositories/cities/i-cities.ts";
 
-/** For whom the loader calls cities-of-world: its own application and tenant, and the access it holds. */
+/** For whom the loader calls cities-of-world: its own platform and agent, and the access it holds. */
 export interface CitiesCallIdentity
 {
-  readonly applicationId: string;
+  readonly platformId: string;
+  /** The customer of the loader's own agent; the cities service reads nothing by it. */
   readonly tenantId: string;
+  readonly agentId: string;
   /** An access the cities service accepts; asked for on each call, so one that expires is renewed. */
   readonly accessToken: () => Promise<string>;
 }
@@ -72,7 +74,7 @@ const ClassificationsResultSchema = z.strictObject({ classifications: z.array(Cl
 
 /**
  * The one way providers asks cities-of-world, over the network: each method is one call to one tool with every id or
- * point at once. Each call is a stateless MCP call that names the loader's application and tenant.
+ * point at once. Each call is a stateless MCP call that names the loader's platform and agent.
  */
 export class CitiesMcpClient implements ICities
 {
@@ -93,8 +95,9 @@ export class CitiesMcpClient implements ICities
       const transport = new StreamableHTTPClientTransport(this.endpoint, {
         requestInit: {
           headers: {
-            "x-jarvix-application": encodeURIComponent(this.identity.applicationId),
+            "x-jarvix-platform": encodeURIComponent(this.identity.platformId),
             "x-jarvix-tenant": encodeURIComponent(this.identity.tenantId),
+            "x-jarvix-agent": encodeURIComponent(this.identity.agentId),
           },
         },
         fetch: async (input, init) =>

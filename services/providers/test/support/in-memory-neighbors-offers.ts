@@ -11,7 +11,7 @@ export class InMemoryNeighborsOffers implements INeighborsOffers
 
   private key(scope: ProviderHistoryScope, work: string): string
   {
-    return JSON.stringify([scope.applicationId, scope.tenantId, work]);
+    return JSON.stringify([scope.platformId, scope.agentId, work]);
   }
 
   read(scope: ProviderHistoryScope, work: string): Promise<NeighborsOffer | null>

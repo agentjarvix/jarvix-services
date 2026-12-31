@@ -10,19 +10,19 @@ import type {
 } from "../../../domain/entities/finance/finance-transaction.ts";
 import type {
   AccountFlow,
-  ApplicationTransactionSaved,
   CashbookOwners,
   ChangeDecision,
   ChangeSaved,
   FinanceScope,
   IFinanceRepository,
   Period,
+  PlatformTransactionSaved,
   RefundDecision,
   RefundSaved,
   TransactionFilter,
 } from "../../../domain/repositories/finance/i-finance-repository.ts";
+import { inScope } from "../agent-transaction.ts";
 import type { DB } from "../generated/database.ts";
-import { inScope } from "../tenant-transaction.ts";
 
 const OwnerKindSchema = z.enum(["PERSON", "GROUP", "TENANT"]);
 const AccountKindSchema = z.enum(["MONEY", "DEBT", "INCOME", "EXPENSE"]);
@@ -191,7 +191,7 @@ function newTransactionValues(transaction: NewFinanceTransaction)
   };
 }
 
-/** The store of finances in PostgreSQL: every operation is one transaction that acts for the application and tenant. */
+/** The store of finances in PostgreSQL: every operation is one transaction that acts for the platform and agent. */
 export class PostgreSqlFinances implements IFinanceRepository
 {
   constructor(private readonly database: Kysely<DB>)
@@ -215,7 +215,7 @@ export class PostgreSqlFinances implements IFinanceRepository
               expression("ownerId", "in", [...owners.groupIds]),
             ]),
           ]),
-          ...(owners.tenant ? [expression("ownerKind", "=", "TENANT")] : []),
+          ...(owners.agent ? [expression("ownerKind", "=", "TENANT")] : []),
         ])
       ).orderBy("createdAt").orderBy("id").execute();
       return rows.map(cashbookOf);
@@ -308,19 +308,19 @@ export class PostgreSqlFinances implements IFinanceRepository
     return inScope(this.database, scope, (transaction) => insertAll(transaction, transactions));
   }
 
-  saveApplicationTransaction(
+  savePlatformTransaction(
     scope: FinanceScope,
     transaction: NewFinanceTransaction,
-  ): Promise<ApplicationTransactionSaved>
+  ): Promise<PlatformTransactionSaved>
   {
     return inScope(this.database, scope, async (database) =>
     {
-      // The unique index on the application's id keeps the transaction once, however many times it is sent at once.
+      // The unique index on the platform's id keeps the transaction once, however many times it is sent at once.
       const inserted = await database.insertInto("financeTransaction").values(
         newTransactionValues(transaction),
       )
         .onConflict((conflict) =>
-          conflict.columns(["applicationId", "tenantId", "externalId"]).where("externalId", "is not", null)
+          conflict.columns(["platformId", "agentId", "externalId"]).where("externalId", "is not", null)
             .doNothing()
         ).returning(transactionColumns).executeTakeFirst();
       if (inserted !== undefined) return { transaction: transactionOf(inserted), created: true };
@@ -628,7 +628,7 @@ const receiptColumns = [
   "readMerchant",
 ] as const;
 
-/** The transaction the application sent under an id, locked for this transaction's life, or null. */
+/** The transaction the platform sent under an id, locked for this transaction's life, or null. */
 async function lockedByExternalId(
   database: Kysely<DB>,
   externalId: string,

@@ -10,13 +10,13 @@ interface OfferRow
   readonly message_id: string | null;
 }
 
-/** Keeps, for each work of a tenant, whether its last search offered the neighbors question, behind the tenant's row-level security. */
+/** Keeps, for each work of an agent, whether its last search offered the neighbors question, behind the agent's row-level security. */
 export class PostgreSqlNeighborsOffers implements INeighborsOffers
 {
   constructor(private readonly pool: pg.Pool)
   {}
 
-  private async inTenant<Result>(
+  private async inAgent<Result>(
     scope: ProviderHistoryScope,
     operation: (client: pg.PoolClient) => Promise<Result>,
   ): Promise<Result>
@@ -26,8 +26,8 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
     {
       await client.query("BEGIN");
       await client.query(
-        "SELECT set_config('app.application_id', $1, true), set_config('app.tenant_id', $2, true)",
-        [scope.applicationId, scope.tenantId],
+        "SELECT set_config('app.platform_id', $1, true), set_config('app.agent_id', $2, true)",
+        [scope.platformId, scope.agentId],
       );
       const result = await operation(client);
       await client.query("COMMIT");
@@ -46,7 +46,7 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
 
   read(scope: ProviderHistoryScope, work: string): Promise<NeighborsOffer | null>
   {
-    return this.inTenant(scope, async (client) =>
+    return this.inAgent(scope, async (client) =>
     {
       const result = await client.query<OfferRow>(
         "SELECT message_id FROM neighbors_offer WHERE work_reference = $1",
@@ -59,11 +59,11 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
 
   offer(scope: ProviderHistoryScope, work: string, messageId: string | null): Promise<void>
   {
-    return this.inTenant(scope, async (client) =>
+    return this.inAgent(scope, async (client) =>
     {
       await client.query(
         `INSERT INTO neighbors_offer (work_reference, message_id) VALUES ($1, $2)
-         ON CONFLICT (application_id, tenant_id, work_reference)
+         ON CONFLICT (platform_id, agent_id, work_reference)
          DO UPDATE SET message_id = EXCLUDED.message_id, offered_at = now()`,
         [work, messageId],
       );
@@ -72,7 +72,7 @@ export class PostgreSqlNeighborsOffers implements INeighborsOffers
 
   clear(scope: ProviderHistoryScope, work: string): Promise<void>
   {
-    return this.inTenant(scope, async (client) =>
+    return this.inAgent(scope, async (client) =>
     {
       await client.query("DELETE FROM neighbors_offer WHERE work_reference = $1", [work]);
     });

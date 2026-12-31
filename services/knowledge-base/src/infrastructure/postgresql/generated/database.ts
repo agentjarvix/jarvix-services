@@ -12,7 +12,7 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface AnswerUse {
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   createdAt: Generated<Timestamp>;
   documentId: string;
   id: Generated<string>;
@@ -24,7 +24,7 @@ export interface AnswerUse {
 
 export interface Document {
   address: string;
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
   removedAt: Timestamp | null;
@@ -34,7 +34,7 @@ export interface Document {
 }
 
 export interface DocumentOriginal {
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   content: Buffer;
   contentType: string;
   tenantId: Generated<string>;
@@ -42,7 +42,7 @@ export interface DocumentOriginal {
 }
 
 export interface DocumentVersion {
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   closedAt: Timestamp | null;
   confirmedAt: Generated<Timestamp | null>;
   confirmedBy: string | null;
@@ -57,7 +57,7 @@ export interface DocumentVersion {
 }
 
 export interface Passage {
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   documentId: string;
   heading: string | null;
   id: Generated<string>;
@@ -75,7 +75,7 @@ export interface Passage {
 
 export interface Source {
   address: string;
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   checkIntervalSeconds: Generated<number>;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
@@ -95,7 +95,7 @@ export interface Source {
 
 export interface SourceProblem {
   address: string;
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;
   reason: string;
@@ -105,7 +105,7 @@ export interface SourceProblem {
 }
 
 export interface UnansweredQuestion {
-  applicationId: Generated<string>;
+  platformId: Generated<string>;
   askedById: string | null;
   createdAt: Generated<Timestamp>;
   id: Generated<string>;

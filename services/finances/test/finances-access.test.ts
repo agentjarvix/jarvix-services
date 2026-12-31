@@ -1,18 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { TenantCashbookAnswerSchema } from "./support/answers.ts";
+import { AgentCashbookAnswerSchema } from "./support/answers.ts";
 import {
-  application,
   call,
   groupCall,
   type McpHarness,
-  otherApplication,
+  otherPlatform,
+  platform,
   privateCall,
   startHarness,
 } from "./support/mcp-harness.ts";
 import { cashbooksOf, openedCashbook, refusal } from "./support/world.ts";
 
 let harness: McpHarness;
-let tenantId: string;
+let agentId: string;
 
 beforeAll(async () =>
 {
@@ -102,7 +102,7 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
     ).toBeDefined();
   });
 
-  it("keeps the same ids of another application or tenant apart", async () =>
+  it("keeps the same ids of another platform or agent apart", async () =>
   {
     const mine = await openedCashbook(harness, privateCall("person-7"), {
       owner: "ME",
@@ -112,14 +112,14 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
     expect(
       await cashbooksOf(harness, {
         ...privateCall("person-7"),
-        headers: { ...privateCall("person-7").headers, "x-jarvix-tenant": "t-2" },
+        headers: { ...privateCall("person-7").headers, "x-jarvix-agent": "t-2" },
       }),
     )
       .toEqual([]);
     expect(
       await cashbooksOf(harness, {
         ...privateCall("person-7"),
-        headers: { ...privateCall("person-7").headers, "x-jarvix-application": "app-b" },
+        headers: { ...privateCall("person-7").headers, "x-jarvix-platform": "app-b" },
       }),
     )
       .toEqual([]);
@@ -127,16 +127,16 @@ describe("criterion 10: a group's cashbooks are visible to its members only, a p
   });
 });
 
-describe("criterion 13: the tenant's cashbook opens only for a person the application names in the call", () =>
+describe("criterion 13: the agent's cashbook opens only for a person the platform names in the call", () =>
 {
-  it("is made by the application, on nobody's behalf", async () =>
+  it("is made by the platform, on nobody's behalf", async () =>
   {
-    const made = await call(harness, application, "save_tenant_cashbook", {
+    const made = await call(harness, platform, "save_agent_cashbook", {
       name: "Academia",
       currency: "BRL",
-    }, "APPLICATION");
-    tenantId = TenantCashbookAnswerSchema.parse(made).cashbook.id;
-    expect(tenantId).toBeDefined();
+    }, "PLATFORM");
+    agentId = AgentCashbookAnswerSchema.parse(made).cashbook.id;
+    expect(agentId).toBeDefined();
   });
 
   it("does not open when the call says nothing about it, or says it is not so", async () =>
@@ -144,22 +144,22 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
     expect(await cashbooksOf(harness, privateCall("manager"))).toEqual([]);
     for (const junk of ["false", "TRUE", "1", "yes", ""])
     {
-      const caller = privateCall("manager", { "x-jarvix-tenant-access": junk });
-      expect((await cashbooksOf(harness, caller)).map(({ id }) => id)).not.toContain(tenantId);
-      expect(refusal(await call(harness, caller, "get_balances", { cashbookId: tenantId }))).toBeDefined();
+      const caller = privateCall("manager", { "x-jarvix-agent-access": junk });
+      expect((await cashbooksOf(harness, caller)).map(({ id }) => id)).not.toContain(agentId);
+      expect(refusal(await call(harness, caller, "get_balances", { cashbookId: agentId }))).toBeDefined();
     }
   });
 
   it("opens, to see and to change, when the call says it is so", async () =>
   {
-    const caller = privateCall("manager", { "x-jarvix-tenant-access": "true" });
+    const caller = privateCall("manager", { "x-jarvix-agent-access": "true" });
     const opened = await cashbooksOf(harness, caller);
-    expect(opened.map(({ id }) => id)).toContain(tenantId);
-    expect(refusal(await call(harness, caller, "get_balances", { cashbookId: tenantId }))).toBeUndefined();
+    expect(opened.map(({ id }) => id)).toContain(agentId);
+    expect(refusal(await call(harness, caller, "get_balances", { cashbookId: agentId }))).toBeUndefined();
     expect(
       refusal(
         await call(harness, caller, "save_finance_account", {
-          cashbookId: tenantId,
+          cashbookId: agentId,
           name: "Caixa",
           kind: "MONEY",
         }),
@@ -167,22 +167,27 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
     ).toBeUndefined();
   });
 
-  it("is lost as soon as the application stops naming the person", async () =>
+  it("is lost as soon as the platform stops naming the person", async () =>
   {
-    const named = privateCall("manager", { "x-jarvix-tenant-access": "true" });
-    expect((await cashbooksOf(harness, named)).map(({ id }) => id)).toContain(tenantId);
-    // The next call of the same person carries no tenant access: nothing was kept from the one before.
-    expect((await cashbooksOf(harness, privateCall("manager"))).map(({ id }) => id)).not.toContain(tenantId);
+    const named = privateCall("manager", { "x-jarvix-agent-access": "true" });
+    expect((await cashbooksOf(harness, named)).map(({ id }) => id)).toContain(agentId);
+    // The next call of the same person carries no agent access: nothing was kept from the one before.
+    expect((await cashbooksOf(harness, privateCall("manager"))).map(({ id }) => id)).not.toContain(agentId);
   });
 
   it("does not open for a call on nobody's behalf, even through the model's path", async () =>
   {
     const nobody = {
       access: "access-of-app-a",
-      headers: { "x-jarvix-tenant": "t-1", "x-jarvix-tenant-access": "true" },
+      headers: {
+        "x-jarvix-platform": "app-a",
+        "x-jarvix-tenant": "customer-1",
+        "x-jarvix-agent": "t-1",
+        "x-jarvix-agent-access": "true",
+      },
     };
     expect(refusal(await call(harness, nobody, "list_cashbooks", {}))).toBeDefined();
-    expect(refusal(await call(harness, nobody, "get_balances", { cashbookId: tenantId }))).toBeDefined();
+    expect(refusal(await call(harness, nobody, "get_balances", { cashbookId: agentId }))).toBeDefined();
   });
 
   it("does not open in a group's conversation, even when the access is true, and opens that group's own", async () =>
@@ -197,13 +202,13 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
         currency: "BRL",
       },
     );
-    const inTheGroup = groupCall("manager", "group-9", { "x-jarvix-tenant-access": "true" });
+    const inTheGroup = groupCall("manager", "group-9", { "x-jarvix-agent-access": "true" });
     expect((await cashbooksOf(harness, inTheGroup)).map(({ id }) => id)).toEqual([family.id]);
-    expect(refusal(await call(harness, inTheGroup, "get_balances", { cashbookId: tenantId }))).toBeDefined();
+    expect(refusal(await call(harness, inTheGroup, "get_balances", { cashbookId: agentId }))).toBeDefined();
     expect(
       refusal(
         await call(harness, inTheGroup, "save_finance_account", {
-          cashbookId: tenantId,
+          cashbookId: agentId,
           name: "Outra",
           kind: "MONEY",
         }),
@@ -225,20 +230,20 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
       .toBeUndefined();
   });
 
-  it("is never reached by the application of another tenant or application", async () =>
+  it("is never reached by the platform of another agent or application", async () =>
   {
     expect(
       refusal(
-        await call(harness, otherApplication, "save_tenant_account", {
-          cashbookId: tenantId,
+        await call(harness, otherPlatform, "save_agent_account", {
+          cashbookId: agentId,
           name: "X",
           kind: "MONEY",
-        }, "APPLICATION"),
+        }, "PLATFORM"),
       ),
     ).toBeDefined();
   });
 
-  it("is not reached by the application through a person's or a group's cashbook", async () =>
+  it("is not reached by the platform through a person's or a group's cashbook", async () =>
   {
     const mine = await openedCashbook(harness, privateCall("person-8"), {
       owner: "ME",
@@ -247,11 +252,11 @@ describe("criterion 13: the tenant's cashbook opens only for a person the applic
     });
     expect(
       refusal(
-        await call(harness, application, "save_tenant_account", {
+        await call(harness, platform, "save_agent_account", {
           cashbookId: mine.id,
           name: "X",
           kind: "MONEY",
-        }, "APPLICATION"),
+        }, "PLATFORM"),
       ),
     ).toBeDefined();
   });

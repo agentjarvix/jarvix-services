@@ -51,8 +51,8 @@ export const ConfirmedBillAnswerSchema = z.looseObject({
   transactions: z.array(z.looseObject({ status: z.string(), description: z.string() })),
 });
 
-export const TenantCashbookAnswerSchema = z.looseObject({ cashbook: IdOnly });
-export const TenantAccountAnswerSchema = z.looseObject({ account: IdOnly });
+export const AgentCashbookAnswerSchema = z.looseObject({ cashbook: IdOnly });
+export const AgentAccountAnswerSchema = z.looseObject({ account: IdOnly });
 export const RefusalAnswerSchema = z.looseObject({ refused: z.string().optional() });
 
 export const ChangedCategoryAnswerSchema = z.looseObject({

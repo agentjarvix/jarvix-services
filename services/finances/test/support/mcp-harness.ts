@@ -7,18 +7,18 @@ import { XlsxWriter } from "../../src/infrastructure/spreadsheet/xlsx-writer.ts"
 import { InMemoryFinances } from "./in-memory-finances.ts";
 import { InMemoryReceiptStorage } from "./in-memory-receipt-storage.ts";
 
-/** Accesses made for this run, each naming the application it was issued to. */
-const applicationOf = new Map<string, string>([
+/** Accesses made for this run, each naming the platform it was issued to. */
+const platformOf = new Map<string, string>([
   ["access-of-app-a", "app-a"],
   ["access-of-app-b", "app-b"],
   ["access-of-jarvix-runtime", "jarvix-runtime"],
 ]);
 const verify: AccessVerifier = (access) =>
 {
-  const applicationId = applicationOf.get(access);
-  return applicationId === undefined
+  const platformId = platformOf.get(access);
+  return platformId === undefined
     ? Promise.reject(new AccessRefused("signature"))
-    : Promise.resolve(applicationId);
+    : Promise.resolve(platformId);
 };
 
 /** One call of a caller: its access and the headers that say for whom it is made. */
@@ -28,14 +28,15 @@ export interface Caller
   readonly headers: Readonly<Record<string, string>>;
 }
 
-const tenant = { "x-jarvix-tenant": "t-1" };
+/** The agent of the tests, and the customer it belongs to: two different ids, so nothing reads one as the other. */
+const agent = { "x-jarvix-tenant": "customer-1", "x-jarvix-agent": "t-1" };
 
-/** A private conversation of a person, through the Runtime, with the tenant's cashbook allowed or not. */
+/** A private conversation of a person, through the Runtime, with the agent's cashbook allowed or not. */
 export function privateCall(personId: string, extra: Readonly<Record<string, string>> = {}): Caller
 {
   return {
     access: "access-of-jarvix-runtime",
-    headers: { "x-jarvix-application": "app-a", ...tenant, "x-jarvix-person": personId, ...extra },
+    headers: { "x-jarvix-platform": "app-a", ...agent, "x-jarvix-person": personId, ...extra },
   };
 }
 
@@ -49,9 +50,15 @@ export function groupCall(
   return privateCall(personId, { "x-jarvix-group": groupId, ...extra });
 }
 
-/** The application itself, on nobody's behalf. */
-export const application: Caller = { access: "access-of-app-a", headers: { ...tenant } };
-export const otherApplication: Caller = { access: "access-of-app-b", headers: { ...tenant } };
+/** The platform itself, on nobody's behalf. */
+export const platform: Caller = {
+  access: "access-of-app-a",
+  headers: { "x-jarvix-platform": "app-a", ...agent },
+};
+export const otherPlatform: Caller = {
+  access: "access-of-app-b",
+  headers: { "x-jarvix-platform": "app-b", ...agent },
+};
 
 interface Clock
 {
@@ -64,7 +71,7 @@ export interface McpHarness
   readonly storage: InMemoryReceiptStorage;
   readonly logged: ToolResultSize[];
   readonly url: URL;
-  readonly applicationUrl: URL;
+  readonly platformUrl: URL;
   now: Date;
   close(): Promise<void>;
 }
@@ -94,7 +101,7 @@ export async function startHarness(fileLimitBytes: number = 25 * 1024 * 1024): P
     storage,
     logged,
     url: new URL(`${base}/mcp`),
-    applicationUrl: new URL(`${base}/mcp/application`),
+    platformUrl: new URL(`${base}/mcp/platform`),
     get now(): Date
     {
       return harness.now;
@@ -107,16 +114,16 @@ export async function startHarness(fileLimitBytes: number = 25 * 1024 * 1024): P
   };
 }
 
-/** An MCP client of a caller, connected to the model's path or to the application's. */
+/** An MCP client of a caller, connected to the model's path or to the platform's. */
 export async function connect(
   harness: McpHarness,
   caller: Caller,
-  surface: "MODEL" | "APPLICATION" = "MODEL",
+  surface: "MODEL" | "PLATFORM" = "MODEL",
 ): Promise<Client>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
-    new StreamableHTTPClientTransport(surface === "APPLICATION" ? harness.applicationUrl : harness.url, {
+    new StreamableHTTPClientTransport(surface === "PLATFORM" ? harness.platformUrl : harness.url, {
       requestInit: { headers: { authorization: `Bearer ${caller.access}`, ...caller.headers } },
     }),
   );
@@ -129,7 +136,7 @@ export async function call(
   caller: Caller,
   name: string,
   input: Record<string, unknown>,
-  surface: "MODEL" | "APPLICATION" = "MODEL",
+  surface: "MODEL" | "PLATFORM" = "MODEL",
 ): Promise<unknown>
 {
   const client = await connect(harness, caller, surface);

@@ -135,7 +135,7 @@ interface WaitingRow
 
 interface FirstLoadRow
 {
-  readonly applicationId: string;
+  readonly platformId: string;
   readonly tenantId: string;
   readonly sourceId: string;
   readonly kind: string;
@@ -612,7 +612,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           language: upload.language,
           lastError: null,
           nextCheckAt: sql`now()`,
-        }).where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+        }).where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
           .where("id", "=", upload.replacesSourceId).where("kind", "=", "FILE").where("removedAt", "is", null)
           .where((where) => where.or([where("uploadLink", "is not", null), where("nextCheckAt", "is", null)]))
           .executeTakeFirst();
@@ -646,7 +646,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       const held = await transaction.selectFrom("source").select("id")
-        .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
         .where("id", "=", version.sourceId).where("removedAt", "is", null).where(
           "nextCheckAt",
           "=",
@@ -913,7 +913,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         passageSecondKey: second?.key ?? null,
         passageSecondVersion: second?.version ?? null,
       }).onConflict((conflict) =>
-        conflict.columns(["applicationId", "tenantId", "messageId"]).where("messageId", "is not", null)
+        conflict.columns(["platformId", "tenantId", "messageId"]).where("messageId", "is not", null)
           .doNothing()
       ).execute();
     });
@@ -958,12 +958,12 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       // the source alone, so the old versions of the note lose it with it.
       const notes = await transaction.updateTable("source")
         .set({ saidById: null })
-        .where("applicationId", "=", scope.applicationId)
+        .where("platformId", "=", scope.platformId)
         .where("tenantId", "=", scope.tenantId)
         .where("saidById", "=", personId)
         .executeTakeFirst();
       const questions = await transaction.deleteFrom("unansweredQuestion")
-        .where("applicationId", "=", scope.applicationId)
+        .where("platformId", "=", scope.platformId)
         .where("tenantId", "=", scope.tenantId)
         .where("askedById", "=", personId)
         .executeTakeFirst();
@@ -981,7 +981,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     const { rows } = await sql<
       KnowledgeScope
-    >`SELECT application_id AS "applicationId", tenant_id AS "tenantId"
+    >`SELECT platform_id AS "platformId", tenant_id AS "tenantId"
       FROM knowledge_scopes_due(${at.toISOString()}::timestamptz)`.execute(this.database);
     return rows;
   }
@@ -989,10 +989,10 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   public async firstLoadDue(at: Date, limit: number): Promise<readonly FirstLoadSource[]>
   {
     const { rows } = await sql<FirstLoadRow>`
-      SELECT application_id, tenant_id, source_id, kind
+      SELECT platform_id, tenant_id, source_id, kind
       FROM knowledge_first_load_due(${at.toISOString()}::timestamptz, ${limit})`.execute(this.database);
     return rows.map((row): FirstLoadSource => ({
-      scope: { applicationId: row.applicationId, tenantId: row.tenantId },
+      scope: { platformId: row.platformId, tenantId: row.tenantId },
       sourceId: row.sourceId,
       kind: row.kind === "FILE" ? "FILE" : "SITE",
     }));
@@ -1011,7 +1011,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       const { rows } = await sql<ClaimedRow>`
         WITH due AS (
           SELECT id FROM source
-          WHERE application_id = ${scope.applicationId} AND tenant_id = ${scope.tenantId} AND id = ${sourceId}
+          WHERE platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId} AND id = ${sourceId}
             AND kind IN ('SITE', 'FILE') AND removed_at IS NULL AND last_checked_at IS NULL
             AND next_check_at <= ${at.toISOString()}::timestamptz
           FOR UPDATE SKIP LOCKED
@@ -1049,7 +1049,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       const { rows } = await sql<ClaimedRow>`
         WITH due AS (
           SELECT id FROM source
-          WHERE application_id = ${scope.applicationId} AND tenant_id = ${scope.tenantId}
+          WHERE platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}
             AND kind = ${kind} AND removed_at IS NULL AND next_check_at <= ${at.toISOString()}::timestamptz
           ORDER BY next_check_at, id
           LIMIT ${limit}
@@ -1085,7 +1085,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       const open = await transaction.updateTable("sourceProblem").set({ reason })
-        .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
         .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
         .executeTakeFirst();
       if (open.numUpdatedRows > 0n) return;
@@ -1098,7 +1098,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       await transaction.updateTable("sourceProblem").set({ resolvedAt: sql`now()` })
-        .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
         .where("sourceId", "=", sourceId).where("address", "=", address).where("resolvedAt", "is", null)
         .execute();
     });
@@ -1113,7 +1113,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         FROM document d
         JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
         JOIN document_original o ON o.version_id = v.id
-        WHERE d.application_id = ${scope.applicationId} AND d.tenant_id = ${scope.tenantId}
+        WHERE d.platform_id = ${scope.platformId} AND d.tenant_id = ${scope.tenantId}
           AND d.source_id = ${sourceId} AND d.address = ${address} AND d.removed_at IS NULL`.execute(
         transaction,
       );
@@ -1152,7 +1152,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       const gone = await transaction.updateTable("document").set({ removedAt: sql`now()` })
         .where("sourceId", "=", sourceId).where("removedAt", "is", null)
         .where(sql<boolean>`EXISTS (SELECT 1 FROM source WHERE source.id = document.source_id
-          AND source.application_id = ${scope.applicationId} AND source.tenant_id = ${scope.tenantId})`)
+          AND source.platform_id = ${scope.platformId} AND source.tenant_id = ${scope.tenantId})`)
         .where("address", "<>", keep)
         .where("address", "not in", seen.length === 0 ? [keep] : seen)
         .executeTakeFirst();
@@ -1165,7 +1165,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     return inScope(this.database, scope, async (transaction) =>
     {
       await transaction.updateTable("source").set({ needsBrowser: true })
-        .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
         .where("id", "=", sourceId).execute();
     });
   }
@@ -1181,7 +1181,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           ? null
           : new Date(end.at.getTime() + end.dueInSeconds * 1000).toISOString(),
         ...(end.clearUploadLink === true ? { uploadLink: null } : {}),
-      }).where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+      }).where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
         .where("id", "=", sourceId).where("nextCheckAt", "=", end.heldUntil).execute();
     });
   }
@@ -1193,15 +1193,15 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       // The rows below a source go with it; the two lists are not below one. Each delete names the tenant itself, so
       // a connection that row level security does not bind, as the owner's, still erases this tenant only.
       const sources = await transaction.deleteFrom("source")
-        .where("applicationId", "=", scope.applicationId)
+        .where("platformId", "=", scope.platformId)
         .where("tenantId", "=", scope.tenantId)
         .executeTakeFirst();
       const questions = await transaction.deleteFrom("unansweredQuestion")
-        .where("applicationId", "=", scope.applicationId)
+        .where("platformId", "=", scope.platformId)
         .where("tenantId", "=", scope.tenantId)
         .executeTakeFirst();
       const uses = await transaction.deleteFrom("answerUse")
-        .where("applicationId", "=", scope.applicationId)
+        .where("platformId", "=", scope.platformId)
         .where("tenantId", "=", scope.tenantId)
         .executeTakeFirst();
       return Number(sources.numDeletedRows + questions.numDeletedRows + uses.numDeletedRows);
@@ -1295,11 +1295,11 @@ async function addOrRestore(
   };
   const inserted = await transaction.insertInto("source")
     .values({ kind: source.kind, address: source.address, ...given })
-    .onConflict((conflict) => conflict.columns(["applicationId", "tenantId", "kind", "address"]).doNothing())
+    .onConflict((conflict) => conflict.columns(["platformId", "tenantId", "kind", "address"]).doNothing())
     .returning("id").executeTakeFirst();
   if (inserted !== undefined) return { sourceId: inserted.id, added: true };
   const existing = await transaction.selectFrom("source").select(["id", "removedAt"])
-    .where("applicationId", "=", scope.applicationId).where("tenantId", "=", scope.tenantId)
+    .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
     .where("kind", "=", source.kind).where("address", "=", source.address)
     .forUpdate().executeTakeFirstOrThrow();
   if (existing.removedAt === null) return { sourceId: existing.id, added: false };

@@ -13,8 +13,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { IProviderTools } from "../../application/providers/provider-tools-contract.ts";
 import { reportError } from "../sentry/error-reports.ts";
 import {
-  registerApplicationProviderTools,
   registerModelProviderTools,
+  registerPlatformProviderTools,
   type ToolRegistration,
 } from "./provider-tools-registration.ts";
 import type { ResultLog } from "./tool-result-size.ts";
@@ -30,10 +30,10 @@ export interface ProvidersMcpDependencies
 {
   readonly tools: IProviderTools;
   readonly log: ResultLog;
-  /** Checks the access of a call and returns the application it was issued to. */
+  /** Checks the access of a call and returns the platform it was issued to. */
   readonly verifyAccess: AccessVerifier;
-  /** The applications trusted to name another one, as the Runtime is: it calls for many applications. */
-  readonly trustedApplications: ReadonlySet<string>;
+  /** The platforms trusted to name another one, as the Runtime is: it calls for many platforms. */
+  readonly trustedPlatforms: ReadonlySet<string>;
 }
 
 function first(value: string | string[] | undefined): string | null
@@ -51,7 +51,7 @@ function bearer(request: IncomingMessage): string
   return token;
 }
 
-/** Who a call is for, and whether the access that made it belongs to a trusted application. */
+/** Who a call is for, and whether the access that made it belongs to a trusted platform. */
 interface CallerOfAccess
 {
   readonly caller: ServiceCaller;
@@ -64,10 +64,10 @@ async function callerOf(
   dependencies: ProvidersMcpDependencies,
 ): Promise<CallerOfAccess>
 {
-  const applicationId = await dependencies.verifyAccess(bearer(request));
-  const trusted = dependencies.trustedApplications.has(applicationId);
+  const platformId = await dependencies.verifyAccess(bearer(request));
+  const trusted = dependencies.trustedPlatforms.has(platformId);
   return {
-    caller: readServiceCaller({ get: (name) => first(request.headers[name]) }, { applicationId, trusted }),
+    caller: readServiceCaller({ get: (name) => first(request.headers[name]) }, { platformId, trusted }),
     trusted,
   };
 }
@@ -101,7 +101,7 @@ async function answer(
     response.writeHead(status).end();
     return;
   }
-  // Stateless: one server for each call, so nothing from one tenant reaches another's call. It serves a client of
+  // Stateless: one server for each call, so nothing from one agent reaches another's call. It serves a client of
   // 2026-07-28 and one of 2025-11-25 at the same address.
   const handler = createMcpHandler(() =>
   {
@@ -109,8 +109,8 @@ async function answer(
     register(
       server,
       {
-        applicationId: caller.applicationId,
-        tenantId: caller.tenantId,
+        platformId: caller.platformId,
+        agentId: caller.agentId,
         trusted,
         ...(caller.personId === undefined ? {} : { personId: caller.personId }),
         ...(caller.groupId === undefined ? {} : { groupId: caller.groupId }),
@@ -130,10 +130,10 @@ async function answer(
 /** Each path offers one set of tools, with the same access check and the same reading of the caller. */
 const registrations: Readonly<Record<string, ToolRegistration>> = {
   "/mcp": registerModelProviderTools,
-  "/mcp/application": registerApplicationProviderTools,
+  "/mcp/platform": registerPlatformProviderTools,
 };
 
-/** The HTTP server the clients call: the run's model at /mcp, the application's own client at /mcp/application. */
+/** The HTTP server the clients call: the run's model at /mcp, the platform's own client at /mcp/platform. */
 export function providersMcpHttpServer(dependencies: ProvidersMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>

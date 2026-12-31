@@ -8,7 +8,7 @@ the lookups by name, border and point. It has its own data, tests, version and d
 | Command | What it does |
 |---|---|
 | `load --once` | Loads the latest Overture Divisions release into the catalog, once, and ends. A daily job runs it. |
-| `serve` | The MCP server, behind the check of each call's access: `find_city` for the model at `/mcp`, and the batch reads for the applications at `/mcp/application` (`classify_points`, `read_boundaries`, `read_neighboring_cities`). |
+| `serve` | The MCP server, behind the check of each call's access: `find_city` for the model at `/mcp`, and the batch reads for the applications at `/mcp/platform` (`classify_points`, `read_boundaries`, `read_neighboring_cities`). |
 
 ## Run
 

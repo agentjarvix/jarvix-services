@@ -29,7 +29,7 @@ function positiveInteger(name: string, fallback: number): number
 }
 
 /**
- * Answers the MCP door at /mcp for the Runtime and at /mcp/application for the applications, as a process of its own. It checks
+ * Answers the MCP door at /mcp for the Runtime and at /mcp/platform for the platforms, as a process of its own. It checks
  * each access against the provider's keys. It runs until it is stopped.
  */
 export async function runServe(shutdown: AbortSignal): Promise<void>

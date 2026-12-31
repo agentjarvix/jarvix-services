@@ -169,7 +169,7 @@ async function migrate(administrator: URL, database: string, password: string): 
     .withWaitStrategy(Wait.forOneShotStartup())
     .start().catch((error: unknown) =>
     {
-      throw new Error(`Application database migration failed:\n${migrationOutput.join("")}`, {
+      throw new Error(`Platform database migration failed:\n${migrationOutput.join("")}`, {
         cause: error,
       });
     });

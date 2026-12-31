@@ -29,7 +29,7 @@ import { spreadsheetOf, wordOf, zipOf } from "../../../test/support/zip.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
 /** The reading of sites on the real store, with a web that is made up: every page and every address here is invented. */
-const applicationId = `app-${randomUUID()}`;
+const platformId = `app-${randomUUID()}`;
 const home = "https://exemplo.test/";
 
 interface FakePage
@@ -316,7 +316,7 @@ const created: KnowledgeScope[] = [];
 /** A tenant of the test, erased when the test ends: a pass reads every site that is due, so one test's must not meet another's. */
 function scopeOf(): KnowledgeScope
 {
-  const scope = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const scope = { platformId, tenantId: `tenant-${randomUUID()}` };
   created.push(scope);
   return scope;
 }

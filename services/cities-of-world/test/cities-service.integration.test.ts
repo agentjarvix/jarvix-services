@@ -13,8 +13,8 @@ import {
 import { createCitiesDoor } from "../src/infrastructure/mcp/cities-door.ts";
 import {
   type CitiesMcpDependencies,
-  createApplicationCitiesMcpServer,
   createModelCitiesMcpServer,
+  createPlatformCitiesMcpServer,
 } from "../src/infrastructure/mcp/cities-mcp-server.ts";
 import { PostgreSqlCityBatches } from "../src/infrastructure/postgresql/catalog/postgresql-city-batches.ts";
 import { PostgreSqlRegions } from "../src/infrastructure/postgresql/catalog/postgresql-regions.ts";
@@ -110,7 +110,7 @@ async function call(
 {
   const client = new Client({ name: "jarvix-providers", version: "0.1.0" });
   await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${doorUrl}/mcp/application`), { requestInit: { headers } }),
+    new StreamableHTTPClientTransport(new URL(`${doorUrl}/mcp/platform`), { requestInit: { headers } }),
   );
   try
   {
@@ -169,12 +169,12 @@ beforeAll(async () =>
   door = createCitiesDoor(
     {
       access: { issuer, audience, jwksUri: `${jwksUrl}/jwks` },
-      trustedApplications: new Set([runtimeClient]),
+      trustedPlatforms: new Set([runtimeClient]),
     },
     {
       servers: {
         "/mcp": () => createModelCitiesMcpServer(tools),
-        "/mcp/application": () => createApplicationCitiesMcpServer(tools),
+        "/mcp/platform": () => createPlatformCitiesMcpServer(tools),
       },
       log: () =>
       {},
@@ -211,13 +211,15 @@ it("answers the providers client's calls, directly and through the Runtime, from
   if (stored === undefined) throw new Error("Expected the stored boundary");
   const direct = {
     authorization: `Bearer ${await access(providersClient)}`,
-    "x-jarvix-application": encodeURIComponent(providersClient),
-    "x-jarvix-tenant": encodeURIComponent("loader"),
+    "x-jarvix-platform": encodeURIComponent(providersClient),
+    "x-jarvix-tenant": encodeURIComponent("loader-customer"),
+    "x-jarvix-agent": encodeURIComponent("loader"),
   };
   const throughRuntime = {
     authorization: `Bearer ${await access(runtimeClient)}`,
-    "x-jarvix-application": encodeURIComponent(providersClient),
-    "x-jarvix-tenant": encodeURIComponent("loader"),
+    "x-jarvix-platform": encodeURIComponent(providersClient),
+    "x-jarvix-tenant": encodeURIComponent("loader-customer"),
+    "x-jarvix-agent": encodeURIComponent("loader"),
     "x-jarvix-run": "CONVERSATION",
   };
 
@@ -260,10 +262,10 @@ it("answers the providers client's calls, directly and through the Runtime, from
   }
 });
 
-it("refuses a direct call that names another application, and a call without a tenant", async () =>
+it("refuses a direct call that names another platform, and a call without a tenant", async () =>
 {
   const refused = async (headers: Record<string, string>): Promise<number> =>
-    (await fetch(`${doorUrl}/mcp/application`, {
+    (await fetch(`${doorUrl}/mcp/platform`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -276,11 +278,18 @@ it("refuses a direct call that names another application, and a call without a t
   expect(
     await refused({
       authorization,
-      "x-jarvix-application": "another-application",
-      "x-jarvix-tenant": "loader",
+      "x-jarvix-platform": "another-platform",
+      "x-jarvix-tenant": "loader-customer",
+      "x-jarvix-agent": "loader",
     }),
   )
     .toBe(403);
-  expect(await refused({ authorization, "x-jarvix-application": providersClient })).toBe(400);
-  expect(await refused({ "x-jarvix-application": providersClient, "x-jarvix-tenant": "loader" })).toBe(401);
+  expect(await refused({ authorization, "x-jarvix-platform": providersClient })).toBe(400);
+  expect(
+    await refused({
+      "x-jarvix-platform": providersClient,
+      "x-jarvix-tenant": "loader-customer",
+      "x-jarvix-agent": "loader",
+    }),
+  ).toBe(401);
 });

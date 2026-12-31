@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** What the process holds to be an application of its own at the provider that issues accesses. */
+/** What the process holds to be a platform of its own at the provider that issues accesses. */
 export interface ClientCredentialsConfiguration
 {
   readonly tokenUrl: URL;

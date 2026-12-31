@@ -87,7 +87,7 @@ describe("regional pipeline execution ownership", () =>
     });
   });
 
-  it("releases ownership after application failure and preserves the failure", async () =>
+  it("releases ownership after platform failure and preserves the failure", async () =>
   {
     const failure = new Error("The source archive is corrupt");
     await expect(

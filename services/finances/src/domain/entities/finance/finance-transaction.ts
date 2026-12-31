@@ -1,7 +1,7 @@
 /** A draft and a scheduled one count in no balance; a recorded one does; a cancelled one counts as if it never came in. */
 export type TransactionStatus = "DRAFT" | "SCHEDULED" | "RECORDED" | "CANCELLED";
 
-/** Who made it: a person in conversation, or the application itself, which alone may change its amount and date. */
+/** Who made it: a person in conversation, or the platform itself, which alone may change its amount and date. */
 export type TransactionOrigin = "PERSON" | "APPLICATION";
 
 export interface FinanceTransaction
@@ -17,7 +17,7 @@ export interface FinanceTransaction
   readonly tags: readonly string[];
   readonly status: TransactionStatus;
   readonly origin: TransactionOrigin;
-  /** The application's own id of a transaction it sent. */
+  /** The platform's own id of a transaction it sent. */
   readonly externalId: string | null;
   /** The transaction a refund gives back. */
   readonly refundOfId: string | null;

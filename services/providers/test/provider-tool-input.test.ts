@@ -48,8 +48,8 @@ it("takes from the model only search decisions: access, identity, deadline, limi
       { operationId: "op" },
       { deadline: "2026-12-24T00:00:00Z" },
       { limits: { results: 99, bytes: 1 } },
-      { audience: { applicationId: "other" } },
-      { applicationId: "other", tenantId: "other" },
+      { audience: { platformId: "other" } },
+      { platformId: "other", agentId: "other" },
       { query: { match_all: {} } },
       { field: "names" },
     ]
@@ -63,7 +63,7 @@ it("takes from the model only search decisions: access, identity, deadline, limi
       providerId: "019b1000-0000-7000-8000-0000000000cc",
       preference: "AVOID",
       target: "PERSON",
-      applicationId: "other",
+      platformId: "other",
     }).success,
   ).toBe(false);
 });
@@ -76,14 +76,14 @@ it("writes a preference to the person's or the Group's history only, never to th
   const promote = vi.fn();
   const tools = new ProviderTools(
     { search },
-    { setPreference, record: vi.fn(), erasePerson: vi.fn(), eraseGroup: vi.fn(), eraseTenant: vi.fn() },
+    { setPreference, record: vi.fn(), erasePerson: vi.fn(), eraseGroup: vi.fn(), eraseAgent: vi.fn() },
     { record: vi.fn() },
     { read: vi.fn(), offer: vi.fn(), clear: vi.fn() },
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },
     { read: () => Promise.resolve(null) },
   );
   await tools.setPreference(
-    { applicationId: "app", tenantId: "tenant", personId: "person-1" },
+    { platformId: "app", agentId: "tenant", personId: "person-1" },
     { providerId: "019b1000-0000-7000-8000-0000000000cc", preference: "AVOID", target: "PERSON" },
   );
   expect(setPreference).toHaveBeenCalledOnce();

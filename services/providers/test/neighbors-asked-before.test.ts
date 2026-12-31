@@ -23,7 +23,7 @@ const wider = ProviderSearchToolInputSchema.parse({ ...input, includeNeighboring
 
 function caller(fields: Partial<ProviderToolCaller>): ProviderToolCaller
 {
-  return { applicationId: "app", tenantId: "tenant", personId: "person-1", ...fields };
+  return { platformId: "app", agentId: "tenant", personId: "person-1", ...fields };
 }
 
 function setup(questionApplies: boolean)
@@ -45,7 +45,7 @@ function setup(questionApplies: boolean)
       record: vi.fn(),
       erasePerson: vi.fn(),
       eraseGroup: vi.fn(),
-      eraseTenant: vi.fn(),
+      eraseAgent: vi.fn(),
     },
     { record: vi.fn() },
     new InMemoryNeighborsOffers(),

@@ -1,15 +1,22 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  AgentAccountAnswerSchema,
+  AgentCashbookAnswerSchema,
   ChangedCategoryAnswerSchema,
   RefusalAnswerSchema,
-  TenantAccountAnswerSchema,
-  TenantCashbookAnswerSchema,
 } from "./support/answers.ts";
-import { application, call, type McpHarness, privateCall, startHarness } from "./support/mcp-harness.ts";
+import {
+  call,
+  type McpHarness,
+  otherPlatform,
+  platform,
+  privateCall,
+  startHarness,
+} from "./support/mcp-harness.ts";
 import { account, balances, cashbooksOf, refusal, sentTransaction, transactionsOf } from "./support/world.ts";
 
 let harness: McpHarness;
-const manager = privateCall("manager", { "x-jarvix-tenant-access": "true" });
+const manager = privateCall("manager", { "x-jarvix-agent-access": "true" });
 
 beforeAll(async () =>
 {
@@ -20,18 +27,18 @@ afterAll(async () =>
   await harness.close();
 });
 
-async function tenantWorld(name: string)
+async function agentWorld(name: string)
 {
-  const book = TenantCashbookAnswerSchema.parse(
-    await call(harness, application, "save_tenant_cashbook", { name, currency: "BRL" }, "APPLICATION"),
+  const book = AgentCashbookAnswerSchema.parse(
+    await call(harness, platform, "save_agent_cashbook", { name, currency: "BRL" }, "PLATFORM"),
   ).cashbook;
   const accountOf = async (accountName: string, kind: string) =>
-    TenantAccountAnswerSchema.parse(
-      await call(harness, application, "save_tenant_account", {
+    AgentAccountAnswerSchema.parse(
+      await call(harness, platform, "save_agent_account", {
         cashbookId: book.id,
         name: accountName,
         kind,
-      }, "APPLICATION"),
+      }, "PLATFORM"),
     ).account.id;
   return {
     book,
@@ -42,13 +49,13 @@ async function tenantWorld(name: string)
 }
 
 function send(
-  world: Awaited<ReturnType<typeof tenantWorld>>,
+  world: Awaited<ReturnType<typeof agentWorld>>,
   externalId: string,
   date: string,
   amount: number,
 )
 {
-  return call(harness, application, "send_transaction", {
+  return call(harness, platform, "send_transaction", {
     externalId,
     cashbookId: world.book.id,
     date,
@@ -56,14 +63,14 @@ function send(
     fromAccountId: world.fees,
     toAccountId: world.bank,
     description: "Mensalidade",
-  }, "APPLICATION");
+  }, "PLATFORM");
 }
 
 describe("criterion 14: the same payment sent twice is one transaction", () =>
 {
   it("keeps the first and tells that the second created nothing", async () =>
   {
-    const world = await tenantWorld("Academia 14");
+    const world = await agentWorld("Academia 14");
     const first = sentTransaction(await send(world, "pay-1", "2026-11-05", 120));
     const second = sentTransaction(await send(world, "pay-1", "2026-11-05", 120));
     expect(first.created).toBe(true);
@@ -75,19 +82,19 @@ describe("criterion 14: the same payment sent twice is one transaction", () =>
 
   it("sends at once without duplicating", async () =>
   {
-    const world = await tenantWorld("Academia 14b");
+    const world = await agentWorld("Academia 14b");
     await Promise.all([send(world, "pay-2", "2026-11-05", 50), send(world, "pay-2", "2026-11-05", 50)]);
     expect(await transactionsOf(harness, manager, world.book.id)).toHaveLength(1);
   });
 
-  it("keeps one application's payment ids apart from another's", async () =>
+  it("keeps one platform's payment ids apart from another's", async () =>
   {
-    const world = await tenantWorld("Academia 14c");
+    const world = await agentWorld("Academia 14c");
     await send(world, "pay-3", "2026-11-05", 10);
     const other = RefusalAnswerSchema.parse(
       await call(
         harness,
-        { access: "access-of-app-b", headers: { "x-jarvix-tenant": "t-1" } },
+        otherPlatform,
         "send_transaction",
         {
           externalId: "pay-3",
@@ -97,7 +104,7 @@ describe("criterion 14: the same payment sent twice is one transaction", () =>
           fromAccountId: world.fees,
           toAccountId: world.bank,
         },
-        "APPLICATION",
+        "PLATFORM",
       ),
     );
     expect(other.refused).toBeDefined();
@@ -108,12 +115,12 @@ describe("criterion 15: a payment undone, and a refund", () =>
 {
   it("leaves every balance as if the cancelled payment had never come in", async () =>
   {
-    const world = await tenantWorld("Academia 15");
+    const world = await agentWorld("Academia 15");
     await send(world, "pay-a", "2026-11-05", 120);
     await send(world, "pay-b", "2026-11-06", 80);
-    await call(harness, application, "cancel_transaction", { externalId: "pay-a" }, "APPLICATION");
+    await call(harness, platform, "cancel_transaction", { externalId: "pay-a" }, "PLATFORM");
     // Cancelling again changes nothing.
-    await call(harness, application, "cancel_transaction", { externalId: "pay-a" }, "APPLICATION");
+    await call(harness, platform, "cancel_transaction", { externalId: "pay-a" }, "PLATFORM");
     const after = await balances(harness, manager, world.book.id);
     expect(after.get("Banco")).toBe(80);
     expect(after.get("Mensalidades")).toBe(80);
@@ -124,18 +131,18 @@ describe("criterion 15: a payment undone, and a refund", () =>
 
   it("leaves November's total as it was when part of a November payment is refunded in December", async () =>
   {
-    const world = await tenantWorld("Academia 15b");
+    const world = await agentWorld("Academia 15b");
     await send(world, "pay-n", "2026-11-20", 100);
     const november = { from: "2026-11-01", to: "2026-11-30" };
     const december = { from: "2026-12-01", to: "2026-12-31" };
     expect((await balances(harness, manager, world.book.id, november)).get("Mensalidades")).toBe(100);
     const refund = sentTransaction(
-      await call(harness, application, "refund_transaction", {
+      await call(harness, platform, "refund_transaction", {
         originalExternalId: "pay-n",
         externalId: "refund-n",
         date: "2026-12-10",
         amount: 30,
-      }, "APPLICATION"),
+      }, "PLATFORM"),
     );
     expect(refund.transaction.refundOfId).not.toBeNull();
     expect(refund.transaction.date).toBe("2026-12-10");
@@ -152,21 +159,21 @@ describe("criterion 15: a payment undone, and a refund", () =>
     // The same refund sent again is one; no more than what was not given back is returned.
     expect(
       sentTransaction(
-        await call(harness, application, "refund_transaction", {
+        await call(harness, platform, "refund_transaction", {
           originalExternalId: "pay-n",
           externalId: "refund-n",
           date: "2026-12-10",
           amount: 30,
-        }, "APPLICATION"),
+        }, "PLATFORM"),
       ).created,
     ).toBe(false);
     expect(refusal(
-      await call(harness, application, "refund_transaction", {
+      await call(harness, platform, "refund_transaction", {
         originalExternalId: "pay-n",
         externalId: "refund-m",
         date: "2026-12-11",
         amount: 80,
-      }, "APPLICATION"),
+      }, "PLATFORM"),
     )).toBeDefined();
     expect((await balances(harness, manager, world.book.id)).get("Banco")).toBe(70);
   });
@@ -175,16 +182,16 @@ describe("criterion 15: a payment undone, and a refund", () =>
 describe("criterion 15, the sum rule: refunds together never exceed the payment", () =>
 {
   const refund = (externalId: string, amount: number) =>
-    call(harness, application, "refund_transaction", {
+    call(harness, platform, "refund_transaction", {
       originalExternalId: "pay-s",
       externalId,
       date: "2026-12-10",
       amount,
-    }, "APPLICATION");
+    }, "PLATFORM");
 
   it("refuses the refund that, with the ones before it, would give back more than was paid", async () =>
   {
-    const world = await tenantWorld("Academia soma");
+    const world = await agentWorld("Academia soma");
     await send(world, "pay-s", "2026-11-20", 100);
     expect(refusal(await refund("r1", 60))).toBeUndefined();
     expect(refusal(await refund("r2", 50))).toBeDefined();
@@ -193,24 +200,24 @@ describe("criterion 15, the sum rule: refunds together never exceed the payment"
     expect((await balances(harness, manager, world.book.id)).get("Banco")).toBe(0);
   });
 
-  it("refuses lowering what the application sent below what was already given back", async () =>
+  it("refuses lowering what the platform sent below what was already given back", async () =>
   {
-    const world = await tenantWorld("Academia soma 2");
+    const world = await agentWorld("Academia soma 2");
     await send(world, "pay-s2", "2026-11-20", 100);
-    await call(harness, application, "refund_transaction", {
+    await call(harness, platform, "refund_transaction", {
       originalExternalId: "pay-s2",
       externalId: "r-s2",
       date: "2026-12-10",
       amount: 60,
-    }, "APPLICATION");
+    }, "PLATFORM");
     expect(
       refusal(
         await call(
           harness,
-          application,
+          platform,
           "change_sent_transaction",
           { externalId: "pay-s2", amount: 50 },
-          "APPLICATION",
+          "PLATFORM",
         ),
       ),
     ).toBeDefined();
@@ -218,21 +225,21 @@ describe("criterion 15, the sum rule: refunds together never exceed the payment"
       refusal(
         await call(
           harness,
-          application,
+          platform,
           "change_sent_transaction",
           { externalId: "pay-s2", amount: 60 },
-          "APPLICATION",
+          "PLATFORM",
         ),
       ),
     ).toBeUndefined();
   });
 });
 
-describe("criterion 16: a person changes only the category of what the application sent", () =>
+describe("criterion 16: a person changes only the category of what the platform sent", () =>
 {
   it("changes the category, and is refused when changing its amount, date or anything else", async () =>
   {
-    const world = await tenantWorld("Academia 16");
+    const world = await agentWorld("Academia 16");
     const sent = sentTransaction(await send(world, "pay-c", "2026-11-05", 120)).transaction;
     const changed = ChangedCategoryAnswerSchema.parse(
       await call(harness, manager, "change_transaction_category", {
@@ -268,21 +275,21 @@ describe("criterion 16: a person changes only the category of what the applicati
     )).toBeDefined();
     const kept = (await transactionsOf(harness, manager, world.book.id))[0];
     expect(kept).toMatchObject({ amount: 120, date: "2026-11-05" });
-    // The application changes them.
-    await call(harness, application, "change_sent_transaction", {
+    // The platform changes them.
+    await call(harness, platform, "change_sent_transaction", {
       externalId: "pay-c",
       amount: 130,
       date: "2026-11-06",
-    }, "APPLICATION");
+    }, "PLATFORM");
     expect((await transactionsOf(harness, manager, world.book.id))[0]).toMatchObject({
       amount: 130,
       date: "2026-11-06",
     });
   });
 
-  it("is not changed by someone who does not open the tenant's cashbook", async () =>
+  it("is not changed by someone who does not open the agent's cashbook", async () =>
   {
-    const world = await tenantWorld("Academia 16b");
+    const world = await agentWorld("Academia 16b");
     const sent = sentTransaction(await send(world, "pay-d", "2026-11-05", 120)).transaction;
     expect(
       refusal(
@@ -296,9 +303,9 @@ describe("criterion 16: a person changes only the category of what the applicati
     expect(refusal(await call(harness, manager, "list_cashbooks", {}))).toBeUndefined();
   });
 
-  it("lets a person add a category of the tenant's cashbook, not an account of the application's id", async () =>
+  it("lets a person add a category of the agent's cashbook, not an account of the platform's id", async () =>
   {
-    const world = await tenantWorld("Academia 16c");
+    const world = await agentWorld("Academia 16c");
     const extra = await account(harness, manager, world.book.id, "Eventos", "INCOME");
     expect(extra.name).toBe("Eventos");
   });

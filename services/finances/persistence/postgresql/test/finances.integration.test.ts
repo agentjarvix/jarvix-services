@@ -23,12 +23,12 @@ let owner: pg.Pool;
 let runtime: pg.Pool;
 let finances: PostgreSqlFinances;
 
-const scope: FinanceScope = { applicationId: randomUUID(), tenantId: randomUUID() };
-const otherTenant: FinanceScope = { applicationId: scope.applicationId, tenantId: randomUUID() };
-const otherApplication: FinanceScope = { applicationId: randomUUID(), tenantId: scope.tenantId };
+const scope: FinanceScope = { platformId: randomUUID(), agentId: randomUUID() };
+const otherAgent: FinanceScope = { platformId: scope.platformId, agentId: randomUUID() };
+const otherPlatform: FinanceScope = { platformId: randomUUID(), agentId: scope.agentId };
 const personId = randomUUID();
 const groupId = randomUUID();
-const everyone: CashbookOwners = { personIds: [personId], groupIds: [groupId], tenant: true };
+const everyone: CashbookOwners = { personIds: [personId], groupIds: [groupId], agent: true };
 
 beforeAll(async () =>
 {
@@ -117,7 +117,7 @@ function transaction(
   };
 }
 
-it("shows a cashbook to its owner's call and to nobody else's, and nothing to another tenant or application", async () =>
+it("shows a cashbook to its owner's call and to nobody else's, and nothing to another agent or application", async () =>
 {
   const mine = await finances.createCashbook(scope, {
     ownerKind: "PERSON",
@@ -140,13 +140,13 @@ it("shows a cashbook to its owner's call and to nobody else's, and nothing to an
   const ids = async (owners: CashbookOwners, where = scope) =>
     (await finances.listCashbooks(where, owners)).map(({ id }) => id);
   expect(await ids(everyone)).toEqual(expect.arrayContaining([mine.id, shared.id, company.id]));
-  expect(await ids({ personIds: [], groupIds: [groupId], tenant: false })).toEqual([shared.id]);
-  expect(await ids({ personIds: [personId], groupIds: [], tenant: false })).toEqual([mine.id]);
-  expect(await ids({ personIds: [], groupIds: [], tenant: true })).toEqual([company.id]);
-  expect(await ids({ personIds: [], groupIds: [], tenant: false })).toEqual([]);
-  expect(await ids(everyone, otherTenant)).toEqual([]);
-  expect(await ids(everyone, otherApplication)).toEqual([]);
-  expect(await finances.getCashbook(otherTenant, mine.id)).toBeNull();
+  expect(await ids({ personIds: [], groupIds: [groupId], agent: false })).toEqual([shared.id]);
+  expect(await ids({ personIds: [personId], groupIds: [], agent: false })).toEqual([mine.id]);
+  expect(await ids({ personIds: [], groupIds: [], agent: true })).toEqual([company.id]);
+  expect(await ids({ personIds: [], groupIds: [], agent: false })).toEqual([]);
+  expect(await ids(everyone, otherAgent)).toEqual([]);
+  expect(await ids(everyone, otherPlatform)).toEqual([]);
+  expect(await finances.getCashbook(otherAgent, mine.id)).toBeNull();
   // The same name once for each owner, whatever its letters.
   await expect(
     finances.createCashbook(scope, {
@@ -160,7 +160,7 @@ it("shows a cashbook to its owner's call and to nobody else's, and nothing to an
   expect((await finances.findCashbook(scope, "TENANT", null, "casa 1"))?.id).toBe(company.id);
 });
 
-it("sees no row without the tenant it acts for, even with the runtime login's own query", async () =>
+it("sees no row without the agent it acts for, even with the runtime login's own query", async () =>
 {
   const { cashbook } = await world("Isolado");
   const bare = await runtime.query("SELECT count(*)::int AS rows FROM cashbook");
@@ -169,18 +169,18 @@ it("sees no row without the tenant it acts for, even with the runtime login's ow
   try
   {
     await scoped.query(
-      "SELECT set_config('app.application_id', $1, false), set_config('app.tenant_id', $2, false)",
+      "SELECT set_config('app.platform_id', $1, false), set_config('app.agent_id', $2, false)",
       [
-        otherTenant.applicationId,
-        otherTenant.tenantId,
+        otherAgent.platformId,
+        otherAgent.agentId,
       ],
     );
     expect((await scoped.query("SELECT id FROM cashbook WHERE id = $1", [cashbook.id])).rows).toEqual(
       [],
     );
     await expect(scoped.query(
-      "INSERT INTO cashbook (application_id, tenant_id, owner_kind, owner_id, name, currency) VALUES ($1, $2, 'PERSON', 'x', 'Roubo', 'BRL')",
-      [scope.applicationId, scope.tenantId],
+      "INSERT INTO cashbook (platform_id, agent_id, owner_kind, owner_id, name, currency) VALUES ($1, $2, 'PERSON', 'x', 'Roubo', 'BRL')",
+      [scope.platformId, scope.agentId],
     )).rejects.toThrow();
   }
   finally
@@ -249,7 +249,7 @@ it("refuses a transaction that is not a draft without its accounts, or the same 
   ])).rejects.toThrow();
 });
 
-it("keeps a transaction the application sends once, even sent at the same time", async () =>
+it("keeps a transaction the platform sends once, even sent at the same time", async () =>
 {
   const { cashbook, bank, income } = await world("Idempotente");
   const sent = transaction(cashbook.id, {
@@ -260,16 +260,16 @@ it("keeps a transaction the application sends once, even sent at the same time",
     toAccountId: bank.id,
   });
   const results = await Promise.all(
-    Array.from({ length: 8 }, () => finances.saveApplicationTransaction(scope, sent)),
+    Array.from({ length: 8 }, () => finances.savePlatformTransaction(scope, sent)),
   );
   expect(results.filter(({ created }) => created)).toHaveLength(1);
   expect(new Set(results.map(({ transaction: kept }) => kept.id)).size).toBe(1);
   expect(await finances.findTransactions(scope, cashbook.id, { limit: 10 })).toHaveLength(1);
-  // The same id in another application or tenant is another transaction.
-  const elsewhere = await finances.getTransaction(otherTenant, results[0]?.transaction.id ?? "");
+  // The same id in another platform or agent is another transaction.
+  const elsewhere = await finances.getTransaction(otherAgent, results[0]?.transaction.id ?? "");
   expect(elsewhere).toBeNull();
-  expect(await finances.findByExternalId(otherApplication, "pay-1")).toBeNull();
-  // Only the application's transactions carry its id.
+  expect(await finances.findByExternalId(otherPlatform, "pay-1")).toBeNull();
+  // Only the platform's transactions carry its id.
   await expect(finances.insertTransactions(scope, [transaction(cashbook.id, { externalId: "x" })])).rejects
     .toThrow();
 });
@@ -336,7 +336,7 @@ it("keeps a receipt as long as its transaction lives, and offers the summary onc
     sizeBytes: 3,
     storageKey: "app/t/receipts/1",
   });
-  expect(await finances.getReceipt(otherTenant, receipt.id)).toBeNull();
+  expect(await finances.getReceipt(otherAgent, receipt.id)).toBeNull();
   expect(await finances.listReceipts(scope, [spent.id])).toHaveLength(1);
   expect(await finances.markSummaryOffered(scope, cashbook.id, new Date())).toBe(true);
   expect(await finances.markSummaryOffered(scope, cashbook.id, new Date())).toBe(false);
@@ -374,7 +374,7 @@ it("erases a person's own cashbooks with their receipts, and leaves the others' 
     readDate: null,
     readMerchant: null,
   });
-  expect(await finances.receiptKeysOfPerson(otherTenant, "gone")).toEqual([]);
+  expect(await finances.receiptKeysOfPerson(otherAgent, "gone")).toEqual([]);
   expect(await finances.receiptKeysOfPerson(scope, "gone")).toEqual(["app/t/gone/1"]);
   await finances.erasePerson(scope, "gone");
   expect(await finances.getCashbook(scope, own.cashbook.id)).toBeNull();
@@ -398,7 +398,7 @@ it("gives the runtime login no more than the tables and no way to lift the isola
 it("decides refunds sent at the same time one after the other, so together they never exceed the payment", async () =>
 {
   const { cashbook, bank, income } = await world("Estornos");
-  await finances.saveApplicationTransaction(
+  await finances.savePlatformTransaction(
     scope,
     transaction(cashbook.id, {
       status: "RECORDED",

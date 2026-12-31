@@ -57,7 +57,7 @@ const PassageSchema = z.strictObject({
     "The text came from a scanned page, a photo or an audio, and may need checking.",
   ),
   saidBy: z.string().nullable().describe(
-    "For a note: who said it, as the application knows them; null when it is not a note or the person was erased.",
+    "For a note: who said it, as the platform knows them; null when it is not a note or the person was erased.",
   ),
   saidAt: z.string().nullable().describe(
     "For a note: when this version of it was written; null when it is not a note.",

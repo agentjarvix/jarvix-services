@@ -14,7 +14,7 @@ import { refundableCents, refundedCents } from "./refunds.ts";
 
 export interface SendTransactionInput
 {
-  /** The application's own id of this transaction: sent again, it is still one. */
+  /** The platform's own id of this transaction: sent again, it is still one. */
   readonly externalId: string;
   readonly cashbookId: string;
   readonly date: string;
@@ -27,9 +27,9 @@ export interface SendTransactionInput
 
 export interface RefundInput
 {
-  /** The application's id of the transaction that is given back. */
+  /** The platform's id of the transaction that is given back. */
   readonly originalExternalId: string;
-  /** The application's id of the refund itself. */
+  /** The platform's id of the refund itself. */
   readonly externalId: string;
   readonly date: string;
   readonly amountCents: number;
@@ -39,7 +39,7 @@ export interface RefundInput
 export interface SentTransaction
 {
   readonly transaction: FinanceTransaction;
-  /** False when the application had sent it before. */
+  /** False when the platform had sent it before. */
   readonly created: boolean;
 }
 
@@ -50,10 +50,10 @@ export interface SentChange
 }
 
 /**
- * What the application does in the tenant's own cashbook, on nobody's behalf. It never reaches the cashbook of a person
+ * What the platform does in the agent's own cashbook, on nobody's behalf. It never reaches the cashbook of a person
  * or of a group.
  */
-export class ApplicationFinanceOperations
+export class PlatformFinanceOperations
 {
   constructor(private readonly repository: IFinanceRepository)
   {}
@@ -67,14 +67,14 @@ export class ApplicationFinanceOperations
 
   async saveAccount(scope: FinanceScope, input: SaveAccountInput): Promise<Outcome<FinanceAccount>>
   {
-    const cashbook = await this.tenantCashbook(scope, input.cashbookId);
+    const cashbook = await this.agentCashbook(scope, input.cashbookId);
     if (!cashbook.ok) return cashbook;
     return saveAccountIn(this.repository, scope, input);
   }
 
   async send(scope: FinanceScope, input: SendTransactionInput): Promise<Outcome<SentTransaction>>
   {
-    const cashbook = await this.tenantCashbook(scope, input.cashbookId);
+    const cashbook = await this.agentCashbook(scope, input.cashbookId);
     if (!cashbook.ok) return cashbook;
     const accounts = await accountsOf(this.repository, scope, input.cashbookId);
     if (!accounts.has(input.fromAccountId) || !accounts.has(input.toAccountId))
@@ -85,7 +85,7 @@ export class ApplicationFinanceOperations
     {
       return refuse("The money must go from one account to another.");
     }
-    const saved = await this.repository.saveApplicationTransaction(scope, {
+    const saved = await this.repository.savePlatformTransaction(scope, {
       cashbookId: input.cashbookId,
       date: input.date,
       amountCents: input.amountCents,
@@ -167,7 +167,7 @@ export class ApplicationFinanceOperations
   }
 
   /**
-   * The amount and the date of what the application sent change only through the application. An amount cannot go below
+   * The amount and the date of what the platform sent change only through the platform. An amount cannot go below
    * what was already given back of it.
    */
   async change(
@@ -199,11 +199,11 @@ export class ApplicationFinanceOperations
     return saved.kind === "REFUSED" ? refuse(saved.refused) : done(saved.transaction);
   }
 
-  private async tenantCashbook(scope: FinanceScope, cashbookId: string): Promise<Outcome<Cashbook>>
+  private async agentCashbook(scope: FinanceScope, cashbookId: string): Promise<Outcome<Cashbook>>
   {
     const cashbook = await this.repository.getCashbook(scope, cashbookId);
     return cashbook?.ownerKind === "TENANT"
       ? done(cashbook)
-      : refuse("There is no such cashbook of the tenant.");
+      : refuse("There is no such cashbook of the agent.");
   }
 }

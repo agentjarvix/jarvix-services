@@ -2,13 +2,7 @@ import { fileFromResource, maximumMcpFileBytes } from "@agentjarvix/sdk/mcp";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import {
-  application,
-  type Caller,
-  type McpHarness,
-  privateCall,
-  startHarness,
-} from "./support/mcp-harness.ts";
+import { type Caller, type McpHarness, platform, privateCall, startHarness } from "./support/mcp-harness.ts";
 import { account, openedCashbook, transaction } from "./support/world.ts";
 
 const ReceiptAnswer = z.looseObject({ receipt: z.looseObject({ id: z.string(), size: z.number() }) });
@@ -36,14 +30,14 @@ const modelTools = [
   "save_finance_account",
   "save_transaction",
 ];
-const applicationTools = [
+const platformTools = [
   "cancel_transaction",
   "change_sent_transaction",
   "erase_group",
   "erase_person",
   "refund_transaction",
-  "save_tenant_account",
-  "save_tenant_cashbook",
+  "save_agent_account",
+  "save_agent_cashbook",
   "send_transaction",
 ];
 
@@ -88,7 +82,7 @@ describe.each(["modern", "legacy"] as const)(
       for (
         const [caller, url, names] of [
           [person, harness.url, modelTools],
-          [application, harness.applicationUrl, applicationTools],
+          [platform, harness.platformUrl, platformTools],
         ] as const
       )
       {

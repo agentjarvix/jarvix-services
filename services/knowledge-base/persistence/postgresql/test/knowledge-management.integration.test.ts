@@ -16,8 +16,8 @@ import type { DB } from "../../../src/infrastructure/postgresql/generated/databa
 import { PostgreSqlKnowledge } from "../../../src/infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
-/** What the application's path changes and erases, on the real store. Every text is made up. */
-const applicationId = `app-${randomUUID()}`;
+/** What the platform's path changes and erases, on the real store. Every text is made up. */
+const platformId = `app-${randomUUID()}`;
 const SourceIdSchema = z.looseObject({ sourceId: z.uuid() });
 const UploadSchema = z.looseObject({ sourceId: z.uuid(), added: z.boolean() });
 const DoneSchema = z.looseObject({ done: z.boolean() });
@@ -67,7 +67,7 @@ let close: () => Promise<void>;
 
 const verify: AccessVerifier = (access) =>
   access === "access-of-app"
-    ? Promise.resolve(applicationId)
+    ? Promise.resolve(platformId)
     : Promise.reject(new AccessRefused("signature"));
 
 beforeAll(async () =>
@@ -102,12 +102,20 @@ afterAll(async () =>
   await environment.stop();
 }, 300000);
 
-async function connect(tenant: string, path: "/mcp" | "/mcp/application"): Promise<Client>
+async function connect(tenant: string, path: "/mcp" | "/mcp/platform"): Promise<Client>
 {
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(path, url), {
-      requestInit: { headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": tenant } },
+      requestInit: {
+        headers: {
+          authorization: "Bearer access-of-app",
+          "x-jarvix-platform": platformId,
+          "x-jarvix-tenant": tenant,
+          // The agent is another id than the customer: the knowledge is kept by the customer, never by the agent.
+          "x-jarvix-agent": `agent-of-${tenant}`,
+        },
+      },
     }),
   );
   return client;
@@ -120,7 +128,7 @@ async function manage<Schema extends z.ZodType>(
   schema: Schema,
 ): Promise<z.infer<Schema>>
 {
-  const client = await connect(tenant, "/mcp/application");
+  const client = await connect(tenant, "/mcp/platform");
   try
   {
     const result = await client.callTool({ name, arguments: input });
@@ -175,24 +183,24 @@ async function rowsOf(tenant: string): Promise<number>
   return total;
 }
 
-it("offers the model only the two tools that read, and the application the tools that change", async () =>
+it("offers the model only the two tools that read, and the platform the tools that change", async () =>
 {
   const tenant = `tenant-${randomUUID()}`;
   const model = await connect(tenant, "/mcp");
-  const application = await connect(tenant, "/mcp/application");
+  const platform = await connect(tenant, "/mcp/platform");
   try
   {
     const modelTools = (await model.listTools()).tools.map((tool) => tool.name).sort();
-    const applicationTools = (await application.listTools()).tools.map((tool) => tool.name);
+    const platformTools = (await platform.listTools()).tools.map((tool) => tool.name);
     expect(modelTools).toEqual(["list_documents", "read", "read_document", "search"]);
-    expect(applicationTools).toContain("erase_tenant");
-    expect(applicationTools).toContain("record_use");
-    expect(applicationTools).not.toContain("search");
+    expect(platformTools).toContain("erase_tenant");
+    expect(platformTools).toContain("record_use");
+    expect(platformTools).not.toContain("search");
   }
   finally
   {
     await model.close();
-    await application.close();
+    await platform.close();
   }
 });
 
@@ -255,7 +263,7 @@ it("lists the sources, changes how often one is checked, asks for a check, and t
   }]);
   const age = Date.now() - Date.parse(listed.sources[0]?.createdAt ?? "");
   expect(Math.abs(age)).toBeLessThan(5 * 60_000);
-  const client = await connect(tenant, "/mcp/application");
+  const client = await connect(tenant, "/mcp/platform");
   try
   {
     for (const address of [
@@ -320,7 +328,7 @@ it("adds a file the person sent only from the one host, for the tenant the call 
       language: "portuguese",
     }, UploadSchema),
   ).toMatchObject({ added: true });
-  const client = await connect(tenant, "/mcp/application");
+  const client = await connect(tenant, "/mcp/platform");
   try
   {
     for (
@@ -425,6 +433,41 @@ it("erases a person: their questions go, their notes keep answering with no auth
   expect(await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema)).toEqual({ erased: 0 });
 });
 
+it("never erases the customer's knowledge for one agent: no tool erases an agent, and a call that names no customer is refused", async () =>
+{
+  // The first agent of a migrated tenant has the id of the tenant itself.
+  const customer = `tenant-${randomUUID()}`;
+  const note = await manage(customer, "add_note", {
+    text: "A biblioteca fecha aos domingos.",
+    language: "portuguese",
+    saidById: "person-1",
+  }, SourceIdSchema);
+  expect(note.sourceId).toBeDefined();
+  const platform = await connect(customer, "/mcp/platform");
+  try
+  {
+    expect((await platform.listTools()).tools.map((tool) => tool.name)).not.toContain("erase_agent");
+  }
+  finally
+  {
+    await platform.close();
+  }
+  // A call of the earlier kind carries the agent's id as its tenant header: refused, so it can never erase by it.
+  const earlier = await fetch(new URL("/mcp/platform", url), {
+    method: "POST",
+    headers: {
+      authorization: "Bearer access-of-app",
+      "x-jarvix-tenant": customer,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  expect(earlier.status).toBe(400);
+  const stillThere = await manage(customer, "erase_tenant", {}, ErasedSchema);
+  expect(stillThere.erased).toBeGreaterThan(0);
+});
+
 it("erases a tenant with everything it holds, leaves the other tenant as it was, and asking again changes nothing", async () =>
 {
   const gone = `tenant-${randomUUID()}`;
@@ -455,13 +498,13 @@ it("erases a tenant with everything it holds, leaves the other tenant as it was,
     );
     // An original and a problem, as the reading of a source will leave them.
     await owner.query(
-      `INSERT INTO document_original (version_id, application_id, tenant_id, content_type, content)
-       SELECT v.id, v.application_id, v.tenant_id, 'text/plain', 'x'::bytea FROM document_version v WHERE v.tenant_id = $1 AND v.number = 1`,
+      `INSERT INTO document_original (version_id, platform_id, tenant_id, content_type, content)
+       SELECT v.id, v.platform_id, v.tenant_id, 'text/plain', 'x'::bytea FROM document_version v WHERE v.tenant_id = $1 AND v.number = 1`,
       [tenant],
     );
     await owner.query(
-      `INSERT INTO source_problem (application_id, tenant_id, source_id, address, reason)
-       SELECT application_id, tenant_id, id, address, 'unreadable' FROM source WHERE tenant_id = $1 AND kind = 'SITE'`,
+      `INSERT INTO source_problem (platform_id, tenant_id, source_id, address, reason)
+       SELECT platform_id, tenant_id, id, address, 'unreadable' FROM source WHERE tenant_id = $1 AND kind = 'SITE'`,
       [tenant],
     );
   }
@@ -502,7 +545,7 @@ it("filters by the tenant in its own statements, so erasing as the owner, whom r
   try
   {
     const asOwner = new PostgreSqlKnowledge(bypassing);
-    const scope = { applicationId, tenantId: gone };
+    const scope = { platformId, tenantId: gone };
     expect(await asOwner.erasePerson(scope, "person-1")).toBe(2);
     expect(await asOwner.eraseTenant(scope)).toBe(1);
   }
@@ -590,7 +633,7 @@ it("refuses a disagreement without exactly two passages, and two passages for an
 {
   const tenant = `tenant-${randomUUID()}`;
   const passage = { key: `d_${randomUUID()}/note`, version: 1 };
-  const client = await connect(tenant, "/mcp/application");
+  const client = await connect(tenant, "/mcp/platform");
   try
   {
     for (
@@ -919,8 +962,8 @@ interface OwnerCheckRow
 
 it("keeps two tenants apart in the statements of the answer and of the check, as the owner, whom row level security does not bind", async () =>
 {
-  const first = { applicationId, tenantId: `tenant-${randomUUID()}` };
-  const second = { applicationId, tenantId: `tenant-${randomUUID()}` };
+  const first = { platformId, tenantId: `tenant-${randomUUID()}` };
+  const second = { platformId, tenantId: `tenant-${randomUUID()}` };
   const bypassing = new Kysely<DB>({
     dialect: new PostgresDialect({
       pool: new pg.Pool({ connectionString: environment.connectionUrl("knowledge_owner") }),

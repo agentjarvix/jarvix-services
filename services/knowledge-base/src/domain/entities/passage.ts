@@ -40,7 +40,7 @@ export interface PassageHit
   readonly truncated: boolean;
   /** The text came from a scanned page, a photo or an audio, and may need checking. */
   readonly scanned: boolean;
-  /** For a note: who said it, as the application gave it; null once the person is erased, and for a page or a file. */
+  /** For a note: who said it, as the platform gave it; null once the person is erased, and for a page or a file. */
   readonly saidBy: string | null;
   /** For a note: when this version of it was written, so a correction moves it; null for a page or a file. */
   readonly saidAt: string | null;

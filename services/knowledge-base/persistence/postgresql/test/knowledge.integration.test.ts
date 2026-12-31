@@ -20,7 +20,7 @@ import { footerVersion, pageVersion, readPage } from "../../../src/infrastructur
 import { type DatabaseEnvironment, startDatabaseEnvironment } from "../support/database-environment.ts";
 
 /** The Knowledge Base on its real store: what it keeps, what a search finds, and who sees it. Every document is made up. */
-const applicationId = `app-${randomUUID()}`;
+const platformId = `app-${randomUUID()}`;
 const PassageSchema = z.looseObject({
   key: z.string(),
   text: z.string(),
@@ -80,7 +80,7 @@ let owner: pg.Pool;
 
 const verify: AccessVerifier = (access) =>
   access === "access-of-app"
-    ? Promise.resolve(applicationId)
+    ? Promise.resolve(platformId)
     : Promise.reject(new AccessRefused("signature"));
 
 beforeAll(async () =>
@@ -117,7 +117,7 @@ afterAll(async () =>
 
 function scopeOf(tenantId: string): KnowledgeScope
 {
-  return { applicationId, tenantId };
+  return { platformId, tenantId };
 }
 
 async function tool<Schema extends z.ZodType>(
@@ -130,7 +130,15 @@ async function tool<Schema extends z.ZodType>(
   const client = new Client({ name: "test", version: "0" });
   await client.connect(
     new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { authorization: "Bearer access-of-app", "x-jarvix-tenant": tenant } },
+      requestInit: {
+        headers: {
+          authorization: "Bearer access-of-app",
+          "x-jarvix-platform": platformId,
+          "x-jarvix-tenant": tenant,
+          // The agent is another id than the customer: the knowledge is kept by the customer, never by the agent.
+          "x-jarvix-agent": `agent-of-${tenant}`,
+        },
+      },
     }),
   );
   try

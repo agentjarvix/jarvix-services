@@ -16,9 +16,9 @@ import { PostgreSqlProviderHistory } from "../src/infrastructure/postgresql/hist
 
 const provider = "019d0000-0000-7000-8000-000000000001";
 const other = "019d0000-0000-7000-8000-000000000002";
-const mine: ProviderHistoryScope = { applicationId: "app-1", tenantId: "tenant-a" };
-const sameApplicationOtherTenant: ProviderHistoryScope = { applicationId: "app-1", tenantId: "tenant-b" };
-const otherApplication: ProviderHistoryScope = { applicationId: "app-2", tenantId: "tenant-a" };
+const mine: ProviderHistoryScope = { platformId: "app-1", agentId: "tenant-a" };
+const samePlatformOtherAgent: ProviderHistoryScope = { platformId: "app-1", agentId: "tenant-b" };
+const otherPlatform: ProviderHistoryScope = { platformId: "app-2", agentId: "tenant-a" };
 const ana: ProviderCaseOwner = { kind: "PERSON", id: "person-ana" };
 const bia: ProviderCaseOwner = { kind: "PERSON", id: "person-bia" };
 
@@ -66,15 +66,15 @@ describe("Provider history", () =>
     expect(providerCaseHistoryScore(contributions)).toBe(2);
   });
 
-  it("shows a tenant only its own rows, whatever the application or the other tenant wrote", async () =>
+  it("shows an agent only its own rows, whatever the platform or the other agent wrote", async () =>
   {
-    await history.record(sameApplicationOtherTenant, {
+    await history.record(samePlatformOtherAgent, {
       caseReference: "case-1",
       providerId: other,
       owner: ana,
       result: "FAILED",
     });
-    await history.record(otherApplication, {
+    await history.record(otherPlatform, {
       caseReference: "case-1",
       providerId: other,
       owner: ana,
@@ -85,11 +85,11 @@ describe("Provider history", () =>
     expect(raw.rows).toEqual([{ rows: 0 }]);
   });
 
-  it("gives a direct application and the same one through the Runtime the same rows", async () =>
+  it("gives a direct platform and the same one through the Runtime the same rows", async () =>
   {
-    // Both reach the service with the application's own ids, so both name the same application, tenant and person.
-    const direct: ProviderHistoryScope = { applicationId: "app-3", tenantId: "tenant-z" };
-    const throughRuntime: ProviderHistoryScope = { applicationId: "app-3", tenantId: "tenant-z" };
+    // Both reach the service with the platform's own ids, so both name the same platform, agent and person.
+    const direct: ProviderHistoryScope = { platformId: "app-3", agentId: "tenant-z" };
+    const throughRuntime: ProviderHistoryScope = { platformId: "app-3", agentId: "tenant-z" };
     await history.record(direct, {
       caseReference: "case-9",
       providerId: provider,
@@ -112,16 +112,16 @@ describe("Provider history", () =>
     }]);
   });
 
-  it("returns other tenants' Cases only as bare counts that break ties, never the requester's own", async () =>
+  it("returns other agents' Cases only as bare counts that break ties, never the requester's own", async () =>
   {
     const tie = "019d0000-0000-7000-8000-000000000003";
-    await history.record(sameApplicationOtherTenant, {
+    await history.record(samePlatformOtherAgent, {
       caseReference: "case-a",
       providerId: tie,
       owner: bia,
       result: "RESOLVED",
     });
-    await history.record(otherApplication, {
+    await history.record(otherPlatform, {
       caseReference: "case-b",
       providerId: tie,
       owner: bia,
@@ -134,10 +134,10 @@ describe("Provider history", () =>
     expect(Object.keys(read.anonymous.get(tie) ?? {}).sort()).toEqual(["failed", "resolved"]);
   });
 
-  it("removes from every search a Provider that any tenant found closed or not theirs", async () =>
+  it("removes from every search a Provider that any agent found closed or not theirs", async () =>
   {
     const closed = "019d0000-0000-7000-8000-000000000004";
-    await history.record(otherApplication, {
+    await history.record(otherPlatform, {
       caseReference: "case-d",
       providerId: closed,
       owner: bia,
@@ -174,7 +174,7 @@ describe("Provider history", () =>
     await history.setPreference(mine, group, provider, null);
     const preferred = (await history.preferences(mine, [ana, group])).preferredProviderIds;
     expect([...preferred].sort()).toEqual([provider, other].sort());
-    expect(await history.preferences(sameApplicationOtherTenant, [ana, group])).toEqual({
+    expect(await history.preferences(samePlatformOtherAgent, [ana, group])).toEqual({
       preferredProviderIds: [],
       avoidedProviderIds: [],
     });
@@ -204,7 +204,7 @@ describe("Provider history", () =>
     })).rejects.toThrow();
     await expect(
       history.record(
-        { applicationId: "", tenantId: "t" },
+        { platformId: "", agentId: "t" },
         { caseReference: "case-x", providerId: provider, owner: ana },
       ),
     ).rejects.toThrow();
@@ -212,8 +212,8 @@ describe("Provider history", () =>
 
   it("weighs the history of every Group the requester belongs to in a personal Case, and only that Group's in a Group's Case", async () =>
   {
-    const own: ProviderHistoryScope = { applicationId: "app-groups", tenantId: "tenant-groups" };
-    // Providers of this test alone: the anonymous balance counts every other tenant's rows, so the shared ones carry
+    const own: ProviderHistoryScope = { platformId: "app-groups", agentId: "tenant-groups" };
+    // Providers of this test alone: the anonymous balance counts every other agent's rows, so the shared ones carry
     // what the tests before wrote.
     const provider = "019d0000-0000-7000-8000-0000000000a1";
     const other = "019d0000-0000-7000-8000-0000000000a2";
@@ -252,7 +252,7 @@ describe("Provider history", () =>
     expect(read.contributions.size).toBe(0);
     expect((await history.preferences(mine, [ana])).preferredProviderIds).toEqual([]);
     const kept = await history.read(
-      { applicationId: "app-3", tenantId: "tenant-z" },
+      { platformId: "app-3", agentId: "tenant-z" },
       bia,
       null,
       "case-9",
@@ -260,10 +260,10 @@ describe("Provider history", () =>
     expect(kept.contributions.get(provider)).toHaveLength(1);
   });
 
-  it("erases a group's rows and preferences in its tenant only, leaving the Providers and everyone else's rows", async () =>
+  it("erases a group's rows and preferences in its agent only, leaving the Providers and everyone else's rows", async () =>
   {
     const team: ProviderCaseOwner = { kind: "GROUP", id: "group-team" };
-    const sameGroupIdElsewhere: ProviderHistoryScope = { applicationId: "app-1", tenantId: "tenant-b" };
+    const sameGroupIdElsewhere: ProviderHistoryScope = { platformId: "app-1", agentId: "tenant-b" };
     for (const scope of [mine, sameGroupIdElsewhere])
     {
       await history.record(scope, {
@@ -283,15 +283,15 @@ describe("Provider history", () =>
     await history.eraseGroup(mine, team.id);
     expect((await history.read(mine, bia, team.id, "case-g")).contributions.has(provider)).toBe(false);
     expect((await history.preferences(mine, [team])).avoidedProviderIds).toEqual([]);
-    // The same group id in another tenant, and a person's own Cases, stay.
+    // The same group id in another agent, and a person's own Cases, stay.
     expect((await history.preferences(sameGroupIdElsewhere, [team])).avoidedProviderIds).toEqual([provider]);
     expect((await history.read(mine, bia, null, "case-p")).contributions.get(other)).toHaveLength(1);
   });
 
-  it("erases a tenant with its history, preferences and neighbors offers, leaves the others as they were, and asking again changes nothing", async () =>
+  it("erases an agent with its history, preferences and neighbors offers, leaves the others as they were, and asking again changes nothing", async () =>
   {
-    const gone: ProviderHistoryScope = { applicationId: "app-erase", tenantId: "tenant-gone" };
-    const kept: ProviderHistoryScope = { applicationId: "app-erase", tenantId: "tenant-kept" };
+    const gone: ProviderHistoryScope = { platformId: "app-erase", agentId: "tenant-gone" };
+    const kept: ProviderHistoryScope = { platformId: "app-erase", agentId: "tenant-kept" };
     const team: ProviderCaseOwner = { kind: "GROUP", id: "group-erase" };
     const offersOf = async (scope: ProviderHistoryScope): Promise<number> =>
     {
@@ -300,10 +300,10 @@ describe("Provider history", () =>
       {
         await client.query("BEGIN");
         await client.query(
-          "SELECT set_config('app.application_id', $1, true), set_config('app.tenant_id', $2, true)",
+          "SELECT set_config('app.platform_id', $1, true), set_config('app.agent_id', $2, true)",
           [
-            scope.applicationId,
-            scope.tenantId,
+            scope.platformId,
+            scope.agentId,
           ],
         );
         const counted = await client.query<OfferCountRow>(
@@ -338,10 +338,10 @@ describe("Provider history", () =>
       {
         await client.query("BEGIN");
         await client.query(
-          "SELECT set_config('app.application_id', $1, true), set_config('app.tenant_id', $2, true)",
+          "SELECT set_config('app.platform_id', $1, true), set_config('app.agent_id', $2, true)",
           [
-            scope.applicationId,
-            scope.tenantId,
+            scope.platformId,
+            scope.agentId,
           ],
         );
         await client.query(
@@ -354,7 +354,7 @@ describe("Provider history", () =>
         client.release();
       }
     }
-    await history.eraseTenant(gone);
+    await history.eraseAgent(gone);
     expect((await history.read(gone, ana, null, "case-e")).contributions.size).toBe(0);
     expect(await history.preferences(gone, [ana, team])).toEqual({
       preferredProviderIds: [],
@@ -367,14 +367,14 @@ describe("Provider history", () =>
       avoidedProviderIds: [other],
     });
     expect(await offersOf(kept)).toBe(1);
-    await history.eraseTenant(gone);
+    await history.eraseAgent(gone);
     expect(await offersOf(kept)).toBe(1);
     expect((await history.preferences(kept, [ana, team])).preferredProviderIds).toEqual([provider]);
   });
 
   it("merges a work's contacts as they come: answered, then chosen, then answered again is one row with both set", async () =>
   {
-    const scope: ProviderHistoryScope = { applicationId: "app-merge", tenantId: "tenant-m" };
+    const scope: ProviderHistoryScope = { platformId: "app-merge", agentId: "tenant-m" };
     const merging = "019d0000-0000-7000-8000-0000000000a1";
     const owner: ProviderCaseOwner = { kind: "PERSON", id: "person-merge" };
     const work = "0199e000-0000-7000-8000-0000000000a1";
@@ -428,7 +428,7 @@ describe("Provider history", () =>
 
   it("leaves a Provider that refused out of that work's searches only, while the work is still open", async () =>
   {
-    const scope: ProviderHistoryScope = { applicationId: "app-refuse", tenantId: "tenant-r" };
+    const scope: ProviderHistoryScope = { platformId: "app-refuse", agentId: "tenant-r" };
     const refuser = "019d0000-0000-7000-8000-0000000000b1";
     const owner: ProviderCaseOwner = { kind: "PERSON", id: "person-refuse" };
     const openWork = "0199e000-0000-7000-8000-0000000000b1";
@@ -450,7 +450,7 @@ describe("Provider history", () =>
 
   it("leaves a Provider found closed out of everyone's next search at once, for a person and for a group's member", async () =>
   {
-    const closedScope: ProviderHistoryScope = { applicationId: "app-closed", tenantId: "tenant-c" };
+    const closedScope: ProviderHistoryScope = { platformId: "app-closed", agentId: "tenant-c" };
     const closed = "019d0000-0000-7000-8000-0000000000c1";
     const wrongNumber = "019d0000-0000-7000-8000-0000000000c2";
     const asker: ProviderCaseOwner = { kind: "PERSON", id: "person-other" };
@@ -471,7 +471,7 @@ describe("Provider history", () =>
     for (const workReference of [null, "0199e000-0000-7000-8000-0000000000c3"])
     {
       const read = await history.read(closedScope, asker, "group-asker", workReference);
-      // A Provider any tenant found closed is out of every search, so the ones other tests closed are in it too.
+      // A Provider any agent found closed is out of every search, so the ones other tests closed are in it too.
       expect(read.closedProviderIds.filter((id) => id === closed || id === wrongNumber).sort()).toEqual([
         closed,
         wrongNumber,

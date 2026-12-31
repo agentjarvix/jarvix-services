@@ -9,7 +9,7 @@ import type {
 const work = "0199e000-0000-7000-8000-000000000001";
 const first = "019b1000-0000-7000-8000-0000000000a1";
 const second = "019b1000-0000-7000-8000-0000000000a2";
-const caller = { applicationId: "app", tenantId: "tenant", personId: "person-1" };
+const caller = { platformId: "app", agentId: "tenant", personId: "person-1" };
 
 function contact(providerId: string, fields: Partial<Record<string, unknown>> = {})
 {
@@ -29,7 +29,7 @@ function tools()
   const record = vi.fn<IProviderHistoryRepository["record"]>().mockResolvedValue();
   const instance = new ProviderTools(
     { search: vi.fn() },
-    { setPreference: vi.fn(), record, erasePerson: vi.fn(), eraseGroup: vi.fn(), eraseTenant: vi.fn() },
+    { setPreference: vi.fn(), record, erasePerson: vi.fn(), eraseGroup: vi.fn(), eraseAgent: vi.fn() },
     { record: vi.fn() },
     { read: vi.fn(), offer: vi.fn(), clear: vi.fn() },
     { searchLimits: { results: 5, bytes: 8192 }, searchTimeoutMs: 1000 },
@@ -55,7 +55,7 @@ it("records each contact of a closed work on the person's history, the chosen on
   });
   const entries = record.mock.calls.map((
     [scope, entry],
-  ): [string, ProviderHistoryEntry] => [scope.tenantId, entry]);
+  ): [string, ProviderHistoryEntry] => [scope.agentId, entry]);
   expect(entries).toEqual([
     ["tenant", {
       caseReference: work,
@@ -75,11 +75,11 @@ it("records each contact of a closed work on the person's history, the chosen on
   ]);
 });
 
-it("keys a group's work to the group, and the application and tenant come from the caller", async () =>
+it("keys a group's work to the group, and the platform and agent come from the caller", async () =>
 {
   const { instance, record } = tools();
   await instance.recordWorkContacts(
-    { ...caller, applicationId: "caller-app", tenantId: "caller-tenant" },
+    { ...caller, platformId: "caller-app", agentId: "caller-tenant" },
     RecordWorkContactsToolInputSchema.parse({
       workReference: work,
       forGroup: "group-1",
@@ -87,7 +87,7 @@ it("keys a group's work to the group, and the application and tenant come from t
     }),
   );
   const [scope, entry] = record.mock.calls[0] ?? [];
-  expect(scope).toEqual({ applicationId: "caller-app", tenantId: "caller-tenant" });
+  expect(scope).toEqual({ platformId: "caller-app", agentId: "caller-tenant" });
   expect(entry?.owner).toEqual({ kind: "GROUP", id: "group-1" });
   expect(entry?.contactOutcome).toBe("WRONG_NUMBER");
 });
@@ -109,7 +109,7 @@ it("sends only the facts it has: a call with fewer facts names no result and no 
   expect(entry).not.toHaveProperty("contactOutcome");
 });
 
-it("refuses the shapes the application must not send", () =>
+it("refuses the shapes the platform must not send", () =>
 {
   const base = { workReference: work, forPerson: "person-1", contacts: [contact(first)] };
   const refused: readonly unknown[] = [
@@ -122,7 +122,7 @@ it("refuses the shapes the application must not send", () =>
     { ...base, contacts: [contact(first, { selected: false, result: "RESOLVED" })] },
     { ...base, contacts: [contact(first, { contactOutcome: "WRONG_PERSON" })] },
     { ...base, contacts: [contact(first), contact(first)] },
-    { ...base, applicationId: "other" },
+    { ...base, platformId: "other" },
   ];
   for (const input of refused)
   {

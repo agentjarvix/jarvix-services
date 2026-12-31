@@ -19,12 +19,12 @@ const maxRequestBodySize = 4 * 1024 * 1024;
 /** A caller sends the headers of its person, groups and members: the default 16 KB is too small for them. */
 const maxHeaderSize = 64 * 1024;
 
-/** How the door checks a call: the provider that issues the accesses, and the callers trusted to name any application. */
+/** How the door checks a call: the provider that issues the accesses, and the callers trusted to name any platform. */
 export interface CitiesDoorConfiguration
 {
   readonly access: AccessConfiguration;
-  /** The applications, as the access names them, that may ask for another application, as the Runtime's client does. */
-  readonly trustedApplications: ReadonlySet<string>;
+  /** The platforms, as the access names them, that may ask for another platform, as the Runtime's client does. */
+  readonly trustedPlatforms: ReadonlySet<string>;
 }
 
 /** What the door says about a call, never the access or a header's value. */
@@ -40,7 +40,7 @@ export type CitiesToolServer = (caller: ServiceCaller) => McpServer;
 export interface CitiesDoorDependencies
 {
   /** Each path offers one set of tools, with the same access check and the same reading of the caller. */
-  readonly servers: Readonly<Record<"/mcp" | "/mcp/application", CitiesToolServer>>;
+  readonly servers: Readonly<Record<"/mcp" | "/mcp/platform", CitiesToolServer>>;
   readonly log: (entry: CitiesDoorEntry) => void;
 }
 
@@ -66,15 +66,15 @@ function refusalStatus(error: unknown): number | undefined
 async function callerOf(
   request: IncomingMessage,
   verify: (access: string) => Promise<string>,
-  trustedApplications: ReadonlySet<string>,
+  trustedPlatforms: ReadonlySet<string>,
 ): Promise<ServiceCaller>
 {
   const access = bearerPrefix.exec(singleHeader(request, "authorization") ?? "")?.[1];
   if (access === undefined) throw new AccessRefused("malformed");
-  const applicationId = await verify(access);
+  const platformId = await verify(access);
   return readServiceCaller(
     { get: (name) => singleHeader(request, name) ?? null },
-    { applicationId, trusted: trustedApplications.has(applicationId) },
+    { platformId, trusted: trustedPlatforms.has(platformId) },
   );
 }
 
@@ -92,7 +92,7 @@ async function answer(
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
-/** The HTTP server the clients call: the run's model at /mcp, the applications' own clients at /mcp/application. */
+/** The HTTP server the clients call: the run's model at /mcp, the platforms' own clients at /mcp/platform. */
 export function createCitiesDoor(
   configuration: CitiesDoorConfiguration,
   dependencies: CitiesDoorDependencies,
@@ -111,7 +111,7 @@ export function createCitiesDoor(
     let caller: ServiceCaller;
     try
     {
-      caller = await callerOf(request, verify, configuration.trustedApplications);
+      caller = await callerOf(request, verify, configuration.trustedPlatforms);
     }
     catch (error)
     {

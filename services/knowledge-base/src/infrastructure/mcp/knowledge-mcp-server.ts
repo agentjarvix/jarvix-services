@@ -25,7 +25,7 @@ const maxRequestBodySize = 1024 * 1024;
 export interface KnowledgeMcpDependencies
 {
   readonly verify: AccessVerifier;
-  /** The client ids of the callers trusted to name any application, as the Runtime is; from configuration. */
+  /** The client ids of the callers trusted to name any platform, as the Runtime is; from configuration. */
   readonly trustedClients: ReadonlySet<string>;
   readonly log: ResultLog;
   readonly knowledge: IKnowledgeRepository;
@@ -33,27 +33,36 @@ export interface KnowledgeMcpDependencies
   readonly uploadHost: string | null;
 }
 
-/** Who is served by a path: a run's model at /mcp, the application's own client and Runtime at /mcp/application. */
-export type KnowledgeSurface = "MODEL" | "APPLICATION";
+/** Who is served by a path: a run's model at /mcp, the platform's own client and Runtime at /mcp/platform. */
+export type KnowledgeSurface = "MODEL" | "PLATFORM";
 
 const surfaces: Readonly<Record<string, KnowledgeSurface>> = {
   "/mcp": "MODEL",
-  "/mcp/application": "APPLICATION",
+  "/mcp/platform": "PLATFORM",
 };
 
 /** Where the file that a document was read from is asked for, by the document's key or a passage's. */
 const originalPath = /^\/originals\/([^/]+)$/u;
 
-/** The tools offered to one call on one path, for the application and the tenant the caller names. */
+/**
+ * A caller that names its customer. The knowledge belongs to the customer, so a call that names none is refused: the
+ * agent's id is never read in its place.
+ */
+export interface CustomerCaller extends ServiceCaller
+{
+  readonly tenantId: string;
+}
+
+/** The tools offered to one call on one path, for the platform and the tenant the caller names. */
 export function createKnowledgeMcpServer(
-  caller: ServiceCaller,
+  caller: CustomerCaller,
   dependencies: KnowledgeMcpDependencies,
   surface: KnowledgeSurface,
 ): McpServer
 {
   const server = new McpServer({ name: "knowledge-base", version: "0.1.0" });
-  const scope = { applicationId: caller.applicationId, tenantId: caller.tenantId };
-  if (surface === "APPLICATION") registerKnowledgeManagementTools(server, scope, dependencies);
+  const scope = { platformId: caller.platformId, tenantId: caller.tenantId };
+  if (surface === "PLATFORM") registerKnowledgeManagementTools(server, scope, dependencies);
   else registerKnowledgeTools(server, scope, dependencies);
   return server;
 }
@@ -76,17 +85,19 @@ function bearer(request: IncomingMessage): string | undefined
 async function callerOf(
   request: IncomingMessage,
   dependencies: KnowledgeMcpDependencies,
-): Promise<ServiceCaller | number>
+): Promise<CustomerCaller | number>
 {
   const access = bearer(request);
   if (access === undefined) return 401;
   try
   {
-    const applicationId = await dependencies.verify(access);
-    return readServiceCaller(
+    const platformId = await dependencies.verify(access);
+    const caller = readServiceCaller(
       { get: (name) => header(request, name.toLowerCase()) ?? null },
-      { applicationId, trusted: dependencies.trustedClients.has(applicationId) },
+      { platformId, trusted: dependencies.trustedClients.has(platformId) },
     );
+    // A call of the earlier kind names no customer. The knowledge is the customer's, so it is refused, not served as the agent's.
+    return caller.tenantId === undefined ? 400 : { ...caller, tenantId: caller.tenantId };
   }
   catch (error)
   {
@@ -151,9 +162,9 @@ async function answerOriginal(
     response.writeHead(405, { allow: "GET" }).end();
     return;
   }
-  const { applicationId, tenantId } = caller;
+  const { platformId, tenantId } = caller;
   const original = await dependencies.knowledge.readOriginal(
-    { applicationId, tenantId },
+    { platformId, tenantId },
     decoded(encodedKey),
   );
   if (original === null)
@@ -168,7 +179,7 @@ async function answerOriginal(
   }).end(original.content);
 }
 
-/** The HTTP server the clients call: the model at /mcp, the application at /mcp/application and /originals. It is never a public server: a call with no access gets none. */
+/** The HTTP server the clients call: the model at /mcp, the platform at /mcp/platform and /originals. It is never a public server: a call with no access gets none. */
 export function knowledgeMcpHttpServer(dependencies: KnowledgeMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>

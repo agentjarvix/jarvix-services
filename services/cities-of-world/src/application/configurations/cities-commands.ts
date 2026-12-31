@@ -5,8 +5,8 @@ import pino from "pino";
 import { createCitiesDoor } from "../../infrastructure/mcp/cities-door.ts";
 import {
   type CitiesMcpDependencies,
-  createApplicationCitiesMcpServer,
   createModelCitiesMcpServer,
+  createPlatformCitiesMcpServer,
 } from "../../infrastructure/mcp/cities-mcp-server.ts";
 import { loadOvertureDivisions } from "../../infrastructure/overture/load-overture-divisions.ts";
 import { OvertureDivisionsSource } from "../../infrastructure/overture/overture-divisions-source.ts";
@@ -55,7 +55,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     dialect: new PostgresDialect({ pool }),
     plugins: [new CamelCasePlugin()],
   });
-  const applicationClaim = optionalVariable("CITIES_ACCESS_APPLICATION_CLAIM");
+  const platformClaim = optionalVariable("CITIES_ACCESS_PLATFORM_CLAIM");
   const tools: CitiesMcpDependencies = {
     batches: new PostgreSqlCityBatches(database),
     regions: new PostgreSqlRegions(database),
@@ -67,10 +67,10 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
         issuer: requiredVariable("CITIES_ACCESS_ISSUER"),
         audience: requiredVariable("CITIES_ACCESS_AUDIENCE"),
         jwksUri: requiredVariable("CITIES_ACCESS_JWKS_URI"),
-        ...(applicationClaim === undefined ? {} : { applicationClaim }),
+        ...(platformClaim === undefined ? {} : { platformClaim }),
       },
-      trustedApplications: new Set(
-        requiredVariable("CITIES_TRUSTED_APPLICATIONS").split(",").map((application) => application.trim())
+      trustedPlatforms: new Set(
+        requiredVariable("CITIES_TRUSTED_PLATFORMS").split(",").map((application) => application.trim())
           .filter((
             application,
           ) => application !== ""),
@@ -79,7 +79,7 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
     {
       servers: {
         "/mcp": () => createModelCitiesMcpServer(tools),
-        "/mcp/application": () => createApplicationCitiesMcpServer(tools),
+        "/mcp/platform": () => createPlatformCitiesMcpServer(tools),
       },
       log: (entry) => logger.info(entry, "call"),
     },

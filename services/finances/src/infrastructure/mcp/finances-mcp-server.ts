@@ -13,8 +13,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { IFinanceRepository } from "../../domain/repositories/finance/i-finance-repository.ts";
 import type { IReceiptStorage } from "../../domain/repositories/finance/i-receipt-storage.ts";
 import type { ISpreadsheetWriter } from "../../domain/repositories/finance/i-spreadsheet-writer.ts";
-import { registerApplicationFinanceTools } from "./finance-application-tools.ts";
 import { registerFinanceFileTools } from "./finance-file-tools.ts";
+import { registerPlatformFinanceTools } from "./finance-platform-tools.ts";
 import { registerFinanceTools } from "./finance-tools.ts";
 import { financesAudience } from "./finances-audience.ts";
 import type { ResultLog } from "./tool-result-size.ts";
@@ -26,7 +26,7 @@ const maxHeaderSize = 64 * 1024;
 export interface FinancesMcpDependencies
 {
   readonly verify: AccessVerifier;
-  /** The client ids of the callers trusted to name any application, as the Runtime is; from configuration. */
+  /** The client ids of the callers trusted to name any platform, as the Runtime is; from configuration. */
   readonly trustedClients: ReadonlySet<string>;
   readonly log: ResultLog;
   readonly repository: IFinanceRepository;
@@ -37,12 +37,12 @@ export interface FinancesMcpDependencies
   readonly fileLimitBytes: number;
 }
 
-/** Who is served by a path: a run's model at /mcp, the application's own client at /mcp/application. */
-export type FinancesSurface = "MODEL" | "APPLICATION";
+/** Who is served by a path: a run's model at /mcp, the platform's own client at /mcp/platform. */
+export type FinancesSurface = "MODEL" | "PLATFORM";
 
 const surfaces: Readonly<Record<string, FinancesSurface>> = {
   "/mcp": "MODEL",
-  "/mcp/application": "APPLICATION",
+  "/mcp/platform": "PLATFORM",
 };
 
 /** The tools offered to one call on one path, for the cashbooks the caller opens. */
@@ -61,11 +61,11 @@ export function createFinancesMcpServer(
     log: dependencies.log,
     exportLimitBytes: dependencies.fileLimitBytes,
   };
-  if (surface === "APPLICATION")
+  if (surface === "PLATFORM")
   {
-    registerApplicationFinanceTools(server, {
-      applicationId: caller.applicationId,
-      tenantId: caller.tenantId,
+    registerPlatformFinanceTools(server, {
+      platformId: caller.platformId,
+      agentId: caller.agentId,
     }, tools);
     return server;
   }
@@ -99,10 +99,10 @@ async function callerOf(
   if (access === undefined) return 401;
   try
   {
-    const applicationId = await dependencies.verify(access);
+    const platformId = await dependencies.verify(access);
     return readServiceCaller(
       { get: (name) => header(request, name.toLowerCase()) ?? null },
-      { applicationId, trusted: dependencies.trustedClients.has(applicationId) },
+      { platformId, trusted: dependencies.trustedClients.has(platformId) },
     );
   }
   catch (error)
@@ -139,7 +139,7 @@ async function answer(
   await mcpRequestListener(handler, { maxRequestBodySize })(request, response);
 }
 
-/** The HTTP server the clients call: the Runtime's run at /mcp, the application itself at /mcp/application. */
+/** The HTTP server the clients call: the Runtime's run at /mcp, the platform itself at /mcp/platform. */
 export function financesMcpHttpServer(dependencies: FinancesMcpDependencies): Server
 {
   return createServer({ maxHeaderSize }, (request, response) =>

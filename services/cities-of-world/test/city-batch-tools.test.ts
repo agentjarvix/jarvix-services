@@ -14,8 +14,8 @@ import type {
 } from "../src/domain/repositories/catalog/i-region-repository.ts";
 import {
   type CitiesMcpDependencies,
-  createApplicationCitiesMcpServer,
   createModelCitiesMcpServer,
+  createPlatformCitiesMcpServer,
 } from "../src/infrastructure/mcp/cities-mcp-server.ts";
 import { maximumRegionIds } from "../src/infrastructure/mcp/city-batch-tools.ts";
 import type { ToolResultSize } from "../src/infrastructure/mcp/tool-result-size.ts";
@@ -117,7 +117,7 @@ afterEach(async () =>
 
 it("offers the batch reads and logs the size of each result", async () =>
 {
-  const client = await connect(createApplicationCitiesMcpServer(tools));
+  const client = await connect(createPlatformCitiesMcpServer(tools));
   expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
     "classify_points",
     "read_boundaries",
@@ -143,7 +143,7 @@ it("offers the batch reads and logs the size of each result", async () =>
 
 it("refuses a call over the limits, a region id that is not a uuid v7 and a point off the globe", async () =>
 {
-  const client = await connect(createApplicationCitiesMcpServer(tools));
+  const client = await connect(createPlatformCitiesMcpServer(tools));
   const tooMany = Array.from({ length: maximumRegionIds + 1 }, () => city);
   expect((await client.callTool({ name: "read_regions", arguments: { ids: tooMany } })).isError).toBe(true);
   expect((await client.callTool({ name: "read_regions", arguments: { ids: ["not-an-id"] } })).isError).toBe(
@@ -196,7 +196,7 @@ it("finds the cities a place name may mean, without the state or country the cal
 
 it("reads the neighboring cities of a city for the services, none for a city with no neighbors, and refuses what is not a city id", async () =>
 {
-  const client = await connect(createApplicationCitiesMcpServer(tools));
+  const client = await connect(createPlatformCitiesMcpServer(tools));
   const answer = await client.callTool({
     name: "read_neighboring_cities",
     arguments: { cityRegionId: city },

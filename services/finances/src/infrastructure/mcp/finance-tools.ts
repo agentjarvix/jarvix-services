@@ -56,7 +56,7 @@ export interface FinanceToolDependencies
 }
 
 export const noPersonRefusal =
-  "A call on nobody's behalf opens no cashbook; the application writes in the tenant's through its own door.";
+  "A call on nobody's behalf opens no cashbook; the platform writes in the agent's through its own door.";
 
 /** A query returns at most this many transactions. */
 const maximumFoundTransactions = 100;
@@ -123,7 +123,7 @@ export function registerFinanceTools(
 
   server.registerTool("list_cashbooks", {
     description:
-      "List the cashbooks (\"caixas\") this conversation opens, each with its accounts and categories. In a group's conversation only that group's cashbooks open; in private, the person's own, their groups' and, when the application allowed it, the tenant's. Call it first to choose the cashbook and the accounts of what the person tells.",
+      "List the cashbooks (\"caixas\") this conversation opens, each with its accounts and categories. In a group's conversation only that group's cashbooks open; in private, the person's own, their groups' and, when the platform allowed it, the agent's. Call it first to choose the cashbook and the accounts of what the person tells.",
     inputSchema: NoInputSchema,
     outputSchema: CashbooksOutputSchema,
   }, () =>
@@ -175,7 +175,7 @@ export function registerFinanceTools(
 
   server.registerTool("save_transaction", {
     description:
-      "Record, or change, a movement of money from one account to another: an expense, an income, a bill with a due date, a transfer or paying a card's bill. A draft counts in no balance until the accounts are sure. Not for what the application sent: its amount and date change only through the application.",
+      "Record, or change, a movement of money from one account to another: an expense, an income, a bill with a due date, a transfer or paying a card's bill. A draft counts in no balance until the accounts are sure. Not for what the platform sent: its amount and date change only through the platform.",
     inputSchema: SaveTransactionInputSchema,
     outputSchema: SavedTransactionOutputSchema,
   }, (input) =>
@@ -201,7 +201,7 @@ export function registerFinanceTools(
     "delete_transaction",
     {
       description:
-        "Delete a transaction the person made, when they say it was wrong. Never one the application sent.",
+        "Delete a transaction the person made, when they say it was wrong. Never one the platform sent.",
       inputSchema: TransactionIdInputSchema,
       outputSchema: DeletedOutputSchema,
     },
@@ -224,7 +224,7 @@ export function registerFinanceTools(
     "change_transaction_category",
     {
       description:
-        "Change the category of a transaction, including one the application sent: it is the only thing of those that a person changes.",
+        "Change the category of a transaction, including one the platform sent: it is the only thing of those that a person changes.",
       inputSchema: ChangeCategoryInputSchema,
       outputSchema: TransactionOutputSchema,
     },
@@ -261,7 +261,7 @@ export function registerFinanceTools(
 
   server.registerTool("pay_bill", {
     description:
-      "A scheduled bill was paid: it becomes a recorded expense, on the day it was paid. Not for what the application sent.",
+      "A scheduled bill was paid: it becomes a recorded expense, on the day it was paid. Not for what the platform sent.",
     inputSchema: PayBillInputSchema,
     outputSchema: TransactionOutputSchema,
   }, (input) =>

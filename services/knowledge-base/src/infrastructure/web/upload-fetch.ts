@@ -22,7 +22,7 @@ export function isFromUploadHost(link: string, uploadHost: string | null): boole
 }
 
 /**
- * Downloads a file the person sent, from the link the application gave: one GET, no redirect, the size capped, and only
+ * Downloads a file the person sent, from the link the platform gave: one GET, no redirect, the size capped, and only
  * from the one host. The link is judged again here, though it was when it was given, as it has been kept since.
  */
 export function fetchUpload(

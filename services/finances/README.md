@@ -1,6 +1,6 @@
 # Finances
 
-The money of the people, groups and tenants of an application: cashbooks, finance accounts and transactions,
+The money of the people, groups and agents of a platform: cashbooks, finance accounts and transactions,
 installments, bills, receipts, the month's summary, the export and the card bill. Balances are always computed from the
 transactions. It has its own data, tests, version and deploy.
 

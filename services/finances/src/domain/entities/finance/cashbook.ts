@@ -1,6 +1,6 @@
 export type CashbookOwnerKind = "PERSON" | "GROUP" | "TENANT";
 
-/** A person's, group's or tenant's record of money in one currency. The tenant's has no owner id. */
+/** A person's, group's or agent's record of money in one currency. The agent's has no owner id. */
 export interface Cashbook
 {
   readonly id: string;

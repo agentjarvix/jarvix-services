@@ -5,10 +5,10 @@ import { XlsxWriter } from "../src/infrastructure/spreadsheet/xlsx-writer.ts";
 import { InMemoryFinances } from "./support/in-memory-finances.ts";
 import { InMemoryReceiptStorage } from "./support/in-memory-receipt-storage.ts";
 import {
-  application,
   connect,
   groupCall,
   type McpHarness,
+  platform,
   privateCall,
   startHarness,
 } from "./support/mcp-harness.ts";
@@ -32,14 +32,14 @@ const modelTools = [
   "save_finance_account",
   "save_transaction",
 ];
-const applicationTools = [
+const platformTools = [
   "cancel_transaction",
   "change_sent_transaction",
   "erase_group",
   "erase_person",
   "refund_transaction",
-  "save_tenant_account",
-  "save_tenant_cashbook",
+  "save_agent_account",
+  "save_agent_cashbook",
   "send_transaction",
 ];
 
@@ -56,7 +56,7 @@ afterAll(async () =>
 
 async function names(
   caller: Parameters<typeof connect>[1],
-  surface: "MODEL" | "APPLICATION",
+  surface: "MODEL" | "PLATFORM",
 ): Promise<string[]>
 {
   const client = await connect(harness, caller, surface);
@@ -70,16 +70,16 @@ async function names(
   }
 }
 
-it("offers the model exactly the model tools at /mcp and the application exactly its own at /mcp/application", async () =>
+it("offers the model exactly the model tools at /mcp and the platform exactly its own at /mcp/platform", async () =>
 {
   expect(await names(privateCall("person-1"), "MODEL")).toEqual(modelTools);
   expect(await names(groupCall("person-1", "group-1"), "MODEL")).toEqual(modelTools);
-  expect(await names(application, "APPLICATION")).toEqual(applicationTools);
+  expect(await names(platform, "PLATFORM")).toEqual(platformTools);
 });
 
-it("refuses a model tool on the application's path, and an application tool on the model's", async () =>
+it("refuses a model tool on the platform's path, and a platform tool on the model's", async () =>
 {
-  const client = await connect(harness, application, "APPLICATION");
+  const client = await connect(harness, platform, "PLATFORM");
   try
   {
     await expect(client.callTool({ name: "save_transaction", arguments: {} })).rejects.toMatchObject({
@@ -125,30 +125,24 @@ async function status(path: string, headers: Record<string, string>, url = harne
   return response.status;
 }
 
-it("refuses any other path, a missing or refused access, a foreign application and a header that cannot be read", async () =>
+it("refuses any other path, a missing or refused access, a foreign platform and a header that cannot be read", async () =>
 {
-  expect(await status("/other", { authorization: "Bearer access-of-app-a", "x-jarvix-tenant": "t-1" })).toBe(
-    404,
+  const named = { "x-jarvix-platform": "app-a", "x-jarvix-tenant": "customer-1", "x-jarvix-agent": "t-1" };
+  const app = { authorization: "Bearer access-of-app-a" };
+  expect(await status("/other", { ...app, ...named })).toBe(404);
+  expect(await status("/mcp/platform/more", { ...app, ...named })).toBe(404);
+  expect(await status("/mcp", { ...named })).toBe(401);
+  expect(await status("/mcp", { authorization: "Bearer unknown", ...named })).toBe(401);
+  expect(await status("/mcp", { ...app, ...named, "x-jarvix-platform": "app-b" })).toBe(403);
+  expect(await status("/mcp", app)).toBe(400);
+  expect(await status("/mcp", { ...app, ...named, "x-jarvix-agent": "%E0%A4%A" })).toBe(400);
+  // A call of the new kind needs all three: the agent is never read as the customer, nor the customer as the agent.
+  expect(await status("/mcp", { ...app, "x-jarvix-platform": "app-a", "x-jarvix-agent": "t-1" })).toBe(400);
+  expect(await status("/mcp", { ...app, "x-jarvix-tenant": "customer-1", "x-jarvix-agent": "t-1" })).toBe(
+    400,
   );
-  expect(
-    await status("/mcp/application/more", {
-      authorization: "Bearer access-of-app-a",
-      "x-jarvix-tenant": "t-1",
-    }),
-  )
-    .toBe(404);
-  expect(await status("/mcp", { "x-jarvix-tenant": "t-1" })).toBe(401);
-  expect(await status("/mcp", { authorization: "Bearer unknown", "x-jarvix-tenant": "t-1" })).toBe(401);
-  expect(
-    await status("/mcp", {
-      authorization: "Bearer access-of-app-a",
-      "x-jarvix-application": "app-b",
-      "x-jarvix-tenant": "t-1",
-    }),
-  ).toBe(403);
-  expect(await status("/mcp", { authorization: "Bearer access-of-app-a" })).toBe(400);
-  expect(await status("/mcp", { authorization: "Bearer access-of-app-a", "x-jarvix-tenant": "%E0%A4%A" }))
-    .toBe(400);
+  // A call of the earlier kind is still served: its tenant header is the agent.
+  expect(await status("/mcp", { ...app, "x-jarvix-tenant": "t-1" })).toBe(200);
 });
 
 it("answers 503 when the provider's keys are unreadable", async () =>
@@ -175,7 +169,12 @@ it("answers 503 when the provider's keys are unreadable", async () =>
     expect(
       await status(
         "/mcp",
-        { authorization: "Bearer keys-down", "x-jarvix-tenant": "t-1" },
+        {
+          authorization: "Bearer keys-down",
+          "x-jarvix-platform": "app-a",
+          "x-jarvix-tenant": "customer-1",
+          "x-jarvix-agent": "t-1",
+        },
         new URL(`http://127.0.0.1:${String(address.port)}`),
       ),
     ).toBe(503);

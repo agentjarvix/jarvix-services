@@ -9,20 +9,20 @@ import type {
 } from "../../src/domain/entities/finance/finance-transaction.ts";
 import type {
   AccountFlow,
-  ApplicationTransactionSaved,
   CashbookOwners,
   ChangeDecision,
   ChangeSaved,
   FinanceScope,
   IFinanceRepository,
   Period,
+  PlatformTransactionSaved,
   RefundDecision,
   RefundSaved,
   TransactionFilter,
 } from "../../src/domain/repositories/finance/i-finance-repository.ts";
 import { opens } from "../../src/domain/services/finance/cashbook-audience.ts";
 
-interface Tenant
+interface Agent
 {
   readonly cashbooks: Cashbook[];
   readonly accounts: FinanceAccount[];
@@ -38,37 +38,37 @@ interface MutableFlow
 }
 
 /**
- * The repository's contract kept in memory, keyed by the application and the tenant together, so a test of what the door
+ * The repository's contract kept in memory, keyed by the platform and the agent together, so a test of what the door
  * and the tools do needs no database. What a test of the store proves is proved against PostgreSQL instead.
  */
 export class InMemoryFinances implements IFinanceRepository
 {
-  private readonly tenants = new Map<string, Tenant>();
+  private readonly agents = new Map<string, Agent>();
 
-  private tenant(scope: FinanceScope): Tenant
+  private agent(scope: FinanceScope): Agent
   {
-    const key = JSON.stringify([scope.applicationId, scope.tenantId]);
-    const found = this.tenants.get(key);
+    const key = JSON.stringify([scope.platformId, scope.agentId]);
+    const found = this.agents.get(key);
     if (found !== undefined) return found;
-    const created: Tenant = {
+    const created: Agent = {
       cashbooks: [],
       accounts: [],
       transactions: [],
       receipts: [],
       offered: new Set(),
     };
-    this.tenants.set(key, created);
+    this.agents.set(key, created);
     return created;
   }
 
   listCashbooks(scope: FinanceScope, owners: CashbookOwners): Promise<readonly Cashbook[]>
   {
-    return Promise.resolve(this.tenant(scope).cashbooks.filter((cashbook) => opens(owners, cashbook)));
+    return Promise.resolve(this.agent(scope).cashbooks.filter((cashbook) => opens(owners, cashbook)));
   }
 
   getCashbook(scope: FinanceScope, cashbookId: string): Promise<Cashbook | null>
   {
-    return Promise.resolve(this.tenant(scope).cashbooks.find(({ id }) => id === cashbookId) ?? null);
+    return Promise.resolve(this.agent(scope).cashbooks.find(({ id }) => id === cashbookId) ?? null);
   }
 
   findCashbook(
@@ -79,7 +79,7 @@ export class InMemoryFinances implements IFinanceRepository
   ): Promise<Cashbook | null>
   {
     return Promise.resolve(
-      this.tenant(scope).cashbooks.find((cashbook) =>
+      this.agent(scope).cashbooks.find((cashbook) =>
         cashbook.ownerKind === ownerKind && cashbook.ownerId === ownerId
         && cashbook.name.toLowerCase() === name.toLowerCase()
       ) ?? null,
@@ -89,27 +89,27 @@ export class InMemoryFinances implements IFinanceRepository
   createCashbook(scope: FinanceScope, cashbook: NewCashbook): Promise<Cashbook>
   {
     const created: Cashbook = { ...cashbook, id: randomUUID(), createdAt: new Date() };
-    this.tenant(scope).cashbooks.push(created);
+    this.agent(scope).cashbooks.push(created);
     return Promise.resolve(created);
   }
 
   listAccounts(scope: FinanceScope, cashbookId: string): Promise<readonly FinanceAccount[]>
   {
     return Promise.resolve(
-      this.tenant(scope).accounts.filter((account) => account.cashbookId === cashbookId),
+      this.agent(scope).accounts.filter((account) => account.cashbookId === cashbookId),
     );
   }
 
   createAccount(scope: FinanceScope, account: NewFinanceAccount): Promise<FinanceAccount>
   {
     const created: FinanceAccount = { ...account, id: randomUUID(), archived: false };
-    this.tenant(scope).accounts.push(created);
+    this.agent(scope).accounts.push(created);
     return Promise.resolve(created);
   }
 
   updateAccount(scope: FinanceScope, account: FinanceAccount): Promise<void>
   {
-    const accounts = this.tenant(scope).accounts;
+    const accounts = this.agent(scope).accounts;
     const index = accounts.findIndex(({ id }) => id === account.id);
     if (index >= 0) accounts[index] = account;
     return Promise.resolve();
@@ -124,21 +124,21 @@ export class InMemoryFinances implements IFinanceRepository
       ...transaction,
       id: randomUUID(),
     }));
-    this.tenant(scope).transactions.push(...created);
+    this.agent(scope).transactions.push(...created);
     return Promise.resolve(created);
   }
 
-  saveApplicationTransaction(
+  savePlatformTransaction(
     scope: FinanceScope,
     transaction: NewFinanceTransaction,
-  ): Promise<ApplicationTransactionSaved>
+  ): Promise<PlatformTransactionSaved>
   {
-    const existing = this.tenant(scope).transactions.find(({ externalId }) =>
+    const existing = this.agent(scope).transactions.find(({ externalId }) =>
       externalId !== null && externalId === transaction.externalId
     );
     if (existing !== undefined) return Promise.resolve({ transaction: existing, created: false });
     const created: FinanceTransaction = { ...transaction, id: randomUUID() };
-    this.tenant(scope).transactions.push(created);
+    this.agent(scope).transactions.push(created);
     return Promise.resolve({ transaction: created, created: true });
   }
 
@@ -149,7 +149,7 @@ export class InMemoryFinances implements IFinanceRepository
     decide: (original: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => RefundDecision,
   ): Promise<RefundSaved>
   {
-    const transactions = this.tenant(scope).transactions;
+    const transactions = this.agent(scope).transactions;
     const again = transactions.find(({ externalId }) => externalId === refundExternalId);
     if (again !== undefined) return Promise.resolve({ kind: "SAVED", transaction: again, created: false });
     const original = transactions.find(({ externalId }) => externalId === originalExternalId) ?? null;
@@ -169,7 +169,7 @@ export class InMemoryFinances implements IFinanceRepository
     decide: (found: FinanceTransaction | null, refunds: readonly FinanceTransaction[]) => ChangeDecision,
   ): Promise<ChangeSaved>
   {
-    const transactions = this.tenant(scope).transactions;
+    const transactions = this.agent(scope).transactions;
     const found = transactions.find((candidate) => candidate.externalId === externalId) ?? null;
     const decision = decide(
       found,
@@ -183,19 +183,19 @@ export class InMemoryFinances implements IFinanceRepository
 
   getTransaction(scope: FinanceScope, transactionId: string): Promise<FinanceTransaction | null>
   {
-    return Promise.resolve(this.tenant(scope).transactions.find(({ id }) => id === transactionId) ?? null);
+    return Promise.resolve(this.agent(scope).transactions.find(({ id }) => id === transactionId) ?? null);
   }
 
   findByExternalId(scope: FinanceScope, externalId: string): Promise<FinanceTransaction | null>
   {
     return Promise.resolve(
-      this.tenant(scope).transactions.find((found) => found.externalId === externalId) ?? null,
+      this.agent(scope).transactions.find((found) => found.externalId === externalId) ?? null,
     );
   }
 
   updateTransaction(scope: FinanceScope, changed: FinanceTransaction): Promise<void>
   {
-    const transactions = this.tenant(scope).transactions;
+    const transactions = this.agent(scope).transactions;
     const index = transactions.findIndex(({ id }) => id === changed.id);
     if (index >= 0) transactions[index] = changed;
     return Promise.resolve();
@@ -222,11 +222,11 @@ export class InMemoryFinances implements IFinanceRepository
 
   deleteTransaction(scope: FinanceScope, transactionId: string): Promise<void>
   {
-    const tenant = this.tenant(scope);
-    const index = tenant.transactions.findIndex(({ id }) => id === transactionId);
-    if (index >= 0) tenant.transactions.splice(index, 1);
-    const kept = tenant.receipts.filter((receipt) => receipt.transactionId !== transactionId);
-    tenant.receipts.splice(0, tenant.receipts.length, ...kept);
+    const agent = this.agent(scope);
+    const index = agent.transactions.findIndex(({ id }) => id === transactionId);
+    if (index >= 0) agent.transactions.splice(index, 1);
+    const kept = agent.receipts.filter((receipt) => receipt.transactionId !== transactionId);
+    agent.receipts.splice(0, agent.receipts.length, ...kept);
     return Promise.resolve();
   }
 
@@ -237,7 +237,7 @@ export class InMemoryFinances implements IFinanceRepository
   ): Promise<readonly FinanceTransaction[]>
   {
     return Promise.resolve(
-      this.tenant(scope).transactions.filter((transaction) =>
+      this.agent(scope).transactions.filter((transaction) =>
         transaction.cashbookId === cashbookId
         && (filter.from === undefined || transaction.date >= filter.from)
         && (filter.to === undefined || transaction.date <= filter.to)
@@ -264,7 +264,7 @@ export class InMemoryFinances implements IFinanceRepository
       return found;
     };
     for (
-      const transaction of this.tenant(scope).transactions.filter((candidate) =>
+      const transaction of this.agent(scope).transactions.filter((candidate) =>
         candidate.cashbookId === cashbookId && candidate.status === "RECORDED"
         && (period.from === undefined || candidate.date >= period.from)
         && (period.to === undefined || candidate.date <= period.to)
@@ -282,7 +282,7 @@ export class InMemoryFinances implements IFinanceRepository
 
   firstRecordedDate(scope: FinanceScope, cashbookId: string): Promise<string | null>
   {
-    const dates = this.tenant(scope).transactions.filter((transaction) =>
+    const dates = this.agent(scope).transactions.filter((transaction) =>
       transaction.cashbookId === cashbookId && transaction.status === "RECORDED"
     ).map(({ date }) => date).sort();
     return Promise.resolve(dates[0] ?? null);
@@ -290,7 +290,7 @@ export class InMemoryFinances implements IFinanceRepository
 
   markSummaryOffered(scope: FinanceScope, cashbookId: string): Promise<boolean>
   {
-    const offered = this.tenant(scope).offered;
+    const offered = this.agent(scope).offered;
     if (offered.has(cashbookId)) return Promise.resolve(false);
     offered.add(cashbookId);
     return Promise.resolve(true);
@@ -299,27 +299,27 @@ export class InMemoryFinances implements IFinanceRepository
   addReceipt(scope: FinanceScope, receipt: NewReceipt): Promise<Receipt>
   {
     const created: Receipt = { ...receipt, id: randomUUID() };
-    this.tenant(scope).receipts.push(created);
+    this.agent(scope).receipts.push(created);
     return Promise.resolve(created);
   }
 
   listReceipts(scope: FinanceScope, transactionIds: readonly string[]): Promise<readonly Receipt[]>
   {
     return Promise.resolve(
-      this.tenant(scope).receipts.filter(({ transactionId }) => transactionIds.includes(transactionId)),
+      this.agent(scope).receipts.filter(({ transactionId }) => transactionIds.includes(transactionId)),
     );
   }
 
   getReceipt(scope: FinanceScope, receiptId: string): Promise<Receipt | null>
   {
-    return Promise.resolve(this.tenant(scope).receipts.find(({ id }) => id === receiptId) ?? null);
+    return Promise.resolve(this.agent(scope).receipts.find(({ id }) => id === receiptId) ?? null);
   }
 
   receiptKeysOfPerson(scope: FinanceScope, personId: string): Promise<readonly string[]>
   {
     return Promise.resolve(
       this.keysOf(
-        this.tenant(scope),
+        this.agent(scope),
         (cashbook) => cashbook.ownerKind === "PERSON" && cashbook.ownerId === personId,
       ),
     );
@@ -329,7 +329,7 @@ export class InMemoryFinances implements IFinanceRepository
   {
     return Promise.resolve(
       this.keysOf(
-        this.tenant(scope),
+        this.agent(scope),
         (cashbook) => cashbook.ownerKind === "GROUP" && cashbook.ownerId === groupId,
       ),
     );
@@ -337,16 +337,16 @@ export class InMemoryFinances implements IFinanceRepository
 
   erasePerson(scope: FinanceScope, personId: string): Promise<void>
   {
-    const tenant = this.tenant(scope);
+    const agent = this.agent(scope);
     this.removeCashbooks(
-      tenant,
+      agent,
       (cashbook) => cashbook.ownerKind === "PERSON" && cashbook.ownerId === personId,
     );
-    tenant.transactions.forEach((transaction, index) =>
+    agent.transactions.forEach((transaction, index) =>
     {
       if (transaction.createdById === personId)
       {
-        tenant.transactions[index] = { ...transaction, createdById: null };
+        agent.transactions[index] = { ...transaction, createdById: null };
       }
     });
     return Promise.resolve();
@@ -355,36 +355,36 @@ export class InMemoryFinances implements IFinanceRepository
   eraseGroup(scope: FinanceScope, groupId: string): Promise<void>
   {
     this.removeCashbooks(
-      this.tenant(scope),
+      this.agent(scope),
       (cashbook) => cashbook.ownerKind === "GROUP" && cashbook.ownerId === groupId,
     );
     return Promise.resolve();
   }
 
-  private keysOf(tenant: Tenant, goes: (cashbook: Cashbook) => boolean): readonly string[]
+  private keysOf(agent: Agent, goes: (cashbook: Cashbook) => boolean): readonly string[]
   {
-    const ids = new Set(tenant.cashbooks.filter(goes).map(({ id }) => id));
+    const ids = new Set(agent.cashbooks.filter(goes).map(({ id }) => id));
     const transactionIds = new Set(
-      tenant.transactions.filter(({ cashbookId }) => ids.has(cashbookId)).map(({ id }) => id),
+      agent.transactions.filter(({ cashbookId }) => ids.has(cashbookId)).map(({ id }) => id),
     );
-    return tenant.receipts.filter(({ transactionId }) => transactionIds.has(transactionId)).map(
+    return agent.receipts.filter(({ transactionId }) => transactionIds.has(transactionId)).map(
       ({ storageKey }) => storageKey,
     );
   }
 
-  private removeCashbooks(tenant: Tenant, goes: (cashbook: Cashbook) => boolean): void
+  private removeCashbooks(agent: Agent, goes: (cashbook: Cashbook) => boolean): void
   {
-    const ids = new Set(tenant.cashbooks.filter(goes).map(({ id }) => id));
+    const ids = new Set(agent.cashbooks.filter(goes).map(({ id }) => id));
     const transactionIds = new Set(
-      tenant.transactions.filter(({ cashbookId }) => ids.has(cashbookId)).map(({ id }) => id),
+      agent.transactions.filter(({ cashbookId }) => ids.has(cashbookId)).map(({ id }) => id),
     );
     const keep = <Item>(items: Item[], stays: (item: Item) => boolean): void =>
     {
       items.splice(0, items.length, ...items.filter(stays));
     };
-    keep(tenant.receipts, ({ transactionId }) => !transactionIds.has(transactionId));
-    keep(tenant.transactions, ({ cashbookId }) => !ids.has(cashbookId));
-    keep(tenant.accounts, ({ cashbookId }) => !ids.has(cashbookId));
-    keep(tenant.cashbooks, ({ id }) => !ids.has(id));
+    keep(agent.receipts, ({ transactionId }) => !transactionIds.has(transactionId));
+    keep(agent.transactions, ({ cashbookId }) => !ids.has(cashbookId));
+    keep(agent.accounts, ({ cashbookId }) => !ids.has(cashbookId));
+    keep(agent.cashbooks, ({ id }) => !ids.has(id));
   }
 }
