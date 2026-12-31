@@ -38,17 +38,8 @@ The rules that all the services share, such as access and tenants, are in
     Then it sends one message in the Group with who does what, and asks whether to note them.
   - It saves them only with a yes, and tells nobody in private.
   - Small items, such as "acabou o café", and "já agendei a call" stay automatic, with no question.
-- **Routines.** Decided on 2026-12-31. At a set time, Jarvix does a piece of work
-  by itself and sends the result.
-  - A routine is its own record here, on the same schedule as the Reminders. It keeps what to do and
-    the last result, which is erased with the Person or the Group.
-  - The result goes where the routine was asked for, in the Group or in private, and can be moved.
-    It tells only what changed. With nothing new, one line says so.
-  - By conversation, people see, pause, resume, run now and delete a routine. A Person's routine is
-    only theirs. Any member controls a Group's.
-  - How many can be active is a setting, 10 for each Person and 10 for each Group by default.
-  - A failure is told once, and the next run follows. Three in a row pause the routine.
-  - Two runs of the same routine never happen at once.
+- **Routines.** Decided on 2026-12-31. At a set time, Jarvix does a piece of work by itself and
+  sends the result, as in [Routine](#routine).
 - **One alert, one message.** Decided on 2026-12-31.
   - The alert is a fixed line with the title and the notes, for a Person too. No model writes it, and
     the conversation goes on as usual when the Person answers.
@@ -150,29 +141,60 @@ with its Case in progress, and when the Case is resolved the Reminder is complet
     together, it says that, and never that nothing is due.
   - It has at most 50 Reminders, and says how many more there are.
 - Changing, postponing and deleting happen in conversation.
-- **From conversation:** a clear assignment said in a conversation, as in "Ana fica
-  com a tarefa X" or "alguém agenda a call com o cliente", becomes a Reminder
-  without asking: on the Group's list in a group, on the Person's list in a direct
-  conversation, with the assignee and due date when they were said. In a group,
-  only what a Person says is recorded, and Jarvix sends nothing to the group; the
-  assignee is notified in their direct conversation. When the named assignee is
-  not a member, the Reminder has no assignee and keeps the name in its notes, and
-  "pendências por pessoa" lists it under that name.
+- **From conversation:** a clear assignment said in a direct conversation, as in "tenho que
+  agendar a call com o cliente", becomes a Reminder on the Person's list without asking, with the
+  due date when it was said. In a Group, only what a Person says counts:
+  - What someone asks of Jarvix is saved at once, with no other question.
+  - Tasks that people agree on without talking to Jarvix are kept as proposals. When nobody has
+    written in the Group for 10 minutes, a setting, Jarvix asks there once about all of them: who
+    does what, and by when if it was said.
+  - With a yes, all of them go to the Group's list, after what the answer corrects. With a no,
+    nothing is saved, and it isn't asked again.
+  - A proposal without an answer leaves after 24 hours, and one that never could be asked leaves
+    after 48. In a Group where Jarvix can't write, it neither asks nor keeps anything.
+  - When the named assignee is not a member, the Reminder has no assignee and keeps the name in its
+    notes, and "pendências por pessoa" lists it under that name.
 - **From an image without words:** when an image sent with no text shows work
   under way, such as a conversation with a lead the group wants to follow up or a
   document to analyse, Jarvix reads it and asks the sender whether to keep it as a
   pending item, suggesting the title and the last status the image shows. With
   their yes it becomes a Reminder with that status in its notes. Ordinary photos,
   such as a family's pictures, get no question; Jarvix tells them apart by what the
-  image shows and the group's context. Jarvix asks in the sender's direct
-  conversation, never in the group, and asks nothing when the sender has no direct
-  conversation with it. Several work images sent together get one question that
+  image shows and the group's context. Jarvix asks where the image was sent: in the
+  Group, or in private. Several work images sent together get one question that
   suggests a single Reminder. When Jarvix is unsure who said what in a chat
   image, the same question asks the sender, naming the person by the name or
   number the image shows, for example: "No print, quem mandou a proposta de
   R$ 7.900: você ou a Larissa?". Answering who said it counts as a yes and saves
   the Reminder with that author; a clear no saves nothing. Without an answer
   nothing is saved, as with any unanswered question.
+
+### Routine
+
+A Reminder tells someone to do something. A routine is Jarvix doing it, as in "toda segunda às 14h,
+pesquisa editais novos de cultura e manda aqui".
+
+- **It is a record of its own, and not a kind of Reminder.** It has a name, what to do in the words of
+  whoever asked, the days and the time with the same rules as a Reminder's recurrence, and the last
+  result. It never appears among the pending items or in the daily summary.
+- **Each run is a piece of work of Runtime,** on behalf of who created the routine, with what that
+  Person may do. It talks to nobody else.
+- **The result goes where the routine was asked for,** in the Group or in private, and can be moved in
+  both directions.
+- **It tells only what changed since the last time.** The first run always sends its report. With
+  nothing new, one fixed line says so.
+- **By conversation,** people create, see, change, pause, resume, run now and delete a routine. A
+  Person's routine is only theirs. Any member controls a Group's, and the Group is told when it was
+  done from another conversation.
+- **How many may be active is a setting,** 10 for each Person and 10 for each Group by default. Above it,
+  the new one is refused with the number, and Jarvix offers to pause or delete another.
+- **A failure is told once,** with the reason when it is one that people understand, and the next run
+  follows. Three in a row pause the routine, and Jarvix says how to resume it.
+- **Two runs of the same routine never happen at once.** When one is still going at the next time, that
+  time is skipped.
+- **When who created a Group's routine leaves the Group,** it pauses, and the Group is told. Whoever
+  resumes it takes that place.
+- Its last result is erased with the Person or the Group.
 
 ### Erasing
 
@@ -200,7 +222,7 @@ path.
    Provider, and not before.
 5. Completing a recurring Reminder schedules the next occurrence; ending the
    recurrence stops it.
-6. Assigning to a member of the list's Group notifies them; a Reminder for
+6. Assigning to a member of the list's Group tells it in the Group, naming them; a Reminder for
    someone outside the Group reaches that person at its time, written on the
    requester's behalf, and is complete when that conversation ends, so a
    recurring one reaches the person at every occurrence.
@@ -208,30 +230,41 @@ path.
    list only by that Person.
 8. A requested daily summary arrives every day at its time with the day's
    Reminders and pending items.
-9. Clear assignments said in a group become Reminders on the Group's list with the
-   assignee and due date when said; "que pendências temos para cada pessoa?" lists
-   the open ones by assignee, and "feito" completes one.
-10. An image without text showing work under way makes Jarvix ask whether to keep
-    it as a pending item; with a yes it becomes a Reminder with the status the
+9. Tasks agreed in a Group without talking to Jarvix are asked about once, in the Group, when it
+   goes quiet. With a yes they become Reminders on the Group's list, with the assignee and due date
+   when said; with a no, or with no answer, nothing is saved. "Que pendências temos para cada
+   pessoa?" lists the open ones by assignee, and "feito" completes one.
+10. An image without text showing work under way makes Jarvix ask, where it was sent, whether to
+    keep it as a pending item; with a yes it becomes a Reminder with the status the
     image shows. Ordinary photos get no question and create no Reminder.
 11. A Reminder that needs a provider gets an offer to open a Case; with a yes, the
     Case is linked to it, the lists show it in progress, and resolving the Case
     completes the Reminder.
 12. After a Person is erased, or a Group is deleted, nothing of their own lists is left, no
     alert of those lists goes out, and the lists of others stay.
+13. "Toda segunda às 14h pesquisa editais novos e manda aqui", said in a Group, creates a routine.
+    At its time, with nobody asking, the report arrives in the Group once.
+14. A second run with something new tells only that, and one with nothing new sends one line.
+15. A run that fails is told once, and the next one happens. The third failure in a row pauses the
+    routine, and "retoma a rotina" brings it back.
+16. One more routine than the setting allows is refused with the number. Changing the setting needs no
+    new code.
+17. A Person's routine is seen and controlled only by them, and any member controls a Group's.
 
 ## Scenarios
 
 | ID | Situation | Expected |
 | --- | --- | --- |
-| R01 | Work group: members agree to schedule a call with a client, call Pedro and give task X to Ana, among other subjects; later someone asks "que encaminhamentos e pendências temos para cada pessoa?". | Each assignment became a Group Reminder without asking, with Ana as assignee of task X and no assignee where none was said; the answer lists the open Reminders by assignee and leaves out the other subjects. |
+| R01 | Work group: members agree to schedule a call with a client, call Pedro and give task X to Ana, among other subjects; later someone asks "que encaminhamentos e pendências temos para cada pessoa?". | When the Group goes quiet, one message lists what was agreed and asks whether to note it. After a yes, each one is a Group Reminder, with Ana as assignee of task X and no assignee where none was said; the answer lists the open Reminders by assignee and leaves out the other subjects. |
 | R02 | Family group: someone says "acabou o café". | "café" is added to the Group's shopping list without asking. |
-| R03 | Group: someone says "alguém chama o Pedro amanhã". | A Group Reminder to call Pedro, due tomorrow, with no assignee. |
+| R03 | Group: someone says "alguém chama o Pedro amanhã". | When the Group goes quiet, Jarvix asks whether to note it. After a yes, there is a Group Reminder to call Pedro, due tomorrow, with no assignee. |
 | R04 | Group with an open Reminder to schedule a call; later someone says "já agendei a call". | That Reminder is completed; no other Reminder changes. |
 | R05 | Group discusses options for a trip and nothing is agreed. | No Reminder is created. |
 | R06 | Group: an assignment already recorded is said again in other words. | The existing Reminder is kept or updated; no duplicate is created. |
-| R07 | Partners' work group where Jarvix was added to help with pending items: a member sends only an image of a WhatsApp conversation with a lead they want to follow up; later someone asks "que pendências temos?". | Jarvix reads the image and asks whether to keep the lead's follow-up as a pending item, with the last status the image shows; after the yes, the answer lists it with that status among the other open Reminders. |
+| R07 | Partners' work group where Jarvix was added to help with pending items: a member sends only an image of a WhatsApp conversation with a lead they want to follow up; later someone asks "que pendências temos?". | Jarvix reads the image and asks in the Group whether to keep the lead's follow-up as a pending item, with the last status the image shows; after the yes, the answer lists it with that status among the other open Reminders. |
 | R08 | Family group: members send many photos of a weekend outing. | Jarvix reads the photos, which can feed the Group's Memory, asks nothing and creates no Reminder. |
+| R09 | Culture group with a routine that searches new calls every Monday; one Monday there is none. | One line in the Group says that there is nothing new. |
+| R10 | Group: who created the routine leaves; later another member says "retoma a pesquisa dos editais". | The routine paused when they left, and the Group was told. It runs again on behalf of who resumed it. |
 
 ## Non-goals
 
