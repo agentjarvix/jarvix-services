@@ -6,6 +6,9 @@ import { ChromiumPageRenderer } from "../../src/infrastructure/browser/chromium-
 /** The pages of a made-up site, drawn by scripts the way the sites that need a browser are. */
 const hits: string[] = [];
 let site: Server;
+let inside: Server;
+let insidePort = 0;
+let insideHits = 0;
 let upgrades = 0;
 let origin = "";
 let renderer: ChromiumPageRenderer;
@@ -86,10 +89,35 @@ Promise.allSettled(["http://10.0.0.5/","http://169.254.169.254/latest/meta-data/
 </script></body></html>`,
     );
   }
-  else if (path === "/redirect")
+  else if (path === "/redirect" || path === "/redirect-twice" || path === "/redirect-localhost")
   {
-    response.writeHead(302, { location: "http://10.0.0.5/" });
+    const host = path === "/redirect-localhost" ? "localhost" : "127.0.0.1";
+    const location = path === "/redirect-twice" ? "/redirect" : `http://${host}:${String(insidePort)}/`;
+    response.writeHead(302, { location, "access-control-allow-origin": "*" });
     response.end();
+  }
+  else if (path === "/redirected-parts")
+  {
+    // The frame comes from another site, so another process of the browser draws it.
+    const other = `http://localhost:${String(request.socket.localPort)}/redirected-frame`;
+    page(
+      response,
+      `<html><body><p id="r">waiting</p><iframe src="/redirect"></iframe><iframe src="${other}"></iframe><script>
+new Worker("/worker.js");fetch("/redirect").then(function(r){return r.text()},function(){return "blocked"}).then(function(t){document.getElementById("r").textContent=t})
+</script></body></html>`,
+    );
+  }
+  else if (path === "/redirected-frame")
+  {
+    page(
+      response,
+      "<html><body><script>fetch('/redirect',{mode:'no-cors'}).catch(function(){})</script></body></html>",
+    );
+  }
+  else if (path === "/worker.js")
+  {
+    response.writeHead(200, { "content-type": "text/javascript" });
+    response.end("fetch('/redirect',{mode:'no-cors'}).catch(function(){})");
   }
   else if (path === "/chatty")
   {
@@ -119,13 +147,23 @@ Promise.allSettled(["http://10.0.0.5/","http://169.254.169.254/latest/meta-data/
 
 beforeAll(async () =>
 {
+  // An address of the inside that answers, so that one that is reached is never taken for one that is refused.
+  inside = createServer((_request, response) =>
+  {
+    insideHits += 1;
+    page(response, "<html><body>internal answer</body></html>", { "access-control-allow-origin": "*" });
+  });
+  await new Promise<void>((resolve) => inside.listen(0, "0.0.0.0", resolve));
+  const insideAddress = inside.address();
+  if (insideAddress === null || typeof insideAddress === "string") throw new Error("The inside has no port");
+  insidePort = insideAddress.port;
   site = createServer(route);
   site.on("upgrade", (_request, socket) =>
   {
     upgrades += 1;
     socket.destroy();
   });
-  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => site.listen(0, "0.0.0.0", resolve));
   const address = site.address();
   if (address === null || typeof address === "string") throw new Error("The site has no port");
   origin = `http://127.0.0.1:${String(address.port)}`;
@@ -137,7 +175,7 @@ beforeAll(async () =>
       try
       {
         const url = new URL(request);
-        if (url.origin === origin) return true;
+        if (url.origin === origin || url.host === `localhost:${new URL(origin).port}`) return true;
         return !/^(10\.|127\.|169\.254\.|192\.168\.|localhost)/u.test(url.hostname)
           && url.protocol !== "file:";
       }
@@ -152,6 +190,11 @@ beforeAll(async () =>
 afterAll(async () =>
 {
   await renderer.close();
+  await new Promise<void>((resolve) =>
+  {
+    inside.close(() => resolve());
+    inside.closeAllConnections();
+  });
   await new Promise<void>((resolve) =>
   {
     site.close(() => resolve());
@@ -223,14 +266,32 @@ describe("The Chromium engine", () =>
       });
   });
 
-  it("does not let the page reach an internal address, by script or by redirect", async () =>
+  it("does not let the page reach an internal address by script", async () =>
   {
     const result = await renderer.render(`${origin}/internal`, limits, never);
     expect(result.html).toContain("blocked,blocked,blocked,blocked");
     expect(result.html).not.toContain("reached");
-    await expect(renderer.render(`${origin}/redirect`, limits, never)).rejects.toMatchObject({
-      code: "NOT_PUBLIC",
-    });
+  });
+
+  it("refuses a redirect to an internal address that answers, at any hop, and never reaches it", async () =>
+  {
+    for (const path of ["/redirect", "/redirect-twice", "/redirect-localhost"])
+    {
+      await expect(renderer.render(`${origin}${path}`, limits, never)).rejects.toMatchObject({
+        code: "NOT_PUBLIC",
+      });
+    }
+    expect(insideHits).toBe(0);
+  });
+
+  it("reaches no internal address when a script, a worker or a frame of the page is redirected", async () =>
+  {
+    hits.length = 0;
+    const result = await renderer.render(`${origin}/redirected-parts`, limits, never);
+    expect(result.html).toContain("blocked");
+    // The script, the frame, the worker and the frame of another site were each redirected.
+    expect(hits.filter((path) => path === "/redirect")).toHaveLength(4);
+    expect(insideHits).toBe(0);
   });
 
   it("holds a place no longer than the time of its lane, even when the page keeps the network busy", async () =>

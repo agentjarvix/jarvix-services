@@ -6,6 +6,7 @@ import {
   type RenderedPage,
 } from "../../domain/page-renderer.ts";
 import { isAllowedRequest, isOpenableAddress } from "../../domain/services/request-address.ts";
+import { guardRequests } from "./request-guard.ts";
 
 /** What the text of a page does not need, and so is never loaded: it saves time, memory and the site's traffic. */
 const unneededResources: ReadonlySet<string> = new Set(["image", "font", "media"]);
@@ -64,8 +65,17 @@ export class ChromiumPageRenderer implements IPageRenderer
           "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         ],
       })
-      .then((browser) =>
+      .then(async (browser) =>
       {
+        try
+        {
+          await guardRequests(browser, (address) => this.allowRequest(address));
+        }
+        catch (error)
+        {
+          await browser.close().catch(() => undefined);
+          throw error;
+        }
         // A browser that died is launched again by the next page.
         browser.on("disconnected", () =>
         {
@@ -79,6 +89,11 @@ export class ChromiumPageRenderer implements IPageRenderer
         throw error;
       });
     return this.browser;
+  }
+
+  private allowRequest(address: string): boolean
+  {
+    return (this.options.allowRequest ?? isAllowedRequest)(address);
   }
 
   private allowStart(address: string): boolean
@@ -96,7 +111,6 @@ export class ChromiumPageRenderer implements IPageRenderer
     {
       throw new PageRefusedError("NOT_PUBLIC", "The address is not a public web address");
     }
-    const allowRequest = this.options.allowRequest ?? isAllowedRequest;
     const browser = await this.launched();
     const context = await browser.newContext({
       acceptDownloads: false,
@@ -115,20 +129,15 @@ export class ChromiumPageRenderer implements IPageRenderer
       await context.route("**/*", (route: Route) =>
       {
         const request = route.request();
-        if (!allowRequest(request.url()))
-        {
-          // A page of the site that goes to an internal address, by redirect or by script, is told apart from a failure.
-          if (request.isNavigationRequest()) navigation.blocked = true;
-          return route.abort();
-        }
-        return unneededResources.has(request.resourceType()) ? route.abort() : route.continue();
+        const isNeeded = this.allowRequest(request.url()) && !unneededResources.has(request.resourceType());
+        return isNeeded ? route.continue() : route.abort();
       });
       const page = await context.newPage();
       page.on("popup", (popup) => void popup.close().catch(() => undefined));
       page.on("requestfailed", (failed) =>
       {
-        // A redirect of the site to an address that is not public fails here, whether or not the route saw it.
-        if (failed.isNavigationRequest() && !allowRequest(failed.url())) navigation.blocked = true;
+        // A page of the site that goes to an internal address, by redirect or by script, is told apart from a failure.
+        if (failed.isNavigationRequest() && !this.allowRequest(failed.url())) navigation.blocked = true;
       });
       page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
       page.on("download", (download) => void download.cancel().catch(() => undefined));
@@ -137,6 +146,10 @@ export class ChromiumPageRenderer implements IPageRenderer
         timeout: Math.max(1, deadline - Date.now()),
       });
       if (response === null) throw new PageRefusedError("CANNOT_OPEN", "The site gave no page");
+      if (!this.allowRequest(response.url()))
+      {
+        throw new PageRefusedError("NOT_PUBLIC", "The page leads to an address that is not public");
+      }
       const contentType = response.headers()["content-type"] ?? "";
       if (!isHtml(contentType))
       {

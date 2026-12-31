@@ -22,6 +22,7 @@ import {
 } from "../../domain/browser-session.ts";
 import { isAllowedRequest, isOpenableAddress } from "../../domain/services/request-address.ts";
 import { snapshotPage } from "./page-snapshot.ts";
+import { guardRequests } from "./request-guard.ts";
 
 /** What the engine is told when it starts. */
 export interface ChromiumSessionOptions
@@ -89,6 +90,8 @@ class ChromiumBrowserSession implements IBrowserSession
   private readonly hosts = new Set<string>();
   private collecting = true;
   private leftTheSite = false;
+  /** The page itself tried to go to an address that is not public, by redirect or by script. */
+  private wentInside = false;
   private lastRef = 0;
 
   public constructor(private readonly options: ChromiumSessionOptions)
@@ -135,12 +138,25 @@ class ChromiumBrowserSession implements IBrowserSession
       throw new SessionFailure("SITE_ERROR", "The session is closed");
     }
     this.context = context;
+    const browser = context.browser();
+    if (browser === null) throw new SessionFailure("SITE_ERROR", "The browser could not be guarded");
+    await guardRequests(browser, (address) => this.allowRequest(address));
     await context.routeWebSocket(/.*/u, (socket) => void socket.close());
     await context.route("**/*", (route: Route) => this.route(route));
     const page = await context.newPage();
     page.on("popup", (popup) => void popup.close().catch(() => undefined));
     page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
     page.on("download", (download) => void download.cancel().catch(() => undefined));
+    page.on("requestfailed", (request) =>
+    {
+      if (
+        request.isNavigationRequest() && !this.allowRequest(request.url())
+        && request.frame() === page.mainFrame()
+      )
+      {
+        this.wentInside = true;
+      }
+    });
     this.page = page;
     return page;
   }
@@ -216,6 +232,12 @@ class ChromiumBrowserSession implements IBrowserSession
     catch (error)
     {
       if (error instanceof SessionFailure) throw error;
+      if (this.wentInside)
+      {
+        throw new SessionFailure("OFF_SITE", "The site leads to an address that is not public", {
+          cause: error,
+        });
+      }
       throw new SessionFailure("SITE_ERROR", "The site could not be reached", { cause: error });
     }
   }

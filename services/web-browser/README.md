@@ -24,8 +24,8 @@ carries a browser. It keeps nothing: no page, no address, no data of a customer,
 
 It opens any address that a customer types. The service refuses what is not an `http` or `https` address on port 80 or
 443, an address with a sign-in, and a host that is a private IP or an internal name, and every request the page makes
-goes through the same rule, redirects included. This is only the first line: what holds when a name points inside is a
-rule of the network on the pods of this service, which refuses the internal ranges, the public address of the server and
+goes through the same rule, before anything connects: each hop of a redirect, and what a script, a worker or a frame asks
+for. This is only the first line: what holds when a name points inside is a rule of the network on the pods of this service, which refuses the internal ranges, the public address of the server and
 IPv6 (see the manifests). It has no secret, no database and no access to Kubernetes, and it writes only to `/tmp` and
 `/dev/shm`.
 

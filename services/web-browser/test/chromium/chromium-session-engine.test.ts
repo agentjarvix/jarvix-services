@@ -14,6 +14,9 @@ import { ChromiumSessionEngine } from "../../src/infrastructure/browser/chromium
 /** A made-up system on this machine, reachable under three names, each of them a different host to the engine. */
 const posts: string[] = [];
 let site: Server;
+let inside: Server;
+let insidePort = 0;
+let insideHits = 0;
 let port = 0;
 let folder = "";
 let engine: ChromiumSessionEngine;
@@ -147,6 +150,14 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
       );
     }
   }
+  else if (path === "/inside") redirect(response, `http://127.0.0.1:${String(insidePort)}/`);
+  else if (path === "/asks-inside")
+  {
+    html(
+      response,
+      `${loginForm()}<script>fetch("/inside").then((r) => r.text(), () => "blocked").then((t) => { document.title = t; });</script>`,
+    );
+  }
   else if (path === "/plain") html(response, "<p>Nothing to sign in to</p>");
   else
   {
@@ -157,6 +168,16 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
 
 beforeAll(async () =>
 {
+  // An address of the inside that answers, so that one that is reached is never taken for one that is refused.
+  inside = createServer((_request, response) =>
+  {
+    insideHits += 1;
+    html(response, "internal answer", { "access-control-allow-origin": "*" });
+  });
+  await new Promise<void>((resolve) => inside.listen(0, "0.0.0.0", resolve));
+  const insideAddress = inside.address();
+  if (insideAddress === null || typeof insideAddress === "string") throw new Error("The inside has no port");
+  insidePort = insideAddress.port;
   site = createServer((request, response) => void route(request, response).catch(() => response.end()));
   await new Promise<void>((resolve) => site.listen(0, "0.0.0.0", resolve));
   const address = site.address();
@@ -173,7 +194,8 @@ beforeAll(async () =>
     {
       try
       {
-        return ["127.0.0.1", "localhost", "127.0.0.2"].includes(new URL(address).hostname);
+        const { hostname, port: asked } = new URL(address);
+        return ["127.0.0.1", "localhost", "127.0.0.2"].includes(hostname) && asked !== String(insidePort);
       }
       catch
       {
@@ -185,6 +207,11 @@ beforeAll(async () =>
 
 afterAll(async () =>
 {
+  await new Promise<void>((resolve) =>
+  {
+    inside.close(() => resolve());
+    inside.closeAllConnections();
+  });
   await new Promise<void>((resolve) =>
   {
     site.close(() => resolve());
@@ -248,6 +275,16 @@ function refOf(page: string, kind: string, label: string): number
 
 describe("The sign-in", () =>
 {
+  it("never reaches an internal address that the site redirects to, for the page or a script", async () =>
+  {
+    posts.length = 0;
+    expect(await failureOf("/inside")).toMatchObject({ code: "OFF_SITE" });
+    const { session } = await opened("/asks-inside");
+    await session.close();
+    expect(posts).toContain("/login");
+    expect(insideHits).toBe(0);
+  });
+
   it("signs in with the name and the password and gives the first page as text with refs, a password box with no value", async () =>
   {
     const login = await engine.start();
