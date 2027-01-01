@@ -642,14 +642,18 @@ it("keeps a site of the platform with its pages and corrections when its only ag
   expect((await seenBy(tenant, "agent-two", siteId, "clínica abre")).passages).toBeGreaterThan(0);
   expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 0 });
 
-  // Once the Runtime removes the site, it stops answering, and what it said stays until the tenant is erased.
+  // A person removing the site on the screen only stops it answering: what it said stays until the tenant is erased.
   expect(await manage(tenant, "remove_source", { sourceId: siteId }, DoneSchema)).toEqual({ done: true });
   expect((await agentsOfSources(tenant)).has(siteId)).toBe(false);
   expect((await rowsOf(tenant)).documents).toBe(before.documents);
-  expect(await manage(tenant, "erase_tenant", {}, ErasedSchema)).toMatchObject({
-    erased: expect.any(Number),
-  });
+  // The erasure of an agent erases the site for good, with its pages and the correction that answered for it.
+  expect(await manage(tenant, "erase_source", { sourceId: siteId }, DoneSchema)).toEqual({ done: true });
   expect(await rowsOf(tenant)).toEqual({ sources: "0", documents: "0", passages: "0", nulls: "0" });
+  // Asking again, or for a source that was never there, changes nothing.
+  expect(await manage(tenant, "erase_source", { sourceId: siteId }, DoneSchema)).toEqual({ done: true });
+  expect(await manage(tenant, "erase_source", { sourceId: randomUUID() }, DoneSchema)).toEqual({
+    done: true,
+  });
 });
 
 it("takes the erased agent off the exceptions of a source, which stays for everybody else", async () =>

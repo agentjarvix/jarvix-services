@@ -401,6 +401,7 @@ export function registerKnowledgeManagementTools(
   server: McpServer,
   scope: KnowledgeScope,
   { knowledge, log, uploadHost }: KnowledgeManagementDependencies,
+  erasedAgentId?: string,
 ): void
 {
   server.registerTool("add_source", {
@@ -676,8 +677,20 @@ export function registerKnowledgeManagementTools(
   }, () =>
     sized(log, "erase_agent", async () =>
     {
-      if (scope.agentId === undefined) throw new Error("The call must name the agent to erase");
-      return { erased: await knowledge.eraseAgent(scope, scope.agentId) };
+      if (erasedAgentId === undefined) throw new Error("The call must name the agent to erase");
+      return { erased: await knowledge.eraseAgent(scope, erasedAgentId) };
+    }));
+
+  server.registerTool("erase_source", {
+    description:
+      "Erase a source for good: its versions, originals, passages and addresses, and the notes that correct it. It is for the erasure of an agent, when no agent is left for a site that the platform kept; a person who removes a source uses remove_source, which keeps what it said until the tenant is erased. Asking again, or for a source that is not there, answers done.",
+    inputSchema: SourceIdInputSchema,
+    outputSchema: DoneOutputSchema,
+  }, (input) =>
+    sized(log, "erase_source", async () =>
+    {
+      await knowledge.eraseSource(scope, input.sourceId);
+      return { done: true };
     }));
 
   server.registerTool("erase_tenant", {

@@ -79,7 +79,8 @@ export function createKnowledgeMcpServer(
   // is not there for it. The platform's own path acts for the whole tenant and sees every source.
   if (surface === "PLATFORM")
   {
-    registerKnowledgeManagementTools(server, owner, dependencies);
+    // The call of an agent's erasure names the agent in its header; no other tool of this path acts for an agent.
+    registerKnowledgeManagementTools(server, owner, dependencies, caller.agentId);
     // A study of the tenant reads every source, so it reads the documents through this path as well.
     registerDocumentReadingTools(server, owner, dependencies);
   }

@@ -440,7 +440,7 @@ it("erases a person: their questions go, their notes keep answering with no auth
   expect(await manage(tenant, "erase_person", { personId: "person-a" }, ErasedSchema)).toEqual({ erased: 0 });
 });
 
-it("never erases the customer's knowledge for one agent: no tool erases an agent, and a call that names no customer is refused", async () =>
+it("offers the erasure of an agent and of a source, and refuses a call that names no customer", async () =>
 {
   // The first agent of a migrated tenant has the id of the tenant itself.
   const customer = `tenant-${randomUUID()}`;
@@ -453,7 +453,9 @@ it("never erases the customer's knowledge for one agent: no tool erases an agent
   const platform = await connect(customer, "/mcp/platform");
   try
   {
-    expect((await platform.listTools()).tools.map((tool) => tool.name)).not.toContain("erase_agent");
+    const names = (await platform.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("erase_agent");
+    expect(names).toContain("erase_source");
   }
   finally
   {
