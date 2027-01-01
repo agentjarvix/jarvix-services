@@ -1,23 +1,13 @@
 import { expect, it } from "vitest";
-import { publicAddress, readableHtml } from "../src/infrastructure/web/public-page-reader.ts";
+import { readableHtml, readPublicPage } from "../src/infrastructure/web/public-page-reader.ts";
+import { nonPublicAddresses } from "./non-public-addresses.ts";
 
-it.each([
-  "127.0.0.1",
-  "10.1.2.3",
-  "169.254.169.254",
-  "192.168.1.1",
-  "::1",
-  "::ffff:127.0.0.1",
-  "fc00::1",
-  "2001:db8::1",
-])("rejects non-public %s", (address) =>
+it.each(nonPublicAddresses)("does not read a page at %s", async (address) =>
 {
-  expect(publicAddress(address)).toBe(false);
-});
-
-it.each(["8.8.8.8", "2606:4700:4700::1111"])("accepts public %s", (address) =>
-{
-  expect(publicAddress(address)).toBe(true);
+  const url = `http://${address.includes(":") ? `[${address}]` : address}/`;
+  await expect(readPublicPage(url, { timeoutMs: 1000, maxBytes: 1024, maxRedirects: 0 })).resolves.toEqual(
+    { text: null, failure: "BLOCKED" },
+  );
 });
 
 it("extracts readable text without script, style, or hidden executable content", () =>
@@ -31,7 +21,6 @@ it("extracts readable text without script, style, or hidden executable content",
 
 it("gives no text when an address is blocked", async () =>
 {
-  const { readPublicPage } = await import("../src/infrastructure/web/public-page-reader.ts");
   const address = "http://127.0.0.1/private";
   await expect(readPublicPage(address, { timeoutMs: 1000, maxBytes: 1024, maxRedirects: 3 })).resolves
     .toEqual(
@@ -41,7 +30,6 @@ it("gives no text when an address is blocked", async () =>
 
 it("rejects URLs containing credentials before connecting", async () =>
 {
-  const { readPublicPage } = await import("../src/infrastructure/web/public-page-reader.ts");
   const address = "https://user:secret@example.org/";
   await expect(readPublicPage(address, { timeoutMs: 1000, maxBytes: 1024, maxRedirects: 3 })).resolves
     .toEqual(

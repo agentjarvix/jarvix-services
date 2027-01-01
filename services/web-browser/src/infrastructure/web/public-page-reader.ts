@@ -1,23 +1,15 @@
-import ipaddr from "ipaddr.js";
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
+import { isIP } from "node:net";
 import type { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { type DefaultTreeAdapterMap, parse } from "parse5";
 import type { PageFailure, PageReadResult, ReadLimits } from "../../domain/page-reading.ts";
+import { isPublicAddress } from "../../domain/services/public-address.ts";
 
 /** Who is reading: the agent of Jarvix and the page that explains it. It runs no browser, so it names none. */
 const readerName = "JarvixAgent/1.0 (+https://agentjarvix.com/agent)";
-
-export function publicAddress(address: string): boolean
-{
-  if (!ipaddr.isValid(address)) return false;
-  const ip = ipaddr.process(address);
-  if (ip.range() !== "unicast") return false;
-  if (ip.kind() === "ipv6") return ip.match(ipaddr.parseCIDR("2000::/3"));
-  return true;
-}
 
 export function readableHtml(html: string): string
 {
@@ -52,11 +44,11 @@ async function requestPage(url: URL, signal: AbortSignal): Promise<http.Incoming
     throw new PageError("BLOCKED");
   }
   const hostname = url.hostname.replace(/^\[|\]$/gu, "");
-  const addresses = ipaddr.isValid(hostname)
+  const addresses = isIP(hostname) !== 0
     ? [{ address: hostname }]
     : await lookup(hostname, { all: true });
   if (signal.aborted) throw new PageError("TIMEOUT");
-  if (addresses.length === 0 || addresses.some(({ address }) => !publicAddress(address)))
+  if (addresses.length === 0 || addresses.some(({ address }) => !isPublicAddress(address)))
   {
     throw new PageError("BLOCKED");
   }
