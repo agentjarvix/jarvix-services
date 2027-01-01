@@ -27,7 +27,7 @@ export async function browserName(browser: Browser): Promise<string>
  */
 export function listedNames(header: string, value: string): string
 {
-  return /^sec-ch-ua/iu.test(header)
+  return /^sec-ch-ua/iu.test(header) && value.includes("HeadlessChrome")
     ? value.split(/,\s*(?=")/u).filter((name) => !name.startsWith("\"HeadlessChrome\"")).join(", ")
     : value;
 }

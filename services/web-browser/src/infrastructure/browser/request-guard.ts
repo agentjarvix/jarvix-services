@@ -1,6 +1,32 @@
 import type { Browser } from "playwright-core";
 import { listedNames } from "./browser-name.ts";
 
+/** One header of a request. */
+interface Header
+{
+  readonly name: string;
+  readonly value: string;
+}
+
+/** What is told to the browser of the headers of a request: nothing when it may go as it is. */
+interface CorrectedHeaders
+{
+  readonly headers?: Header[];
+}
+
+/**
+ * The headers to send in place of the browser's own, only when a name in them was corrected: what is given here replaces
+ * the whole list, so any other request goes out exactly as the browser made it.
+ */
+function correctedHeaders(headers: Readonly<Record<string, string>>): CorrectedHeaders
+{
+  const corrected = Object.entries(headers).map(([name, value]) => ({
+    name,
+    value: listedNames(name, value),
+  }));
+  return corrected.some(({ name, value }) => value !== headers[name]) ? { headers: corrected } : {};
+}
+
 /**
  * Refuses, before anything connects, every request of the browser to an address that is not allowed. It stands in the
  * browser itself, so it sees each hop of a redirect, which the routes of Playwright do not (they see only the first
@@ -14,13 +40,7 @@ export async function guardRequests(browser: Browser, isAllowed: (address: strin
   session.on("Fetch.requestPaused", ({ request, requestId }) =>
   {
     const answered = isAllowed(request.url)
-      ? session.send("Fetch.continueRequest", {
-        requestId,
-        headers: Object.entries(request.headers).map(([name, value]) => ({
-          name,
-          value: listedNames(name, value),
-        })),
-      })
+      ? session.send("Fetch.continueRequest", { requestId, ...correctedHeaders(request.headers) })
       : session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
     // The page that asked may be gone already.
     answered.catch(() => undefined);
