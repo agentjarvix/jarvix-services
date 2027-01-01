@@ -35,10 +35,18 @@ function route(request: IncomingMessage, response: ServerResponse): void
 <script>setTimeout(function(){document.getElementById("app").innerHTML='<h1>Opening hours</h1><a href="/b">Office B</a><p>We open from Tuesday to Sunday.</p><img src="/logo.png">'},200)</script></body></html>`,
     );
   }
-  else if (path === "/who" || path === "/who-in-a-worker")
+  else if (["/who", "/who-in-a-worker", "/who-in-a-frame"].includes(path))
   {
     told.push(request.headers);
-    page(response, "<html><body><script>new Worker('/who.js')</script></body></html>");
+    // The frame comes from another site, so another process of the browser draws it.
+    const frame = `http://localhost:${String(request.socket.localPort)}/who-in-a-frame`;
+    page(
+      response,
+      path === "/who"
+        ? `<html><body><script>new Worker("/who.js")</script><iframe src="${frame}"></iframe></body></html>`
+        : "ok",
+      { "accept-ch": "Sec-CH-UA-Full-Version-List" },
+    );
   }
   else if (path === "/who.js")
   {
@@ -231,10 +239,12 @@ describe("The Chromium engine", () =>
     expect(hits).not.toContain("/logo.png");
   });
 
-  it("says which Chrome is running and that it is the agent of Jarvix, also in a worker, and never that it has no window", async () =>
+  it("says which Chrome is running and that it is the agent of Jarvix, also in a worker and in a frame, and never that it has no window", async () =>
   {
     await renderer.render(`${origin}/who`, limits, never);
-    expect(told).toHaveLength(2);
+    // Opened again, now that the site asked for the whole versions too.
+    await renderer.render(`${origin}/who`, limits, never);
+    expect(told.length).toBeGreaterThanOrEqual(6);
     for (const headers of told)
     {
       expect(headers["user-agent"]).toMatch(
@@ -243,7 +253,7 @@ describe("The Chromium engine", () =>
       expect(JSON.stringify(headers)).not.toMatch(/headless/iu);
     }
     const version = /Chrome\/(\d+)/u.exec(told[0]?.["user-agent"] ?? "")?.[1];
-    expect(told[0]?.["sec-ch-ua"]).toContain(`v="${version ?? "none"}"`);
+    expect(told[0]?.["sec-ch-ua"]).toContain(`"Chromium";v="${version ?? "none"}"`);
     expect(told[0]?.["sec-ch-ua-platform"]).toBe("\"Linux\"");
     expect(told[0]?.["accept-language"]).toMatch(/^pt-BR/u);
   });

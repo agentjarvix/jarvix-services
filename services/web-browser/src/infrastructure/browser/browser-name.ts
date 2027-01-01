@@ -21,6 +21,17 @@ export async function browserName(browser: Browser): Promise<string>
   }
 }
 
+/**
+ * The names a browser lists in its `sec-ch-ua` headers, without `HeadlessChrome`, so that they agree with the name above:
+ * what is left is Chromium and its version, which is what runs. Any other header is given back as it is.
+ */
+export function listedNames(header: string, value: string): string
+{
+  return /^sec-ch-ua/iu.test(header)
+    ? value.split(/,\s*(?=")/u).filter((name) => !name.startsWith("\"HeadlessChrome\"")).join(", ")
+    : value;
+}
+
 let installed: Promise<string> | null = null;
 
 /**
