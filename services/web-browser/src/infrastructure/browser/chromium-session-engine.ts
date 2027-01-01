@@ -28,6 +28,7 @@ import {
 import { isSameForm } from "../../domain/services/form-descriptor.ts";
 import { isAllowedRequest, isOpenableAddress } from "../../domain/services/request-address.ts";
 import { siteOf } from "../../domain/services/site-domain.ts";
+import { installedBrowserName } from "./browser-name.ts";
 import { readForm } from "./form-reader.ts";
 import { pageMarkup } from "./page-markup.ts";
 import { type PageSnapshot, snapshotPage } from "./page-snapshot.ts";
@@ -175,9 +176,11 @@ class ChromiumBrowserSession implements IBrowserSession
 
   private async launch(): Promise<Page>
   {
+    const userAgent = await installedBrowserName(this.options.sandbox);
     const folder = await mkdtemp(join(this.options.folder ?? tmpdir(), "wb-session-"));
     this.folder = folder;
     const context = await chromium.launchPersistentContext(folder, {
+      userAgent,
       chromiumSandbox: this.options.sandbox,
       acceptDownloads: false,
       serviceWorkers: "block",

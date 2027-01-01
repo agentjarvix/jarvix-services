@@ -14,6 +14,9 @@ let origin = "";
 let renderer: ChromiumPageRenderer;
 const sandbox = process.env["WEB_BROWSER_SANDBOX"] !== "off";
 
+/** What the made-up site was told of who reads it, by the page and by its worker. */
+const told: IncomingMessage["headers"][] = [];
+
 function page(response: ServerResponse, body: string, headers: Record<string, string> = {}): void
 {
   response.writeHead(200, { "content-type": "text/html; charset=utf-8", ...headers });
@@ -31,6 +34,16 @@ function route(request: IncomingMessage, response: ServerResponse): void
       `<html><head><title>City hall</title><style>.x{color:red}</style></head><body><div id="app"></div><noscript>Turn on JavaScript</noscript>
 <script>setTimeout(function(){document.getElementById("app").innerHTML='<h1>Opening hours</h1><a href="/b">Office B</a><p>We open from Tuesday to Sunday.</p><img src="/logo.png">'},200)</script></body></html>`,
     );
+  }
+  else if (path === "/who" || path === "/who-in-a-worker")
+  {
+    told.push(request.headers);
+    page(response, "<html><body><script>new Worker('/who.js')</script></body></html>");
+  }
+  else if (path === "/who.js")
+  {
+    response.writeHead(200, { "content-type": "text/javascript" });
+    response.end("fetch('/who-in-a-worker')");
   }
   else if (path === "/plain") page(response, "<html><body><p>Plain text</p></body></html>");
   else if (path === "/cookie-set")
@@ -216,6 +229,23 @@ describe("The Chromium engine", () =>
     expect(result.html).toContain("href=\"/b\"");
     expect(result.html).not.toMatch(/<script|<style|<noscript/u);
     expect(hits).not.toContain("/logo.png");
+  });
+
+  it("says which Chrome is running and that it is the agent of Jarvix, also in a worker, and never that it has no window", async () =>
+  {
+    await renderer.render(`${origin}/who`, limits, never);
+    expect(told).toHaveLength(2);
+    for (const headers of told)
+    {
+      expect(headers["user-agent"]).toMatch(
+        /^Mozilla\/5\.0 \(X11; Linux [^)]+\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.\S+ Safari\/537\.36 \(compatible; JarvixAgent\/1\.0; \+https:\/\/agentjarvix\.com\/agent\)$/u,
+      );
+      expect(JSON.stringify(headers)).not.toMatch(/headless/iu);
+    }
+    const version = /Chrome\/(\d+)/u.exec(told[0]?.["user-agent"] ?? "")?.[1];
+    expect(told[0]?.["sec-ch-ua"]).toContain(`v="${version ?? "none"}"`);
+    expect(told[0]?.["sec-ch-ua-platform"]).toBe("\"Linux\"");
+    expect(told[0]?.["accept-language"]).toMatch(/^pt-BR/u);
   });
 
   it("gives a page that already has its text, and the status of the site when it is an error", async () =>

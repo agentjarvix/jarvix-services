@@ -100,6 +100,7 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
       );
     }
   }
+  else if (path === "/who") html(response, `<p>agent:${request.headers["user-agent"] ?? ""}</p>`);
   else if (path === "/me") html(response, `<p>cookie:${cookie}</p>`);
   else if (path === "/form" && request.method === "GET")
   {
@@ -707,6 +708,16 @@ describe("A site with no sign-in", () =>
     {
       await session.close();
     }
+  });
+
+  it("is told which Chrome is running and that it is the agent of Jarvix", async () =>
+  {
+    const { session, page } = await visited("/who");
+    await session.close();
+    expect(page).toMatch(
+      /agent:Mozilla\/5\.0 .* Chrome\/\d+\.\S+ Safari\/537\.36 \(compatible; JarvixAgent\/1\.0; \+https:\/\/agentjarvix\.com\/agent\)/u,
+    );
+    expect(page).not.toMatch(/headless/iu);
   });
 
   it("goes to an address of the site and never out of it, also when the site itself leads out", async () =>

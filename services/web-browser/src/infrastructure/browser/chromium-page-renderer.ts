@@ -6,6 +6,7 @@ import {
   type RenderedPage,
 } from "../../domain/page-renderer.ts";
 import { isAllowedRequest, isOpenableAddress } from "../../domain/services/request-address.ts";
+import { browserName } from "./browser-name.ts";
 import { guardRequests } from "./request-guard.ts";
 
 /** What the text of a page does not need, and so is never loaded: it saves time, memory and the site's traffic. */
@@ -112,7 +113,9 @@ export class ChromiumPageRenderer implements IPageRenderer
       throw new PageRefusedError("NOT_PUBLIC", "The address is not a public web address");
     }
     const browser = await this.launched();
+    const userAgent = await browserName(browser);
     const context = await browser.newContext({
+      userAgent,
       acceptDownloads: false,
       serviceWorkers: "block",
       permissions: [],
