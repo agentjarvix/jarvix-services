@@ -50,12 +50,11 @@ afterAll(async () =>
 
 async function reset(): Promise<void>
 {
-  // TRUNCATE, because the owner is bound by the forced row-level security and a DELETE would remove nothing.
   await owner.query("TRUNCATE live_search_use");
   await owner.query("DELETE FROM tavily_quota");
 }
 
-/** What the runtime role reads of one customer's count: the only way to see it, since the owner is bound too. */
+/** What the runtime role reads of one customer's count. */
 async function countOf(platformId: string, tenantId: string): Promise<number>
 {
   const client = await pool.connect();
@@ -206,7 +205,7 @@ it("lets the runtime see only its own customer's count, and raise it by no other
   }
 });
 
-it("is left alone by the erasure of a customer: the count names no person", async () =>
+it("goes with the erasure of a customer, while the month's total stays", async () =>
 {
   await reset();
   await admitMany("shop", "customer-a", 2);
@@ -224,5 +223,6 @@ it("is left alone by the erasure of a customer: the count names no person", asyn
   {
     client.release();
   }
-  expect(await countOf("shop", "customer-a")).toBe(2);
+  expect(await countOf("shop", "customer-a")).toBe(0);
+  expect(await pools()).toEqual({ shared_reservations: 2, reserved_reservations: 0 });
 });

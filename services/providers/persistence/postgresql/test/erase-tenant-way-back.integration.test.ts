@@ -23,6 +23,7 @@ interface CountRow
 const look = fileOf("way-back/V16/0-look.sql");
 const back = fileOf("way-back/V16/1-functions.sql");
 const backFromV17 = fileOf("way-back/V17/1-share.sql");
+const backFromV18 = fileOf("way-back/V18/1-function.sql");
 const forward = fileOf("migrations/V16__erase_tenant.sql").replaceAll(
   "${flyway:defaultSchema}",
   "services_providers",
@@ -61,9 +62,10 @@ async function grantsOn(grantee: string): Promise<number>
 it("goes back from V16 by dropping its function and its version, refuses while a later one is in the history, and comes forward again", async () =>
 {
   expect(await looked()).toEqual({ functions_to_drop: "1", migrations_to_forget: "1" });
-  // V17 is in the history, so it goes back first: V16 refuses while it is there.
+  // V17 and V18 are in the history, so they go back first: V16 refuses while they are there.
   await expect(owner.query(back)).rejects.toThrow(/A migration came after V16/u);
   await owner.query("ROLLBACK");
+  await owner.query(backFromV18);
   await owner.query(backFromV17);
   // A later version in the history stops it: Flyway does not run V16 again below it.
   await owner.query(
@@ -78,6 +80,9 @@ it("goes back from V16 by dropping its function and its version, refuses while a
   expect(await looked()).toEqual({ functions_to_drop: "0", migrations_to_forget: "0" });
   await owner.query(back);
   expect(await looked()).toEqual({ functions_to_drop: "0", migrations_to_forget: "0" });
+  // V18's way back, run again after the others, brings nothing back.
+  await owner.query(backFromV18);
+  expect((await looked())?.functions_to_drop).toBe("0");
   // The migration written again, as Flyway would run it, gives the function back, for the runtime role alone.
   await owner.query(forward);
   expect((await looked())?.functions_to_drop).toBe("1");
