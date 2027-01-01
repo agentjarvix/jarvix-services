@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAllowedRequest, isOpenableAddress } from "../src/domain/services/request-address.ts";
+import { nonPublicAddresses } from "./non-public-addresses.ts";
 
 describe("The address of a page", () =>
 {
@@ -49,6 +50,12 @@ describe("The address of a page", () =>
 
 describe("The requests a page makes while it draws itself", () =>
 {
+  it.each(nonPublicAddresses)("opens no page at %s and lets no request reach it", (address) =>
+  {
+    const url = `http://${address.includes(":") ? `[${address}]` : address}/`;
+    expect([isOpenableAddress(url), isAllowedRequest(url)]).toEqual([false, false]);
+  });
+
   it("lets out web addresses of the open internet and inline data, and nothing else", () =>
   {
     expect(isAllowedRequest("https://cdn.example.test/app.js")).toBe(true);
