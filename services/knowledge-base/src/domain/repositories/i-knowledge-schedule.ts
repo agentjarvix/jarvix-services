@@ -13,6 +13,11 @@ export interface ClaimedSource
   readonly needsBrowser: boolean;
   /** The link a file the person sent is downloaded from, until it has been read; null for any other source. */
   readonly uploadLink: string | null;
+  /**
+   * Somebody asked to keep it: only its own address is read, until it is read well or cannot be, and never again. Null
+   * for a source of the customer.
+   */
+  readonly keptAt: Date | null;
   /** When its lease ends, which also tells this taking from any other. */
   readonly heldUntil: Date;
 }

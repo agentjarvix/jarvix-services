@@ -14,6 +14,12 @@ const notPages =
 /** The files a site's pages link to that are read as documents of the site; the other kinds in `notPages` are not. */
 const linkedFiles = /\.(?:pdf|docx|xlsx)$/iu;
 
+/** Whether an address says, by how it ends, that it is a file that is read and not a page. */
+export function isFileAddress(address: string): boolean
+{
+  return linkedFiles.test(new URL(address).pathname);
+}
+
 /**
  * The group key that the queue of a round gives to a file instead of to a kind of page: not a web address, so that it can
  * never be one. Rows with it are read by the files' lane, one at a time, and never by the pages' turns.

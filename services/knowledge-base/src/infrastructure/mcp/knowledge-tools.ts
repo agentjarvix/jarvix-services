@@ -46,6 +46,10 @@ const PageSchema = z.int().nullable().describe(
   "The page of the file where the passage starts; null when that is not known or there are no pages.",
 );
 
+const KeptSchema = z.literal(true).optional().describe(
+  "There only for what this person, or this group, asked to keep: it is theirs, and not what the business says.",
+);
+
 const PassageSchema = z.strictObject({
   key: z.string().describe("The passage's key. Quote the passage by this key."),
   address: z.string().describe("Where the document is: its address."),
@@ -67,6 +71,7 @@ const PassageSchema = z.strictObject({
     "For a note of the owner that corrects a passage: which one. Null for anything else.",
   ),
   correctedBy: CorrectedBySchema,
+  kept: KeptSchema,
 });
 
 const NeighbourSchema = z.strictObject({
@@ -78,6 +83,7 @@ const NeighbourSchema = z.strictObject({
   scanned: z.boolean().describe(
     "The text came from a scanned page, a photo or an audio, and may need checking.",
   ),
+  kept: KeptSchema,
 });
 
 const SearchOutputSchema = z.strictObject({ passages: z.array(PassageSchema) });
@@ -125,6 +131,7 @@ const ReadDocumentOutputSchema = z.strictObject({
   current: z.boolean().describe(
     "False when a newer reading has replaced this version since you started: read again from the start.",
   ),
+  kept: KeptSchema,
   passages: z.array(DocumentPassageSchema),
   nextCursor: z.string().nullable().describe("Give it back as cursor for the next page; null at the end."),
   totalPassages: z.int(),

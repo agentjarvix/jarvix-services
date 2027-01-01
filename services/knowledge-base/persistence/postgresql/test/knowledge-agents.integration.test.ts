@@ -678,7 +678,7 @@ it("takes the erased agent off the exceptions of a source, which stays for every
   expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 0 });
 });
 
-it("refuses to erase an agent when the call names none, and says a group holds nothing here", async () =>
+it("refuses to erase an agent when the call names none, and erases nothing for a group that kept nothing", async () =>
 {
   const tenant = `tenant-${randomUUID()}`;
   await note(tenant, "A sala de espera da clínica tem café.", ["agent-one"]);

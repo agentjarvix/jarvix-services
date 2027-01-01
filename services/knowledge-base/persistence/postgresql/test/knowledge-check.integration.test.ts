@@ -1697,7 +1697,8 @@ it.each(["saved", "failed"])(
       await store.keepSite(scope, { siteId, address: home, language: "portuguese", hasSignIn: false });
     };
     expect(await store.checkNow(scope, siteId)).toBe(true);
-    web.time += 1000;
+    // checkNow writes the database's time, which is ahead of the test's when the steps before it are slow.
+    web.time = Date.now() + 60_000;
     await pass(web);
     expect(web.fetched.filter((address) => address === lastPage)).toHaveLength(2);
     const found = (await store.search(scope, "bilhete custa reais", 5)).map(({ text }) => text).join();

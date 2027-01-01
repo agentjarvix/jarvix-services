@@ -86,12 +86,12 @@ export interface CrawlOutcome
   readonly footerAddress: string | null;
 }
 
-const htmlTypes = /html/iu;
+export const htmlTypes = /html/iu;
 
 /** A page whose passages hold fewer characters than this came almost empty: its content is drawn by script. */
 export const sparsePageCharacters = 200;
 
-function charactersOf(read: ReadPage): number
+export function charactersOf(read: ReadPage): number
 {
   return read.passages.reduce((total, passage) => total + passage.text.length, 0);
 }
@@ -102,7 +102,8 @@ function isGone(error: unknown): boolean
   return error instanceof FetchRefusedError && (error.httpStatus === 404 || error.httpStatus === 410);
 }
 
-function failureReason(error: unknown): string
+/** Why a page was not read, for the person to see. */
+export function failureReason(error: unknown): string
 {
   if (error instanceof FetchRefusedError || error instanceof BrowserNotAvailableError) return error.message;
   if (error instanceof RangeError) return problemReasons.pageTooNested;

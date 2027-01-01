@@ -1,9 +1,15 @@
 import { type Kysely, sql } from "kysely";
+import { z } from "zod";
 import type { KnowledgeScope } from "../../domain/repositories/i-knowledge-repository.ts";
 import { ExternalIdSchema } from "../../domain/services/external-id.ts";
 import type { DB } from "./generated/database.ts";
 
-/** Runs the operation in one transaction that acts for the platform and the tenant, and for nobody afterwards. */
+const OwnerIdsSchema = z.array(z.uuid());
+
+/**
+ * Runs the operation in one transaction that acts for the platform and the tenant, and for nobody afterwards. What a
+ * person or a group keeps is there only when the scope names them.
+ */
 export function inScope<Result>(
   database: Kysely<DB>,
   scope: KnowledgeScope,
@@ -14,8 +20,12 @@ export function inScope<Result>(
   {
     ExternalIdSchema.parse(scope.platformId);
     ExternalIdSchema.parse(scope.tenantId);
+    const { owners = [] } = scope;
+    const named = owners === "EVERY" ? [] : OwnerIdsSchema.parse(owners);
     await sql`SELECT set_config('app.platform_id', ${scope.platformId}, true),
-      set_config('app.tenant_id', ${scope.tenantId}, true)`.execute(transaction);
+      set_config('app.tenant_id', ${scope.tenantId}, true),
+      set_config('app.owner_ids', ${named.join(",")}, true),
+      set_config('app.every_owner', ${owners === "EVERY" ? "on" : ""}, true)`.execute(transaction);
     return operation(transaction);
   });
 }

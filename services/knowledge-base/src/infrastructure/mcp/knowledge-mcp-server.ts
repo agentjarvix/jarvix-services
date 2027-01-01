@@ -12,6 +12,8 @@ import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Asker, IKnowledgeRepository } from "../../domain/repositories/i-knowledge-repository.ts";
+import { registerKeptDocumentTools } from "./kept-document-tools.ts";
+import { type KeptOwners, keptOwnersOf } from "./kept-owners.ts";
 import { registerKnowledgeManagementTools } from "./knowledge-management-tools.ts";
 import { registerDocumentReadingTools, registerKnowledgeTools } from "./knowledge-tools.ts";
 import type { ResultLog } from "./tool-result-size.ts";
@@ -61,6 +63,8 @@ export interface CustomerCaller extends PlatformCaller
   readonly tenantId: string;
   /** Who reads the reply. Only a trusted client can say it is the team; any other call, and one that says nothing, is a customer's. */
   readonly asker: Asker;
+  /** Whose kept documents the call is about; null for a call with nobody, and for one of a client that is not trusted. */
+  readonly owners: KeptOwners | null;
 }
 
 /** The header with which the Runtime says that everyone who reads the reply is on the team. Any other value, or none, is a customer. */
@@ -74,22 +78,25 @@ export function createKnowledgeMcpServer(
 ): McpServer
 {
   const server = new McpServer({ name: "knowledge-base", version: "0.1.0" });
-  const owner = { platformId: caller.platformId, tenantId: caller.tenantId };
+  const customer = { platformId: caller.platformId, tenantId: caller.tenantId };
+  // What reads the documents finds, besides the customer's, what whoever the conversation is with asked to keep.
+  const reader = caller.owners === null ? customer : { ...customer, owners: caller.owners.seen };
   // The model answers for the agent the Runtime named, and never for the one it says: a source limited to other agents
   // is not there for it. The platform's own path acts for the whole tenant and sees every source.
   if (surface === "PLATFORM")
   {
     // The call of an agent's erasure names the agent in its header; no other tool of this path acts for an agent.
-    registerKnowledgeManagementTools(server, owner, dependencies, caller.agentId);
+    registerKnowledgeManagementTools(server, customer, dependencies, caller.agentId);
+    registerKeptDocumentTools(server, customer, caller, dependencies);
     // A study of the tenant reads every source, so it reads the documents through this path as well.
-    registerDocumentReadingTools(server, owner, dependencies);
+    registerDocumentReadingTools(server, reader, dependencies);
   }
   else
   {
     // The model's path reads its caller with the agent required, so a call with no agent never gets here: if one did,
     // it would see every source, and that is refused instead.
     if (caller.agentId === undefined) throw new Error("The model's path needs the agent");
-    registerKnowledgeTools(server, { ...owner, agentId: caller.agentId, asker: caller.asker }, dependencies);
+    registerKnowledgeTools(server, { ...reader, agentId: caller.agentId, asker: caller.asker }, dependencies);
   }
   return server;
 }
@@ -129,7 +136,8 @@ async function callerOf(
     // A call of the earlier kind names no customer. The knowledge is the customer's, so it is refused, not served as the agent's.
     if (caller.tenantId === undefined) return 400;
     const asker = verified.trusted && header(request, askerHeader) === "TEAM" ? "TEAM" : "CUSTOMER";
-    return { ...caller, tenantId: caller.tenantId, asker };
+    const owners = verified.trusted ? keptOwnersOf((name) => header(request, name)) : null;
+    return { ...caller, tenantId: caller.tenantId, asker, owners };
   }
   catch (error)
   {
@@ -204,10 +212,15 @@ async function answerOriginal(
     response.writeHead(405, { allow: "GET" }).end();
     return;
   }
-  const { platformId, tenantId, agentId, asker } = caller;
+  const { platformId, tenantId, agentId, asker, owners } = caller;
   // A call that names its agent gets what that agent may read, and what its asker may; one for the whole customer gets all of it.
   const original = await dependencies.knowledge.readOriginal(
-    { platformId, tenantId, ...(agentId === undefined ? {} : { agentId, asker }) },
+    {
+      platformId,
+      tenantId,
+      ...(agentId === undefined ? {} : { agentId, asker }),
+      ...(owners === null ? {} : { owners: owners.seen }),
+    },
     decoded(encodedKey),
   );
   if (original === null)

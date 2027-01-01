@@ -50,6 +50,8 @@ export interface PassageHit
   readonly replaces: ReplacedPassage | null;
   /** The notes that correct this passage. Each one holds for what it says, and the passage for the rest. */
   readonly correctedBy: readonly Correction[];
+  /** True only for what a person or a group asked to keep: it is theirs, and not something that the business says. */
+  readonly kept?: true;
 }
 
 /** A heading above a passage, in the order from the top of the document. */
@@ -68,6 +70,8 @@ export interface PassageNeighbour
   readonly text: string;
   readonly truncated: boolean;
   readonly scanned: boolean;
+  /** As in PassageHit. */
+  readonly kept?: true;
 }
 
 /** A passage read by its key, with where it is in the document. */
@@ -100,6 +104,8 @@ export interface DocumentPage
   readonly version: number;
   /** False when a newer version has replaced the one being read since it started. */
   readonly current: boolean;
+  /** As in PassageHit. */
+  readonly kept?: true;
   readonly passages: readonly DocumentPassage[];
   /** Opaque: what to give to read the next page; null at the end of the document. */
   readonly nextCursor: string | null;

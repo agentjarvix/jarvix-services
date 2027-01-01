@@ -14,6 +14,7 @@ import type {
  * model's tools always have one; the owner's tools and the background work have none and see every source.
  * With an agent, a source for the team only is left out as well, unless the asker is the team: a call that does not say
  * who asks is a customer's.
+ * What a person or a group keeps is there only for a call that names them in `owners`, whatever else the call says.
  */
 export interface KnowledgeScope
 {
@@ -21,6 +22,11 @@ export interface KnowledgeScope
   readonly tenantId: string;
   readonly agentId?: string;
   readonly asker?: Asker;
+  /**
+   * The people and groups, by the Runtime's own ids, whose kept documents the call may see; absent says nobody's. EVERY
+   * is only for what this service does by itself, and never comes from a call.
+   */
+  readonly owners?: readonly string[] | "EVERY";
 }
 
 /** Who reads the reply: the team of the customer, or anybody else. */
@@ -48,6 +54,52 @@ export interface SourceToAdd
   readonly saidById?: string;
   /** The agents the source answers for; absent says every agent. Not used when the source is there already. */
   readonly agentIds?: readonly string[];
+}
+
+/** A document or a link that a person, or a group, asked to keep. */
+export interface ThingToKeep extends Pick<SourceToAdd, "address" | "language">
+{
+  /** The Runtime's own id of the person or of the group. */
+  readonly ownerId: string;
+  /** A person is of one agent, and what they keep answers in that one alone. */
+  readonly agentId: string;
+  readonly kind: "SITE" | "FILE";
+  /** Where a file that was sent is downloaded from, once. */
+  readonly uploadLink?: string;
+  /** The most that the owner keeps at a time. */
+  readonly most: number;
+}
+
+/** The limit was reached, and nothing was kept. */
+export interface NothingKept
+{
+  readonly status: "FULL";
+}
+
+/** KEPT: it is read as soon as a check can take it. THERE: the owner keeps one at that address already. */
+export interface ThingKept
+{
+  readonly status: "KEPT" | "THERE";
+  readonly sourceId: string;
+}
+
+export type KeepResult = NothingKept | ThingKept;
+
+/** READING: it does not answer yet. NOT_READ: it never will, and `reason` says why. */
+export type KeptState = "ANSWERS" | "NOT_READ" | "READING";
+
+/** What an owner keeps, as they are shown it. */
+export interface KeptThing
+{
+  readonly id: string;
+  readonly kind: "SITE" | "FILE";
+  /** The name of a file that was sent, or where it is on the web. */
+  readonly address: string;
+  /** What it calls itself, once it was read. */
+  readonly title: string | null;
+  readonly keptAt: string;
+  readonly state: KeptState;
+  readonly reason: string | null;
 }
 
 /** A site that the platform reads and this service never does: its pages come one by one. */
@@ -426,9 +478,21 @@ export interface IKnowledgeRepository
   eraseSource(scope: KnowledgeScope, sourceId: string, keepCorrections?: boolean): Promise<void>;
   listProblems(scope: KnowledgeScope): Promise<readonly SourceProblemSummary[]>;
   listUnanswered(scope: KnowledgeScope, limit: number): Promise<readonly UnansweredQuestionSummary[]>;
-  /** Runtime says a turn ended with no answer in the documents; the same message told twice is kept once. */
+  /**
+   * Keeps a document or a link for its owner alone. Two owners may keep the same one, each as a source of its own. The
+   * scope names the owner, as in the two below.
+   */
+  keep(scope: KnowledgeScope, thing: ThingToKeep): Promise<KeepResult>;
+  /** What this owner keeps, the oldest first. */
+  listKept(scope: KnowledgeScope, ownerId: string): Promise<readonly KeptThing[]>;
+  /** Erases what the owner kept, with all that it said. False when this owner keeps no such thing. */
+  forgetKept(scope: KnowledgeScope, ownerId: string, sourceId: string): Promise<boolean>;
+  /**
+   * Runtime says a turn ended with no answer in the documents; the same message told twice is kept once. Two passages
+   * that disagree are not kept when one is of what a person or a group keeps: the customer reads this list.
+   */
   recordUnanswered(scope: KnowledgeScope, entry: UnansweredToRecord): Promise<void>;
-  /** Runtime says which passages a turn quoted; a key or a version that is not kept is left out, and the same use told twice is kept once. */
+  /** Runtime says which passages a turn quoted; a key or a version that is not kept is left out, and so is what a person or a group keeps. The same use told twice is kept once. */
   recordUse(scope: KnowledgeScope, turnRef: string, passages: readonly UsedPassage[]): Promise<number>;
   /** The readings of a source that wait for somebody, the oldest first; none for a source that was removed. */
   listWaiting(scope: KnowledgeScope, sourceId: string): Promise<readonly WaitingVersion[]>;
@@ -445,20 +509,22 @@ export interface IKnowledgeRepository
   ): Promise<readonly DecidedVersion[]>;
   /**
    * Erases a person: their unanswered questions go, the notes they said stay as facts of the business with no author,
-   * and what they confirmed or refused stays so with no name. Asking again changes nothing. Returns how many questions
-   * went, and notes and decisions lost their name.
+   * and what they confirmed or refused stays so with no name. What they kept goes, when the id is the Runtime's. Asking
+   * again changes nothing. Returns how many questions and kept things went, and notes and decisions lost their name.
    */
   erasePerson(scope: KnowledgeScope, personId: string): Promise<number>;
+  /** Erases what a group kept, by the Runtime's id of it. Asking again changes nothing. Returns how many went. */
+  eraseGroup(scope: KnowledgeScope, groupId: string): Promise<number>;
   /**
-   * Erases an agent: it leaves the list of every source that names it. A source that answered for that agent alone is
-   * erased, with its versions, originals and passages: kept, no agent could ever read it, except a site that the
+   * Erases an agent: it leaves the list of every source that names it. A source that answered for that agent alone, as
+   * all that its people and groups kept, is erased, with its versions, originals and passages: kept, no agent could ever read it, except a site that the
    * platform keeps, with the notes that correct it, which keeps an empty list: the platform decides whether it lives
    * and erases it with eraseSource. A list is never set to null,
    * because null means every agent. The lists are read at the moment of the erasure, so an agent added to a source
    * before it keeps that source. Asking again changes nothing. Returns how many sources were erased or lost the agent.
    */
   eraseAgent(scope: KnowledgeScope, agentId: string): Promise<number>;
-  /** Erases everything of the tenant: sources, versions, originals, passages and lists. Asking again changes nothing. */
+  /** Erases everything of the tenant, whoever kept it: sources, versions, originals, passages and lists. Asking again changes nothing. */
   eraseTenant(scope: KnowledgeScope): Promise<number>;
   /**
    * Keeps a reading as the version in force, closing the one it replaces. One that waits leaves the version in force as

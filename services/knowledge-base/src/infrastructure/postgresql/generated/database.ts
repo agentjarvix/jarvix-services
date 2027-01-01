@@ -103,6 +103,7 @@ export interface Source {
   lastError: string | null;
   needsBrowser: Generated<boolean>;
   nextCheckAt: Generated<Timestamp | null>;
+  ownerId: string | null;
   platformId: Generated<string>;
   removedAt: Timestamp | null;
   replacesKey: string | null;

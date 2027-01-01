@@ -24,6 +24,8 @@ import type {
   AddedUpload,
   DecidedVersion,
   IKnowledgeRepository,
+  KeepResult,
+  KeptThing,
   KnowledgeScope,
   LeftOut,
   NoteToAdd,
@@ -38,6 +40,7 @@ import type {
   SourceProblemSummary,
   SourceSummary,
   SourceToAdd,
+  ThingToKeep,
   UnansweredKind,
   UnansweredQuestionSummary,
   UnansweredToRecord,
@@ -122,6 +125,7 @@ interface DocumentListRow
 
 interface DocumentVersionRow
 {
+  readonly kept: boolean;
   readonly address: string;
   readonly title: string | null;
   readonly versionId: string;
@@ -172,6 +176,7 @@ interface PassageRow
   readonly heading: string | null;
   readonly text: string;
   readonly scanned: boolean;
+  readonly kept: boolean;
   readonly address: string;
   readonly version: number;
   /** Only a note has them: who said it, and when this version of it was written. */
@@ -219,6 +224,54 @@ interface ClaimedRow
   readonly checkIntervalSeconds: number;
   readonly needsBrowser: boolean;
   readonly uploadLink: string | null;
+  readonly keptAt: Date | string | null;
+}
+
+interface KeptRow
+{
+  readonly id: string;
+  readonly kind: string;
+  readonly address: string;
+  readonly title: string | null;
+  readonly createdAt: Date | string;
+  readonly answers: boolean;
+  readonly nextCheckAt: Date | string | null;
+  readonly lastError: string | null;
+}
+
+/** Only the Runtime's own ids are uuids that own something; a platform's id of a person may be any text. */
+function ownerOf(id: string): readonly string[]
+{
+  return z.uuid().safeParse(id).success ? [id] : [];
+}
+
+/** What an owner keeps, which the transaction has to name for these rows to be there at all. */
+async function eraseKept(
+  transaction: Kysely<DB>,
+  scope: KnowledgeScope,
+  owners: readonly string[],
+): Promise<bigint>
+{
+  if (owners.length === 0) return 0n;
+  const kept = await transaction.deleteFrom("source")
+    .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+    .where("ownerId", "in", owners).executeTakeFirst();
+  return kept.numDeletedRows;
+}
+
+function claimedOf(row: ClaimedRow, heldUntil: Date): ClaimedSource
+{
+  return {
+    id: row.id,
+    kind: row.kind === "FILE" ? "FILE" : "SITE",
+    address: row.address,
+    language: sourceLanguageOf(row.language),
+    checkIntervalSeconds: row.checkIntervalSeconds,
+    needsBrowser: row.needsBrowser,
+    uploadLink: row.uploadLink,
+    keptAt: row.keptAt === null ? null : new Date(row.keptAt),
+    heldUntil,
+  };
 }
 
 /** The columns of an unanswered question that name the passages that disagreed. */
@@ -289,7 +342,7 @@ const replacedState = sql<string | null>`CASE WHEN s.replaces_key IS NULL THEN N
 /** The columns of a passage `p`, with its version `v`, its document `d` and its source `s`, as PassageRow names them. */
 const passageColumns =
   sql`p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-  p.page, d.address, v.number AS version,
+  p.page, d.address, v.number AS version, s.owner_id IS NOT NULL AS kept,
   CASE WHEN s.kind = 'NOTE' THEN s.said_by_id END AS said_by_id,
   CASE WHEN s.kind = 'NOTE' THEN v.fetched_at END AS said_at,
   s.replaces_key, s.replaces_version, ${replacedState} AS replaced_state`;
@@ -352,6 +405,11 @@ async function assertReplaceable(
   const found = await transaction.selectFrom("passage")
     .innerJoin("documentVersion", "documentVersion.id", "passage.versionId")
     .innerJoin("document", "document.id", "documentVersion.documentId")
+    // A note is the customer's, and would say to everybody what one person keeps.
+    .innerJoin(
+      "source",
+      (join) => join.onRef("source.id", "=", "document.sourceId").on("source.ownerId", "is", null),
+    )
     .select("document.sourceId")
     .where("document.platformId", "=", scope.platformId).where("document.tenantId", "=", scope.tenantId)
     .where("document.id", "=", parsed.documentId).where("documentVersion.number", "=", version)
@@ -449,6 +507,12 @@ async function giveTeamOnly(
       AND platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}`.execute(transaction);
 }
 
+/** Said only when it is so, which leaves everything else as it was for who reads it. */
+function keptOf({ kept }: Pick<PassageRow, "kept">): Pick<PassageHit, "kept">
+{
+  return kept ? { kept } : {};
+}
+
 function hitOf(row: PassageRow, limit: number, corrections: readonly CorrectionRow[]): PassageHit
 {
   const { text, truncated } = cut(row.text, limit);
@@ -465,6 +529,7 @@ function hitOf(row: PassageRow, limit: number, corrections: readonly CorrectionR
     page: row.page,
     replaces: replacedOf(row),
     correctedBy: corrections.map(correctionOf),
+    ...keptOf(row),
   };
 }
 
@@ -473,7 +538,8 @@ function neighbourOf(row: PassageRow | undefined): PassageNeighbour | null
   if (row === undefined) return null;
   const { text, truncated } = cut(row.text, neighbourTextLimit);
   const { heading, scanned, version } = row;
-  return { key: passageKey(row.documentId, row.path), version, heading, text, truncated, scanned };
+  const key = passageKey(row.documentId, row.path);
+  return { key, version, heading, text, truncated, scanned, ...keptOf(row) };
 }
 
 /** The Knowledge Base in PostgreSQL: every call runs in one transaction that names its tenant, so row-level security holds. */
@@ -571,7 +637,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       }
       const around = await sql<PassageRow>`
         SELECT p.document_id, p.path, p.parent_path, p.ordinal, p.version_id, p.heading, p.text, p.scanned,
-          p.page, d.address, v.number AS version, NULL::text AS said_by_id, NULL::timestamptz AS said_at,
+          p.page, d.address, v.number AS version, ${row.kept}::boolean AS kept, NULL::text AS said_by_id, NULL::timestamptz AS said_at,
           NULL::text AS replaces_key, NULL::integer AS replaces_version, NULL::text AS replaced_state
         FROM passage p
         JOIN document_version v ON v.id = p.version_id
@@ -602,7 +668,8 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     {
       // The document answers as `search` does: not when it is removed, nor when its source is.
       const found = await sql<DocumentVersionRow>`
-        SELECT d.address, d.title, v.id AS version_id, v.number AS version, v.closed_at IS NOT NULL AS closed
+        SELECT d.address, d.title, v.id AS version_id, v.number AS version, v.closed_at IS NOT NULL AS closed,
+          s.owner_id IS NOT NULL AS kept
         FROM document d
         JOIN source s ON s.id = d.source_id AND s.removed_at IS NULL
           AND ${answersFor(scope)}
@@ -642,6 +709,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         title: row.title,
         version: row.version,
         current: !row.closed,
+        ...keptOf(row),
         passages: given.map((passage) => ({
           key: passageKey(documentId, passage.path),
           heading: passage.heading,
@@ -766,7 +834,8 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       }
       const holder = await transaction.selectFrom("source").select(["id", "removedAt"])
         .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
-        .where("kind", "=", "SITE").where("address", "=", site.address).where("id", "!=", site.siteId)
+        .where("kind", "=", "SITE").where("address", "=", site.address).where("ownerId", "is", null)
+        .where("id", "!=", site.siteId)
         .forUpdate().executeTakeFirst();
       if (holder !== undefined)
       {
@@ -1017,7 +1086,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
             .where("document.removedAt", "is", null).where("documentVersion.closedAt", "is", null)
             .where("passage.scanned", "=", true),
         ).as("scanned")
-      ).orderBy("createdAt").orderBy("id").execute();
+      ).where("ownerId", "is", null).orderBy("createdAt").orderBy("id").execute();
       const rounds = await sql<RoundCountRow>`
         SELECT source_id, count(read_at) AS read, count(*) AS found FROM site_address
         WHERE group_key <> ${siteFileGroup} GROUP BY source_id`
@@ -1139,8 +1208,14 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      const rows = await transaction.selectFrom("sourceProblem").selectAll().where("resolvedAt", "is", null)
-        .orderBy("createdAt", "desc").limit(200).execute();
+      // Through the source, which hides what a person or a group keeps: the address alone would tell of it.
+      const rows = await transaction.selectFrom("sourceProblem")
+        .innerJoin(
+          "source",
+          (join) => join.onRef("source.id", "=", "sourceProblem.sourceId").on("source.ownerId", "is", null),
+        )
+        .selectAll("sourceProblem").where("sourceProblem.resolvedAt", "is", null)
+        .orderBy("sourceProblem.createdAt", "desc").limit(200).execute();
       return rows.map((row): SourceProblemSummary => ({
         id: row.id,
         sourceId: row.sourceId,
@@ -1265,6 +1340,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       {
         throw new Error("A disagreement names its two passages, and nothing else does");
       }
+      if (await anyKept(transaction, [first, second])) return;
       await transaction.insertInto("unansweredQuestion").values({
         question: entry.question,
         sourceHint: entry.sourceHint ?? null,
@@ -1296,6 +1372,11 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           "passage.versionId",
           "documentVersion.id",
         )
+          .innerJoin("document", "document.id", "documentVersion.documentId")
+          .innerJoin(
+            "source",
+            (join) => join.onRef("source.id", "=", "document.sourceId").on("source.ownerId", "is", null),
+          )
           .select("documentVersion.id").where("documentVersion.documentId", "=", parsed.documentId)
           .where("documentVersion.confirmedAt", "is not", null)
           .where("documentVersion.number", "=", passage.version).where("passage.path", "=", parsed.path)
@@ -1315,8 +1396,10 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
 
   public erasePerson(scope: KnowledgeScope, personId: string): Promise<number>
   {
-    return inScope(this.database, scope, async (transaction) =>
+    const owners = ownerOf(personId);
+    return inScope(this.database, { ...scope, owners }, async (transaction) =>
     {
+      const kept = await eraseKept(transaction, scope, owners);
       // A note is a fact of the business: it stays and answers, and only who said it is taken away. The name is on
       // the source alone, so the old versions of the note lose it with it.
       const notes = await transaction.updateTable("source")
@@ -1343,9 +1426,83 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         .where("refusedBy", "=", personId)
         .executeTakeFirst();
       return Number(
-        notes.numUpdatedRows + questions.numDeletedRows + confirmations.numUpdatedRows
+        kept + notes.numUpdatedRows + questions.numDeletedRows + confirmations.numUpdatedRows
           + refusals.numUpdatedRows,
       );
+    });
+  }
+
+  public eraseGroup(scope: KnowledgeScope, groupId: string): Promise<number>
+  {
+    const owners = ownerOf(groupId);
+    return inScope(
+      this.database,
+      { ...scope, owners },
+      async (transaction) => Number(await eraseKept(transaction, scope, owners)),
+    );
+  }
+
+  public keep(scope: KnowledgeScope, thing: ThingToKeep): Promise<KeepResult>
+  {
+    const { address, agentId, kind, language, most, ownerId, uploadLink } = thing;
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      // One at a time for each owner, so that two at once never pass the limit.
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${ownerId}, 0))`.execute(transaction);
+      const held = await transaction.selectFrom("source").select(["id", "kind", "address"])
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+        .where("ownerId", "=", ownerId).execute();
+      const there = held.find((one) => one.kind === kind && one.address === address);
+      if (there !== undefined) return { status: "THERE", sourceId: there.id };
+      if (held.length >= most) return { status: "FULL" };
+      const { sourceId } = await addOrRestore(transaction, scope, {
+        kind,
+        address,
+        language,
+        ownerId,
+        agentIds: [agentId],
+        ...(uploadLink === undefined ? {} : { uploadLink }),
+      });
+      return { status: "KEPT", sourceId };
+    });
+  }
+
+  public listKept(scope: KnowledgeScope, ownerId: string): Promise<readonly KeptThing[]>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<KeptRow>`
+        SELECT s.id, s.kind, s.address, s.created_at, s.next_check_at, s.last_error, said.title,
+          said.id IS NOT NULL AS answers
+        FROM source s
+        LEFT JOIN LATERAL (
+          SELECT d.id, d.title FROM document d
+          JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
+          WHERE d.source_id = s.id AND d.removed_at IS NULL
+          ORDER BY d.address = s.address DESC LIMIT 1
+        ) said ON true
+        WHERE s.platform_id = ${scope.platformId} AND s.tenant_id = ${scope.tenantId} AND s.owner_id = ${ownerId}
+        ORDER BY s.created_at, s.id`.execute(transaction);
+      return rows.map((row): KeptThing => ({
+        id: row.id,
+        kind: row.kind === "FILE" ? "FILE" : "SITE",
+        address: row.address,
+        title: row.title,
+        keptAt: new Date(row.createdAt).toISOString(),
+        state: row.answers ? "ANSWERS" : row.nextCheckAt === null ? "NOT_READ" : "READING",
+        reason: row.answers ? null : row.lastError,
+      }));
+    });
+  }
+
+  public forgetKept(scope: KnowledgeScope, ownerId: string, sourceId: string): Promise<boolean>
+  {
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const forgotten = await transaction.deleteFrom("source")
+        .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+        .where("ownerId", "=", ownerId).where("id", "=", sourceId).executeTakeFirst();
+      return forgotten.numDeletedRows > 0n;
     });
   }
 
@@ -1355,7 +1512,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       KnowledgeScope
     >`SELECT platform_id AS "platformId", tenant_id AS "tenantId"
       FROM knowledge_scopes_due(${at.toISOString()}::timestamptz)`.execute(this.database);
-    return rows;
+    return rows.map((scope) => ({ ...scope, owners: "EVERY" }));
   }
 
   public async firstLoadDue(at: Date, limit: number): Promise<readonly FirstLoadSource[]>
@@ -1364,7 +1521,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
       SELECT platform_id, tenant_id, source_id, kind
       FROM knowledge_first_load_due(${at.toISOString()}::timestamptz, ${limit})`.execute(this.database);
     return rows.map((row): FirstLoadSource => ({
-      scope: { platformId: row.platformId, tenantId: row.tenantId },
+      scope: { platformId: row.platformId, tenantId: row.tenantId, owners: "EVERY" },
       sourceId: row.sourceId,
       kind: row.kind === "FILE" ? "FILE" : "SITE",
     }));
@@ -1391,19 +1548,11 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         UPDATE source SET next_check_at = ${heldUntil.toISOString()}::timestamptz
         FROM due WHERE source.id = due.id
         RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds,
-          source.needs_browser, source.upload_link`.execute(transaction);
+          source.needs_browser, source.upload_link,
+          CASE WHEN source.owner_id IS NOT NULL THEN source.created_at END AS kept_at`.execute(transaction);
       const row = rows[0];
       if (row === undefined) return null;
-      return {
-        id: row.id,
-        kind: row.kind === "FILE" ? "FILE" : "SITE",
-        address: row.address,
-        language: sourceLanguageOf(row.language),
-        checkIntervalSeconds: row.checkIntervalSeconds,
-        needsBrowser: row.needsBrowser,
-        uploadLink: row.uploadLink,
-        heldUntil,
-      };
+      return claimedOf(row, heldUntil);
     });
   }
 
@@ -1430,20 +1579,12 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         UPDATE source SET next_check_at = ${heldUntil.toISOString()}::timestamptz
         FROM due WHERE source.id = due.id
         RETURNING source.id, source.kind, source.address, source.language, source.check_interval_seconds,
-          source.needs_browser, source.upload_link`
+          source.needs_browser, source.upload_link,
+          CASE WHEN source.owner_id IS NOT NULL THEN source.created_at END AS kept_at`
         .execute(
           transaction,
         );
-      return rows.map((row): ClaimedSource => ({
-        id: row.id,
-        kind: row.kind === "FILE" ? "FILE" : "SITE",
-        address: row.address,
-        language: sourceLanguageOf(row.language),
-        checkIntervalSeconds: row.checkIntervalSeconds,
-        needsBrowser: row.needsBrowser,
-        uploadLink: row.uploadLink,
-        heldUntil,
-      }));
+      return rows.map((row) => claimedOf(row, heldUntil));
     });
   }
 
@@ -1808,7 +1949,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
 
   public eraseAgent(scope: KnowledgeScope, agentId: string): Promise<number>
   {
-    return inScope(this.database, scope, async (transaction) =>
+    return inScope(this.database, { ...scope, owners: "EVERY" }, async (transaction) =>
     {
       // A list that holds the agent alone has nothing left after it: that source goes, with everything below it, because
       // what nobody can read is removed. A site that the platform keeps, and the notes that correct it, are the exception:
@@ -1841,7 +1982,7 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
 
   public eraseTenant(scope: KnowledgeScope): Promise<number>
   {
-    return inScope(this.database, scope, async (transaction) =>
+    return inScope(this.database, { ...scope, owners: "EVERY" }, async (transaction) =>
     {
       // The rows below a source go with it; the two lists are not below one. Each delete names the tenant itself, so
       // a connection that row level security does not bind, as the owner's, still erases this tenant only.
@@ -1983,13 +2124,35 @@ function answersFor(scope: KnowledgeScope): RawBuilder<boolean>
         AND NOT ${scope.agentId}::text = ANY(s.except_agent_ids) AND ${forThisAsker})`;
 }
 
+/** Whether one of these passages is of what a person or a group keeps, also when the transaction does not name them. */
+async function anyKept(
+  transaction: Kysely<DB>,
+  passages: readonly (SeenPassage | undefined)[],
+): Promise<boolean>
+{
+  const documents = passages.flatMap((passage) =>
+  {
+    const parsed = passage === undefined ? null : parsePassageKey(passage.key);
+    return parsed === null ? [] : [parsed.documentId];
+  });
+  if (documents.length === 0) return false;
+  // A document is always of a source, so one whose source is not there is of somebody that the transaction does not name.
+  const kept = await transaction.selectFrom("document").leftJoin("source", "source.id", "document.sourceId")
+    .select("document.id").where("document.id", "in", documents)
+    .where((where) => where.or([where("source.id", "is", null), where("source.ownerId", "is not", null)]))
+    .limit(1).executeTakeFirst();
+  return kept !== undefined;
+}
+
 interface SourceToKeep extends SourceToAdd
 {
+  /** Whoever keeps it; absent for a source of the customer. */
+  readonly ownerId?: string;
   readonly uploadLink?: string;
 }
 
 /**
- * Adds a site or a file. The address is the source's within its tenant, so one that is there already is given back as it
+ * Adds a site or a file. The address is the source's within its tenant and its owner, so one that is there already is given back as it
  * is, and one that was removed starts again: its versions are closed, so that nothing it said before answers. A site of the
  * platform that was removed keeps the platform's id for itself, so the address goes to a new source.
  */
@@ -2007,14 +2170,16 @@ async function addOrRestore(
       ? {}
       : { checkIntervalSeconds: source.checkIntervalSeconds }),
   };
+  const ownerId = source.ownerId ?? null;
   const insert = transaction.insertInto("source")
-    .values({ kind: source.kind, address: source.address, ...given })
-    .onConflict((conflict) => conflict.columns(["platformId", "tenantId", "kind", "address"]).doNothing())
+    .values({ kind: source.kind, address: source.address, ownerId, ...given })
+    .onConflict((conflict) => conflict.doNothing())
     .returning("id");
   const inserted = await insert.executeTakeFirst();
   if (inserted !== undefined) return { sourceId: inserted.id, added: true };
   const existing = await transaction.selectFrom("source").select(["id", "removedAt", "siteHasSignIn"])
     .where("platformId", "=", scope.platformId).where("tenantId", "=", scope.tenantId)
+    .where("ownerId", "is not distinct from", ownerId)
     .where("kind", "=", source.kind).where("address", "=", source.address)
     .forUpdate().executeTakeFirstOrThrow();
   if (existing.removedAt === null) return { sourceId: existing.id, added: false };

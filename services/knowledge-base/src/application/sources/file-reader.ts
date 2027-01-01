@@ -99,7 +99,7 @@ function pagesTypeOf(body: Buffer, upload: boolean): string | null
 }
 
 /** Trying again can help only when the link or the converter was not there; a refusal of the file itself is final. */
-function isTransient(error: unknown): boolean
+export function isTransient(error: unknown): boolean
 {
   if (!(error instanceof FetchRefusedError)) return true;
   return error.failure === "NETWORK" || error.failure === "TIMEOUT" || error.failure === "DNS"

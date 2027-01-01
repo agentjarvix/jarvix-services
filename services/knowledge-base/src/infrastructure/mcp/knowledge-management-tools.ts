@@ -12,10 +12,10 @@ import {
 import { ExternalIdSchema } from "../../domain/services/external-id.ts";
 import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
 import { pageAddress } from "../../domain/services/site-addresses.ts";
-import { spreadsheetContentType, wordContentType } from "../office/office-file.ts";
 import { sitePage } from "../web/site-page.ts";
 import { isFromUploadHost } from "../web/upload-fetch.ts";
 import { ReplacedPassageSchema } from "./knowledge-tools.ts";
+import { LanguageSchema, UploadedFileShape, WebAddressSchema } from "./source-schemas.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
 
 /** What the management tools need besides the caller: the store and where results are logged. */
@@ -26,10 +26,6 @@ export interface KnowledgeManagementDependencies
   /** The one host a file the person sent may be downloaded from; null when no uploads are set up. */
   readonly uploadHost: string | null;
 }
-
-const LanguageSchema = z.enum(sourceLanguages).describe(
-  "The language the source is written in: the search by words depends on it. simple for any other.",
-);
 
 /** The agents a source answers for. Without it, every agent of the tenant, now and later; a list names only those. */
 const AgentIdsSchema = z.array(ExternalIdSchema).min(1).describe(
@@ -44,30 +40,8 @@ const ExceptAgentIdsSchema = z.array(ExternalIdSchema).describe(
 const exceptWithoutAll =
   "exceptAgentIds is only for agentIds null: a list already leaves out whoever is not in it";
 
-/** What a person may send: a PDF, a Word file, a spreadsheet, a photo of a page, or an audio, which arrives as the text of what was said in it. */
-export const uploadContentTypes = [
-  "application/pdf",
-  wordContentType,
-  spreadsheetContentType,
-  "image/jpeg",
-  "image/png",
-  "text/plain",
-] as const;
-
-/** A source is read from its address, so only an address of a site or file on the web is taken. */
-const WebAddressSchema = z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000);
-/** What the platform says of a file the person sent: where to download it, and what it is called and is. */
 const AddUploadInputSchema = z.strictObject({
-  url: z.url({ protocol: /^https?$/u, hostname: z.regexes.domain }).max(2000).describe(
-    "The link the file is downloaded from, once. It is valid for a day.",
-  ),
-  name: z.string().trim().min(1).max(200).describe(
-    "The file's name, as the person knows it: it is how the file is shown.",
-  ),
-  contentType: z.enum(uploadContentTypes).describe(
-    "text/plain is what was said in an audio, written down by the platform: the storage has to give it as text/plain too.",
-  ),
-  language: LanguageSchema,
+  ...UploadedFileShape,
   replacesSourceId: z.uuid().optional().describe(
     "The file sent before whose place this one takes. It keeps its name and the agents it answers for, answers until the new one is read, and goes on answering when the new one cannot be read.",
   ),
@@ -658,7 +632,7 @@ export function registerKnowledgeManagementTools(
     "erase_person",
     {
       description:
-        "Erase a person: the questions they asked leave, and the notes they said stay as facts of the business with no author, and the pages they confirmed or refused stay so with no name. Asking again changes nothing. The platform repeats it until it is done.",
+        "Erase a person: the questions they asked leave, what they asked to keep goes when the id is the Runtime's own, and the notes they said stay as facts of the business with no author, and the pages they confirmed or refused stay so with no name. Asking again changes nothing. The platform repeats it until it is done.",
       inputSchema: ErasePersonInputSchema,
       outputSchema: ErasedOutputSchema,
     },
@@ -668,12 +642,17 @@ export function registerKnowledgeManagementTools(
       })),
   );
 
-  server.registerTool("erase_group", {
-    description:
-      "A group was erased. The knowledge base keeps nothing per group, so there is nothing to erase and it answers erased: 0. Asking again changes nothing.",
-    inputSchema: EraseGroupInputSchema,
-    outputSchema: ErasedOutputSchema,
-  }, () => sized(log, "erase_group", () => Promise.resolve({ erased: 0 })));
+  server.registerTool(
+    "erase_group",
+    {
+      description:
+        "Erase a group: what it asked to keep goes, with all that it said. It is named by the Runtime's own id, the one it was kept by. Asking again changes nothing. The platform repeats it until it is done.",
+      inputSchema: EraseGroupInputSchema,
+      outputSchema: ErasedOutputSchema,
+    },
+    (input) =>
+      sized(log, "erase_group", async () => ({ erased: await knowledge.eraseGroup(scope, input.groupId) })),
+  );
 
   server.registerTool("erase_agent", {
     description:

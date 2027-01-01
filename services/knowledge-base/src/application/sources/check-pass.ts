@@ -1,6 +1,7 @@
 import type { KnowledgeScope } from "../../domain/repositories/i-knowledge-repository.ts";
 import type { ClaimedSource } from "../../domain/repositories/i-knowledge-schedule.ts";
-import { type FileDependencies, type FileLimits, readFileSource } from "./file-reader.ts";
+import { type FileDependencies, type FileLimits, type FileOutcome, readFileSource } from "./file-reader.ts";
+import { readKeptPage } from "./kept-page.ts";
 import { type CrawlDependencies, type CrawlKnowledge, type CrawlLimits, crawlSite } from "./site-crawler.ts";
 import { filesProblemAddress, readSiteFiles } from "./site-files.ts";
 
@@ -87,6 +88,9 @@ export interface CheckPassResult
 /** What a pass tells about what went wrong with a source, never about what it read. */
 export type CheckFailure = (scope: KnowledgeScope, sourceId: string, error: unknown) => void;
 
+/** For how long what somebody asked to keep is tried again, when it was not its own fault: as long as the link of a file lasts. */
+const keptRetryMs = 86_400_000;
+
 /** How many never-read sources the first-load lane asks for at a time. */
 const firstLoadBatch = 50;
 
@@ -123,12 +127,39 @@ export async function checkDueSources(
     linkFiles: files.convert !== null && settings.siteFilesMax > 0,
   };
 
+  /** When a source that failed for a moment is tried again; null for one that somebody kept and was tried for long enough. */
+  const retryOf = ({ checkIntervalSeconds, keptAt }: ClaimedSource): number | null =>
+    keptAt !== null && dependencies.now() - keptAt.getTime() > keptRetryMs
+      ? null
+      : Math.min(checkIntervalSeconds, settings.retrySeconds);
+
+  /** Ends the check of a source that is read once: kept or in error, never again, unless it may yet be read. */
+  const finishOnce = (scope: KnowledgeScope, source: ClaimedSource, outcome: FileOutcome): Promise<void> =>
+  {
+    const dueInSeconds = outcome.retrySoon ? retryOf(source) : null;
+    return knowledge.finishCheck(scope, source.id, {
+      heldUntil: source.heldUntil,
+      at: new Date(dependencies.now()),
+      error: outcome.error,
+      dueInSeconds,
+      ...(dueInSeconds === null ? { clearUploadLink: true } : {}),
+    });
+  };
+
   const readSite = async (scope: KnowledgeScope, source: ClaimedSource): Promise<void> =>
   {
     counters.sources += 1;
-    const retry = Math.min(source.checkIntervalSeconds, settings.retrySeconds);
+    const retry = retryOf(source);
     try
     {
+      if (source.keptAt !== null)
+      {
+        const outcome = await readKeptPage(knowledge, scope, source, dependencies);
+        counters.pages += 1;
+        counters.changed += outcome.changed;
+        await finishOnce(scope, source, outcome);
+        return;
+      }
       const started = dependencies.now();
       const outcome = await crawlSite(knowledge, scope, source, crawlLimits, dependencies);
       counters.pages += outcome.pages;
@@ -196,19 +227,22 @@ export async function checkDueSources(
   {
     counters.sources += 1;
     counters.files += 1;
-    const retry = Math.min(source.checkIntervalSeconds, settings.retrySeconds);
+    const retry = retryOf(source);
     try
     {
       const outcome = await readFileSource(knowledge, scope, source, settings.fileLimits, files);
       counters.changed += outcome.changed;
+      // A file the person sent is read once.
+      if (source.uploadLink !== null || source.keptAt !== null)
+      {
+        await finishOnce(scope, source, outcome);
+        return;
+      }
       await knowledge.finishCheck(scope, source.id, {
         heldUntil: source.heldUntil,
         at: new Date(dependencies.now()),
         error: outcome.error,
-        // A file the person sent is read once: kept or in error, it is never checked again, unless it may yet be read.
-        ...(source.uploadLink !== null && !outcome.retrySoon
-          ? { dueInSeconds: null, clearUploadLink: true }
-          : { dueInSeconds: outcome.retrySoon ? retry : source.checkIntervalSeconds }),
+        dueInSeconds: outcome.retrySoon ? retry : source.checkIntervalSeconds,
       });
     }
     catch (error)

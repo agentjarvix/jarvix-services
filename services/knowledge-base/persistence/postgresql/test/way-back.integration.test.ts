@@ -326,3 +326,65 @@ it("goes back from V18 by dropping the table of the rounds, once and for all", a
     await environment18.stop();
   }
 }, 300000);
+
+it(
+  "goes back from V19 by deleting what people kept first, so that none of it becomes the customer's",
+  async () =>
+  {
+    const lookAt19 = scriptOf("V19", "0-look.sql");
+    const backFrom19 = scriptOf("V19", "1-owner.sql");
+    const environment19 = await startDatabaseEnvironment("19");
+    const owner19 = new pg.Client({ connectionString: environment19.connectionUrl("knowledge_owner") });
+    await owner19.connect();
+    // How the version before adds a source, which also has to work while V19 is in place.
+    const addAsBefore = () =>
+      owner19.query(
+        `INSERT INTO source (platform_id, tenant_id, kind, address, language)
+       VALUES ('app', 'one', 'SITE', 'https://um.exemplo.test/', 'portuguese')
+       ON CONFLICT (platform_id, tenant_id, kind, address) DO NOTHING`,
+      );
+    try
+    {
+      expect((await addAsBefore()).rowCount).toBe(1);
+      expect((await addAsBefore()).rowCount).toBe(0);
+      await owner19.query(
+        `INSERT INTO source (platform_id, tenant_id, kind, address, language, owner_id) VALUES
+       ('app', 'one', 'SITE', 'https://dois.exemplo.test/', 'portuguese', '00000000-0000-4000-8000-000000000001'),
+       ('app', 'one', 'SITE', 'https://tres.exemplo.test/', 'portuguese', '00000000-0000-4000-8000-000000000002'),
+       ('app', 'one', 'FILE', 'contrato.pdf', 'portuguese', '00000000-0000-4000-8000-000000000002')`,
+      );
+      expect((await owner19.query(lookAt19)).rows).toEqual([{
+        sources_to_delete: "3",
+        people_and_groups_that_lose_them: "2",
+        columns_to_drop: "1",
+        migrations_to_forget: "1",
+      }]);
+      for (const time of ["first", "second"])
+      {
+        await owner19.query(backFrom19);
+        expect((await owner19.query(lookAt19)).rows, time).toEqual([{
+          sources_to_delete: "0",
+          people_and_groups_that_lose_them: "0",
+          columns_to_drop: "0",
+          migrations_to_forget: "0",
+        }]);
+      }
+      expect((await owner19.query("SELECT kind, address FROM source")).rows).toEqual([
+        { kind: "SITE", address: "https://um.exemplo.test/" },
+      ]);
+      expect((await addAsBefore()).rowCount).toBe(0);
+      expect(
+        (await owner19.query(
+          `SELECT qual LIKE '%owner%' AS named FROM pg_policies
+       WHERE schemaname = 'services_knowledge' AND tablename = 'source' AND policyname = 'tenant_isolation'`,
+        )).rows,
+      ).toEqual([{ named: false }]);
+    }
+    finally
+    {
+      await owner19.end();
+      await environment19.stop();
+    }
+  },
+  300000,
+);
