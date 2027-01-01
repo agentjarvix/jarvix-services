@@ -101,7 +101,7 @@ it("reports nothing when every row is valid", async () =>
   expect(report).not.toHaveBeenCalled();
 });
 
-it("says who is reading to Wikidata and to OpenStreetMap", async () =>
+it("says who is reading to Wikidata, to OpenStreetMap and to IBGE", async () =>
 {
   const answer = fetchOf(goodBindings, goodElements);
   const told = new Map<string, string | null>();
@@ -114,4 +114,5 @@ it("says who is reading to Wikidata and to OpenStreetMap", async () =>
   const name = "JarvixAgent/1.0 (+https://agentjarvix.com/agent)";
   expect(told.get("query-next.wikidata.org")).toBe(name);
   expect(told.get("overpass-api.de")).toBe(name);
+  expect(told.get("servicodados.ibge.gov.br")).toBe(name);
 });

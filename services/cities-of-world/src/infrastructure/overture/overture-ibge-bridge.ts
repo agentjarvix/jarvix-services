@@ -5,10 +5,8 @@ import {
   type OvertureIbgeBridge,
 } from "../../application/overture/overture-divisions-contract.ts";
 import { readIbgeMunicipalities } from "../ibge/ibge-municipalities.ts";
+import { readerUserAgent } from "../web/reader-user-agent.ts";
 import type { OvertureSourceCity } from "./divisions-extract.ts";
-
-/** Who is reading: the agent's name and the page that explains it. */
-const readerUserAgent = "JarvixAgent/1.0 (+https://agentjarvix.com/agent)";
 
 const municipalityCode = z.string().regex(/^\d{7}$/u);
 const wikidataId = z.string().regex(/^Q[1-9]\d*$/u);
