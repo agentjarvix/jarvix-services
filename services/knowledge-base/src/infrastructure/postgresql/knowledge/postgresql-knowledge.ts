@@ -1215,6 +1215,10 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
           )
           .where("id", "in", waiting.map(({ id }) => id)).execute();
       }
+      if (decision === "CONFIRMED")
+      {
+        for (const { id } of waiting) await moveCorrections(transaction, id);
+      }
       // An answer that was lost makes the platform ask again: what is as the person decided is not superseded.
       const decided = new Set([
         ...waiting,
@@ -2246,6 +2250,67 @@ async function insertSource(
   return inserted.id;
 }
 
+/** The text of a passage without the line of the headings above it, which it starts with when it has a heading. */
+function bodyOf(passage: RawBuilder<unknown>): RawBuilder<string>
+{
+  return sql<string>`CASE
+    WHEN strpos(${passage}.text, E'\n') > 0
+      AND right(split_part(${passage}.text, E'\n', 1), length(${passage}.heading)) = ${passage}.heading
+    THEN substr(${passage}.text, strpos(${passage}.text, E'\n') + 1) ELSE ${passage}.text END`;
+}
+
+/**
+ * The notes that correct this document go with the text they correct when only the headings above it change: to the same
+ * path, or to the only new path that has the text when theirs is not there any more. It compares this version, which has
+ * just come into force, with the one in force before it, so a text that was already somewhere else is never taken for
+ * the one that was corrected. A note whose passage had already changed, or whose text is not found, stays as it is.
+ */
+async function moveCorrections(transaction: Kysely<DB>, versionId: string): Promise<void>
+{
+  await sql`
+    WITH in_force AS (
+      SELECT v.id, v.number, v.document_id, d.platform_id, d.tenant_id, 'd_' || v.document_id || '/' AS key_start
+      FROM document_version v JOIN document d ON d.id = v.document_id
+      WHERE v.id = ${versionId}
+    ), before AS (
+      SELECT v.id FROM document_version v JOIN in_force ON v.document_id = in_force.document_id
+      WHERE v.number < in_force.number AND v.confirmed_at IS NOT NULL
+      ORDER BY v.number DESC LIMIT 1
+    ), corrected AS (
+      SELECT note.id, note.replaces_key, note.replaces_version, was.path, was.text, ${
+        bodyOf(sql`was`)
+      } AS body
+      FROM in_force
+      JOIN source note ON note.platform_id = in_force.platform_id AND note.tenant_id = in_force.tenant_id
+        AND note.kind = 'NOTE' AND note.removed_at IS NULL
+        AND starts_with(note.replaces_key, in_force.key_start)
+      JOIN before ON true
+      JOIN passage was ON was.version_id = before.id AND was.path = substr(note.replaces_key, 40)
+      JOIN document_version read_one ON read_one.document_id = in_force.document_id
+        AND read_one.number = note.replaces_version
+      JOIN passage as_read ON as_read.version_id = read_one.id AND as_read.path = was.path
+        AND as_read.text = was.text
+    ), found AS (
+      SELECT corrected.id, corrected.replaces_key, corrected.replaces_version, min(p.path) AS path
+      FROM corrected
+      JOIN in_force ON true
+      JOIN passage p ON p.version_id = in_force.id AND ${bodyOf(sql`p`)} = corrected.body
+      WHERE CASE
+        WHEN EXISTS (SELECT 1 FROM passage there WHERE there.version_id = in_force.id AND there.path = corrected.path)
+        THEN p.path = corrected.path AND p.text <> corrected.text
+        ELSE NOT EXISTS (
+          SELECT 1 FROM passage was JOIN before ON was.version_id = before.id WHERE was.path = p.path
+        ) END
+      GROUP BY corrected.id, corrected.replaces_key, corrected.replaces_version
+      HAVING count(*) = 1
+    )
+    UPDATE source SET replaces_key = in_force.key_start || found.path, replaces_version = in_force.number
+    FROM found, in_force
+    WHERE source.id = found.id AND source.platform_id = in_force.platform_id AND source.tenant_id = in_force.tenant_id
+      AND source.replaces_key = found.replaces_key AND source.replaces_version = found.replaces_version`
+    .execute(transaction);
+}
+
 async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): Promise<SavedVersion>
 {
   const source = await transaction.selectFrom("source").select("language").where("id", "=", version.sourceId)
@@ -2333,5 +2398,6 @@ async function insertVersion(transaction: Kysely<DB>, version: VersionToSave): P
     }).execute();
     ordinal += 1;
   }
+  if (!waits) await moveCorrections(transaction, saved.id);
   return { documentId, versionId: saved.id, version: number, changed: true };
 }

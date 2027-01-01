@@ -75,7 +75,8 @@ Docling, or its workers are fewer, slices of pages have to come back, and that i
 The owner corrects what a passage says with a note that names the passage and the version they read (`replaces`, in
 `add_note` and `correct_note`). The document stays as it is. The note comes right before the passage in a search, and
 holds only for what it says. Whether the passage still says what the owner read is worked out at each read: `SAME`,
-`CHANGED` or `GONE`.
+`CHANGED` or `GONE`. When a new version comes into force and only the headings above the text changed, the note goes
+with the text: it then names the new passage and the new version.
 
 A Word file (`.docx`) and a spreadsheet (`.xlsx`) are read by the same Docling and known by what is inside them; the
 formats of before 2007 are not read. A Word file is divided as a PDF is, with no pages, because where one ends depends
