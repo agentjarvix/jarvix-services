@@ -21,6 +21,8 @@ for a place, with ids, times and kinds.
   20 s) for a site read ahead of time. With no free place the page waits in the line, and answers `BUSY` when its time
   passes. With `waitSeconds` it waits less; with 0 it answers `BUSY` at once unless a place is free now. More pages at
   once come from more pods.
+- It says who it is: the name of the Chrome that is running, and then `JarvixAgent/1.0` with the page that explains it. A
+  site that refuses it is respected.
 - Each page opens in a context of its own: no cookie, no sign-in, nothing from the page before. Downloads are refused,
   dialogs dismissed, popups closed, and images, fonts and media never load.
 - Only the clients named in `WEB_BROWSER_TRUSTED_CLIENTS` get in, whatever their signature: no agent's access does. The

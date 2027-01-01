@@ -20,6 +20,8 @@ import { ChromiumSessionEngine } from "../../src/infrastructure/browser/chromium
 
 /** A made-up system on this machine, reachable under three names, each of them a different host to the engine. */
 const posts: string[] = [];
+/** The headers that the page of the signed-in person was asked with. */
+const askedWith: IncomingMessage["headers"][] = [];
 let site: Server;
 let inside: Server;
 let insidePort = 0;
@@ -100,7 +102,12 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
       );
     }
   }
-  else if (path === "/me") html(response, `<p>cookie:${cookie}</p>`);
+  else if (path === "/who") html(response, `<p>agent:${request.headers["user-agent"] ?? ""}</p>`);
+  else if (path === "/me")
+  {
+    askedWith.push(request.headers);
+    html(response, `<p>cookie:${cookie}</p>`);
+  }
   else if (path === "/form" && request.method === "GET")
   {
     html(
@@ -449,6 +456,25 @@ describe("The sign-in", () =>
     }
   });
 
+  it("still sends the cookies of the person in a request whose listed names were corrected", async () =>
+  {
+    const { session, page } = await opened();
+    try
+    {
+      askedWith.length = 0;
+      await session.act({ action: "follow", ref: refOf(page, "link", "Who am I") }, never);
+      expect(askedWith).toHaveLength(1);
+      expect(askedWith[0]?.cookie).toBe("sid=ana");
+      // The browser lists HeadlessChrome by itself, so a list without it is one that was corrected.
+      expect(askedWith[0]?.["sec-ch-ua"]).toMatch(/"Chromium";v="\d+"/u);
+      expect(askedWith[0]?.["sec-ch-ua"]).not.toMatch(/headless/iu);
+    }
+    finally
+    {
+      await session.close();
+    }
+  });
+
   it("signs in in two steps, when the name comes first and the password on the next page", async () =>
   {
     const { session, page } = await opened("/step1");
@@ -707,6 +733,16 @@ describe("A site with no sign-in", () =>
     {
       await session.close();
     }
+  });
+
+  it("is told which Chrome is running and that it is the agent of Jarvix", async () =>
+  {
+    const { session, page } = await visited("/who");
+    await session.close();
+    expect(page).toMatch(
+      /agent:Mozilla\/5\.0 .* Chrome\/\d+\.\S+ Safari\/537\.36 \(compatible; JarvixAgent\/1\.0; \+https:\/\/agentjarvix\.com\/agent\)/u,
+    );
+    expect(page).not.toMatch(/headless/iu);
   });
 
   it("goes to an address of the site and never out of it, also when the site itself leads out", async () =>
