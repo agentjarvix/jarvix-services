@@ -18,7 +18,8 @@ One program, one command per kind of work:
 
 Tools, for the model and the platform: `save_reminder`, `find_reminders`, `complete_reminder`, `delete_reminder`,
 `offer_reminder`, `insist_again`, `link_work_reminder`, `complete_work_reminders`, `set_work_reminders_open`,
-`fire_talk_alerts`, and `erase_person` and `erase_group` for the right to be forgotten.
+`fire_talk_alerts`, and `erase_person`, `erase_group`, `erase_agent` and `erase_tenant` for the right to be forgotten.
+`erase_tenant` is for the whole customer, so it is the one tool that takes a call with no agent.
 
 Proposals, tasks heard in a group that wait for its yes: `propose_reminder`, `accept_proposals` and `discard_proposals`
 for the model. The service sends `reminder.proposed` for each one. When the group's conversation settles, the platform

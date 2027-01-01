@@ -4,6 +4,8 @@ import {
   type AccessVerifier,
   CallerHeaderInvalid,
   CallerRefused,
+  type PlatformCaller,
+  readPlatformCaller,
   readServiceCaller,
 } from "@agentjarvix/sdk/access";
 import { mcpRequestListener } from "@agentjarvix/sdk/mcp";
@@ -12,10 +14,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { IReminderRepository } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import type { IRoutineRepository } from "../../domain/repositories/routine/i-routine-repository.ts";
 import { reportError } from "../sentry/error-reports.ts";
-import { type CustomerCaller, withCustomer } from "./customer-caller.ts";
+import { type PlatformCustomerCaller, scopeOf, withAgent, withCustomer } from "./customer-caller.ts";
 import { registerReminderResources } from "./reminder-resources.ts";
 import { registerPlatformReminderTools, registerReminderTools } from "./reminder-tools.ts";
-import { reminderAudience, reminderPlatformAudience } from "./reminders-audience.ts";
+import { reminderAudience } from "./reminders-audience.ts";
 import { registerPlatformRoutineTools, registerRoutineTools } from "./routine-tools.ts";
 import type { ResultLog } from "./tool-result-size.ts";
 
@@ -49,9 +51,12 @@ const surfaces: Readonly<Record<string, RemindersSurface>> = {
   "/mcp/platform": "PLATFORM",
 };
 
-/** The tools and resources offered to one call on one path, for the person and group the caller names. */
+/**
+ * The tools and resources offered to one call on one path, for the person and group the caller names. Only the platform's
+ * path serves a call that names no agent, which is for the whole customer.
+ */
 export function createRemindersMcpServer(
-  caller: CustomerCaller,
+  caller: PlatformCustomerCaller,
   dependencies: RemindersMcpDependencies,
   surface: RemindersSurface,
 ): McpServer
@@ -59,12 +64,11 @@ export function createRemindersMcpServer(
   const server = new McpServer({ name: "reminders", version: "0.1.0" });
   if (surface === "PLATFORM")
   {
-    const scope = { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId };
-    registerPlatformReminderTools(server, reminderPlatformAudience(caller), dependencies, scope);
-    registerPlatformRoutineTools(server, dependencies, scope);
+    registerPlatformReminderTools(server, caller, dependencies);
+    registerPlatformRoutineTools(server, caller, dependencies);
     return server;
   }
-  const audience = reminderAudience(caller);
+  const audience = reminderAudience(withAgent(caller));
   registerReminderTools(server, audience, dependencies);
   registerRoutineTools(server, audience, dependencies);
   registerReminderResources(server, audience, dependencies);
@@ -89,17 +93,20 @@ function bearer(request: IncomingMessage): string | undefined
 async function callerOf(
   request: IncomingMessage,
   dependencies: RemindersMcpDependencies,
-): Promise<CustomerCaller | number>
+  surface: RemindersSurface,
+): Promise<PlatformCustomerCaller | number>
 {
   const access = bearer(request);
   if (access === undefined) return 401;
   try
   {
     const platformId = await dependencies.verify(access);
-    const caller = readServiceCaller(
-      { get: (name) => header(request, name.toLowerCase()) ?? null },
-      { platformId, trusted: dependencies.trustedClients.has(platformId) },
-    );
+    const headers = { get: (name: string) => header(request, name.toLowerCase()) ?? null };
+    const verified = { platformId, trusted: dependencies.trustedClients.has(platformId) };
+    // Only the platform's own path takes a call for the whole customer, with no agent: the model's path needs one.
+    const caller: PlatformCaller = surface === "PLATFORM"
+      ? readPlatformCaller(headers, verified)
+      : readServiceCaller(headers, verified);
     // A call of the earlier kind names no customer: refused, never served as the agent's own.
     return withCustomer(caller) ?? 400;
   }
@@ -120,17 +127,18 @@ async function answer(
   surface: RemindersSurface,
 ): Promise<void>
 {
-  const caller = await callerOf(request, dependencies);
+  const caller = await callerOf(request, dependencies, surface);
   if (typeof caller === "number")
   {
     response.writeHead(caller).end();
     return;
   }
   // What the call says about its caller is kept as the latest, so a later alert reaches them in their zone.
-  if (caller.personId !== undefined)
+  // A call for the whole customer names no agent to keep it for.
+  if (caller.personId !== undefined && caller.agentId !== undefined)
   {
     await dependencies.reminders.noteCaller(
-      { platformId: caller.platformId, tenantId: caller.tenantId, agentId: caller.agentId },
+      scopeOf(withAgent(caller)),
       {
         personId: caller.personId,
         ...(caller.timeZone === undefined ? {} : { timeZone: caller.timeZone }),

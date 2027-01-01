@@ -7,7 +7,12 @@ import type {
   ReminderRecipient,
   ReminderScope,
 } from "../../domain/repositories/reminder/i-reminder-repository.ts";
-import type { ReminderAudience, ReminderGroupAudience } from "./reminders-audience.ts";
+import { type PlatformCustomerCaller, scopeOf, withAgent } from "./customer-caller.ts";
+import {
+  type ReminderAudience,
+  type ReminderGroupAudience,
+  reminderPlatformAudience,
+} from "./reminders-audience.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
 
 /** A query returns at most this many Reminders. */
@@ -526,6 +531,10 @@ const EraseGroupOutputSchema = z.strictObject({ erased: z.literal(true) });
 const EraseAgentInputSchema = z.strictObject({});
 
 const EraseAgentOutputSchema = z.strictObject({ erased: z.literal(true) });
+
+const EraseTenantInputSchema = z.strictObject({});
+
+const EraseTenantOutputSchema = z.strictObject({ erased: z.literal(true) });
 
 const ErasePersonInputSchema = z.strictObject({
   personId: z.string().min(1).max(200).describe("The person who was erased, as the platform knows them."),
@@ -1087,11 +1096,13 @@ async function workRecipients(
  */
 export function registerPlatformReminderTools(
   server: McpServer,
-  audience: ReminderGroupAudience | null,
+  caller: PlatformCustomerCaller,
   dependencies: ReminderToolDependencies,
-  scope: ReminderScope,
 ): void
 {
+  // Every tool but the one that erases the customer is for one agent: these refuse a call that names none.
+  const agentScope = (): ReminderScope => scopeOf(withAgent(caller));
+  const callAudience = (): ReminderGroupAudience | null => reminderPlatformAudience(withAgent(caller));
   const { reminders, log, now, timeZone } = dependencies;
 
   server.registerTool("fire_talk_alerts", {
@@ -1102,6 +1113,7 @@ export function registerPlatformReminderTools(
   }, (input) =>
     sized(log, "fire_talk_alerts", async () =>
     {
+      const audience = callAudience();
       if (audience === null) return { fired: [], refused: noPersonRefusal };
       // In a group's conversation the group alone decides who the alerts fire for; the caller's own id is for no group.
       const fired = await reminders.fireTalkAlerts(
@@ -1124,6 +1136,7 @@ export function registerPlatformReminderTools(
   }, (input) =>
     sized(log, "ask_proposals", async () =>
     {
+      const audience = callAudience();
       if (audience?.owner.kind !== "GROUP") return { proposals: [], refused: proposalPlaceRefusal };
       const asked = await reminders.askProposals(audience.scope, audience.owner.id, input.askedAt);
       return {
@@ -1146,11 +1159,13 @@ export function registerPlatformReminderTools(
     outputSchema: DiscardProposalsOutputSchema,
   }, (input) =>
     sized(log, "discard_proposals", async () =>
-      audience?.owner.kind !== "GROUP"
-        ? { discarded: [], refused: proposalPlaceRefusal }
-        : {
-          discarded: await reminders.discardProposals(audience.scope, [audience.owner], input.reminderIds),
-        }));
+    {
+      const audience = callAudience();
+      if (audience?.owner.kind !== "GROUP") return { discarded: [], refused: proposalPlaceRefusal };
+      return {
+        discarded: await reminders.discardProposals(audience.scope, [audience.owner], input.reminderIds),
+      };
+    }));
 
   server.registerTool("erase_person", {
     description:
@@ -1160,7 +1175,7 @@ export function registerPlatformReminderTools(
   }, (input) =>
     sized(log, "erase_person", async () =>
     {
-      await reminders.erasePerson(scope, input.personId);
+      await reminders.erasePerson(agentScope(), input.personId);
       return { erased: true as const };
     }));
 
@@ -1172,7 +1187,19 @@ export function registerPlatformReminderTools(
   }, () =>
     sized(log, "erase_agent", async () =>
     {
-      await reminders.eraseAgent(scope);
+      await reminders.eraseAgent(agentScope());
+      return { erased: true as const };
+    }));
+
+  server.registerTool("erase_tenant", {
+    description:
+      "The last agent of the customer was erased: every list, Reminder, routine, alert, talk alert, notice, zone and group member of the customer leaves, whichever agent kept it. Another customer's stay. Calling again changes nothing, so the platform repeats it until it is done.",
+    inputSchema: EraseTenantInputSchema,
+    outputSchema: EraseTenantOutputSchema,
+  }, () =>
+    sized(log, "erase_tenant", async () =>
+    {
+      await reminders.eraseTenant({ platformId: caller.platformId, tenantId: caller.tenantId });
       return { erased: true as const };
     }));
 
@@ -1184,7 +1211,7 @@ export function registerPlatformReminderTools(
   }, (input) =>
     sized(log, "erase_group", async () =>
     {
-      await reminders.eraseGroup(scope, input.groupId);
+      await reminders.eraseGroup(agentScope(), input.groupId);
       return { erased: true as const };
     }));
 
@@ -1201,6 +1228,7 @@ export function registerPlatformReminderTools(
       "complete_work_reminders",
       async () =>
       {
+        const audience = callAudience();
         if (audience === null) return { completed: [], refused: noPersonRefusal };
         const open = input.reminderId === null
           ? await reminders.find(audience.scope, audience.owners, {
@@ -1239,6 +1267,7 @@ export function registerPlatformReminderTools(
   }, (input) =>
     sized(log, "set_work_reminders_open", async () =>
     {
+      const audience = callAudience();
       if (audience === null) return { changed: [], refused: noPersonRefusal };
       const open = await reminders.find(audience.scope, audience.owners, {
         status: "OPEN",
@@ -1268,6 +1297,7 @@ export function registerPlatformReminderTools(
   }, (input) =>
     sized(log, "link_work_reminder", async () =>
     {
+      const audience = callAudience();
       if (audience === null) return { status: "REFUSED" as const, code: "REMINDER_UNAVAILABLE" as const };
       const entry = await reminders.read(audience.scope, audience.owners, input.reminderId);
       if (entry === null || entry.reminder.completedAt !== null || entry.reminder.proposedAt !== null)

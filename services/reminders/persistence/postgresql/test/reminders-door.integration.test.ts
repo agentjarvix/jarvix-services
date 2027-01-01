@@ -9,6 +9,7 @@ import { z } from "zod";
 import { ReminderEventSchema } from "../../../src/application/notices/reminder-events.ts";
 import type { ReminderNoticeSender } from "../../../src/application/notices/reminder-notice-delivery.ts";
 import { sweepDueReminders } from "../../../src/application/notices/reminder-sweep.ts";
+import type { ReminderScope } from "../../../src/domain/repositories/reminder/i-reminder-repository.ts";
 import { remindersMcpHttpServer } from "../../../src/infrastructure/mcp/reminders-mcp-server.ts";
 import type { DB } from "../../../src/infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlReminders } from "../../../src/infrastructure/postgresql/reminder/postgresql-reminders.ts";
@@ -273,4 +274,141 @@ it("erases a agent with everything it holds, leaves the other agent as it was, a
   expect((await tool(kept, "find_reminders", { status: "OPEN" }, FoundSchema)).reminders).toHaveLength(1);
   expect(await tool(gone, "erase_agent", {}, ErasedAgentSchema, "PLATFORM")).toEqual({ erased: true });
   expect(await rowsOf(kept)).toBe(before);
+});
+
+/** Every table that keeps what is a customer's. */
+const tenantTables = [...agentTables, "routine"] as const;
+
+interface TableRow
+{
+  readonly name: string;
+}
+
+/** One row in every table for that platform, customer and agent. */
+async function seed(scope: ReminderScope): Promise<void>
+{
+  const ids = [scope.platformId, scope.tenantId, scope.agentId];
+  const list = randomUUID();
+  const reminder = randomUUID();
+  await owner.query(
+    `INSERT INTO reminder_list (platform_id, tenant_id, agent_id, id, owner_id, owner_kind, name)
+      VALUES ($1, $2, $3, $4, 'ana', 'PERSON', 'Casa')`,
+    [...ids, list],
+  );
+  await owner.query(
+    `INSERT INTO reminder (platform_id, tenant_id, agent_id, id, list_id, title) VALUES ($1, $2, $3, $4, $5, 'Pagar a luz')`,
+    [...ids, reminder, list],
+  );
+  await owner.query(
+    `INSERT INTO reminder_alert (platform_id, tenant_id, agent_id, reminder_id, recipient_id, due_at,
+      insist_until_confirmed, idempotency_key) VALUES ($1, $2, $3, $4, 'ana', '2999-01-01T12:00:00Z', false, $5)`,
+    [...ids, reminder, `alert:${reminder}`],
+  );
+  await owner.query(
+    `INSERT INTO reminder_talk_alert (platform_id, tenant_id, agent_id, reminder_id, alert_index, recipient_id,
+      target_person_id) VALUES ($1, $2, $3, $4, 0, 'ana', 'bia')`,
+    [...ids, reminder],
+  );
+  await owner.query(
+    `INSERT INTO reminder_notice (platform_id, tenant_id, agent_id, id, body) VALUES ($1, $2, $3, $4, '{}')`,
+    [...ids, randomUUID()],
+  );
+  await owner.query(
+    `INSERT INTO reminder_person_zone (platform_id, tenant_id, agent_id, person_id, time_zone)
+      VALUES ($1, $2, $3, 'ana', 'UTC')`,
+    ids,
+  );
+  await owner.query(
+    `INSERT INTO reminder_group_member (platform_id, tenant_id, agent_id, group_id, person_id)
+      VALUES ($1, $2, $3, 'casa', 'ana')`,
+    ids,
+  );
+  await owner.query(
+    `INSERT INTO routine (platform_id, tenant_id, agent_id, owner_id, owner_kind, created_by_id, name, instructions,
+      starts_on, run_time, recurrence, time_zone, next_run_at) VALUES ($1, $2, $3, 'ana', 'PERSON', 'ana', 'Resumo',
+      'Faça o resumo', '2999-01-01', '09:00', '{"frequency":"DAILY","interval":1}', 'UTC', '2999-01-01T09:00:00Z')`,
+    ids,
+  );
+}
+
+/** How many rows each table keeps for that platform, customer and agent, in the order of the tables. */
+async function keptBy(scope: ReminderScope): Promise<readonly number[]>
+{
+  const counts: number[] = [];
+  for (const table of tenantTables)
+  {
+    const { rows } = await owner.query<CountRow>(
+      `SELECT count(*)::int AS count FROM ${table} WHERE platform_id = $1 AND tenant_id = $2 AND agent_id = $3`,
+      [scope.platformId, scope.tenantId, scope.agentId],
+    );
+    counts.push(rows[0]?.count ?? 0);
+  }
+  return counts;
+}
+
+it("erases a customer in a call that names no agent: every agent's rows go, another customer's and another platform's with the same ids stay, and asking again changes nothing", async () =>
+{
+  const first = { platformId, tenantId: `customer-${randomUUID()}`, agentId: "agent-1" };
+  const gone = [first, { ...first, agentId: "agent-2" }];
+  const kept = [
+    { ...first, tenantId: `customer-${randomUUID()}` },
+    { ...first, platformId: `app-${randomUUID()}` },
+  ];
+  for (const scope of [...gone, ...kept]) await seed(scope);
+  const one = tenantTables.map(() => 1);
+  const none = tenantTables.map(() => 0);
+  for (const scope of [...gone, ...kept]) expect(await keptBy(scope)).toEqual(one);
+
+  // A table added later with a customer's rows has to be erased too.
+  const { rows: tables } = await owner.query<TableRow>(
+    `SELECT table_name AS name FROM information_schema.columns
+      WHERE table_schema = 'services_reminders' AND column_name = 'tenant_id' ORDER BY 1`,
+  );
+  expect(tables.map((table) => table.name)).toEqual([...tenantTables].sort());
+
+  // With the platform or the customer missing, the function reaches nothing, whoever calls it.
+  const runtime = new pg.Client({ connectionString: environment.connectionUrl("reminders") });
+  await runtime.connect();
+  try
+  {
+    for (const [name, value] of [["app.platform_id", platformId], ["app.tenant_id", first.tenantId]])
+    {
+      await runtime.query("BEGIN");
+      await runtime.query("SELECT set_config($1, $2, true)", [name, value]);
+      await runtime.query("SELECT reminder_erase_tenant()");
+      await runtime.query("COMMIT");
+    }
+  }
+  finally
+  {
+    await runtime.end();
+  }
+  for (const scope of [...gone, ...kept]) expect(await keptBy(scope)).toEqual(one);
+
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp/platform", url), {
+      requestInit: {
+        headers: {
+          authorization: "Bearer access-of-app",
+          "x-jarvix-platform": platformId,
+          "x-jarvix-tenant": first.tenantId,
+        },
+      },
+    }),
+  );
+  try
+  {
+    for (const time of ["first", "second"])
+    {
+      const erased = await client.callTool({ name: "erase_tenant", arguments: {} });
+      expect(erased.structuredContent, time).toEqual({ erased: true });
+      for (const scope of gone) expect(await keptBy(scope), time).toEqual(none);
+      for (const scope of kept) expect(await keptBy(scope), time).toEqual(one);
+    }
+  }
+  finally
+  {
+    await client.close();
+  }
 });

@@ -17,6 +17,7 @@ import type {
   ReminderScope,
   ReminderTalkAlert,
   ReminderTalkTarget,
+  ReminderTenantScope,
   ReminderWindow,
 } from "../../../domain/repositories/reminder/i-reminder-repository.ts";
 import { inScope } from "../agent-transaction.ts";
@@ -878,6 +879,16 @@ export class PostgreSqlReminders implements IReminderRepository
         transaction,
       );
       return rows[0]?.removed ?? 0;
+    });
+  }
+
+  eraseTenant(scope: ReminderTenantScope): Promise<void>
+  {
+    // The function runs with the rights of the table owner, so it reaches every agent of the customer that the call's own
+    // settings name, and nothing when either the platform or the customer is missing.
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      await sql`SELECT reminder_erase_tenant()`.execute(transaction);
     });
   }
 

@@ -451,6 +451,7 @@ it("offers exactly these tools on /mcp and on /mcp/platform, and these three res
       "erase_agent",
       "erase_group",
       "erase_person",
+      "erase_tenant",
       "fire_talk_alerts",
       "link_work_reminder",
       "record_routine_run",

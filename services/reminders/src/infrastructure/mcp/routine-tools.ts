@@ -1,13 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Routine } from "../../domain/entities/routine/routine.ts";
-import type { ReminderScope } from "../../domain/repositories/reminder/i-reminder-repository.ts";
 import type {
   IRoutineRepository,
   RoutineEntry,
   RoutineSaved,
   RoutineTerms,
 } from "../../domain/repositories/routine/i-routine-repository.ts";
+import { type PlatformCustomerCaller, scopeOf, withAgent } from "./customer-caller.ts";
 import {
   given,
   localMoment,
@@ -366,8 +366,8 @@ export function registerRoutineTools(
 /** The tool only the platform calls, at /mcp/platform, when the work of a run ends. */
 export function registerPlatformRoutineTools(
   server: McpServer,
+  caller: PlatformCustomerCaller,
   dependencies: RoutineToolDependencies,
-  scope: ReminderScope,
 ): void
 {
   const { routines, now, log } = dependencies;
@@ -380,7 +380,7 @@ export function registerPlatformRoutineTools(
   }, (input) =>
     sized(log, "record_routine_run", async () =>
     {
-      const recorded = await routines.recordRun(scope, input, now().toISOString());
+      const recorded = await routines.recordRun(scopeOf(withAgent(caller)), input, now().toISOString());
       return recorded === null ? notRecorded : { recorded: true, ...recorded };
     }));
 }

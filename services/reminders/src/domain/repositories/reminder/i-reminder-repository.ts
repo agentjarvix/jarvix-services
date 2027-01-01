@@ -1,15 +1,26 @@
 import type { ReminderList } from "../../entities/reminder/reminder-list.ts";
 import type { Reminder } from "../../entities/reminder/reminder.ts";
 
+/** A customer as a whole: the platform that asked and the customer it names, whichever agent kept what is erased. */
+export interface ReminderTenantScope
+{
+  readonly platformId: string;
+  readonly tenantId: string;
+}
+
 /**
  * Whom every call acts for: the platform that asked, the customer it names and that customer's agent. An agent's id is its
  * own only within its customer. Nothing outside the three is visible.
  */
-export interface ReminderScope
+export interface ReminderScope extends ReminderTenantScope
 {
-  readonly platformId: string;
-  readonly tenantId: string;
   readonly agentId: string;
+}
+
+/** A call that is for one agent, or, with no agent, for the customer as a whole. */
+export interface ReminderCallScope extends ReminderTenantScope
+{
+  readonly agentId?: string;
 }
 
 /** The owner of a list: one person or one group, as the platform names it. */
@@ -306,4 +317,9 @@ export interface IReminderRepository
   eraseGroup(scope: ReminderScope, groupId: string): Promise<number>;
   /** Erase an agent: every list, Reminder, alert, notice, zone and group member it holds. How many rows went; asking again changes nothing. */
   eraseAgent(scope: ReminderScope): Promise<number>;
+  /**
+   * Erase a customer: everything that every agent of the platform and the customer of the scope holds. It reaches the
+   * agents that the scope does not name, which is what the last agent's step needs. Asking again changes nothing.
+   */
+  eraseTenant(scope: ReminderTenantScope): Promise<void>;
 }

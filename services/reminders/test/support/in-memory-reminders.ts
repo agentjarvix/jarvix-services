@@ -16,6 +16,7 @@ import type {
   ReminderScope,
   ReminderTalkAlert,
   ReminderTalkTarget,
+  ReminderTenantScope,
 } from "../../src/domain/repositories/reminder/i-reminder-repository.ts";
 
 interface Agent
@@ -443,5 +444,14 @@ export class InMemoryReminders implements IReminderRepository
   {
     this.erasedAgents.push(scope);
     return Promise.resolve(0);
+  }
+
+  /** The customers a test erased, as the scope the tool gave. */
+  readonly erasedTenants: ReminderTenantScope[] = [];
+
+  eraseTenant(scope: ReminderTenantScope): Promise<void>
+  {
+    this.erasedTenants.push(scope);
+    return Promise.resolve();
   }
 }

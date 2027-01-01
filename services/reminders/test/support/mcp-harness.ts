@@ -114,6 +114,7 @@ const platformTools: ReadonlySet<string> = new Set([
   "erase_group",
   "erase_person",
   "erase_agent",
+  "erase_tenant",
   "link_work_reminder",
   "record_routine_run",
   "set_work_reminders_open",
