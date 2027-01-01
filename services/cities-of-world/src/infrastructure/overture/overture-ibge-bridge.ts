@@ -7,6 +7,9 @@ import {
 import { readIbgeMunicipalities } from "../ibge/ibge-municipalities.ts";
 import type { OvertureSourceCity } from "./divisions-extract.ts";
 
+/** Who is reading: the agent's name and the page that explains it. */
+const readerUserAgent = "JarvixAgent/1.0 (+https://agentjarvix.com/agent)";
+
 const municipalityCode = z.string().regex(/^\d{7}$/u);
 const wikidataId = z.string().regex(/^Q[1-9]\d*$/u);
 const relationId = z.string().regex(/^[1-9]\d*$/u);
@@ -77,7 +80,7 @@ export async function captureOvertureIbgeBridge(
     try
     {
       const response = await fetchRequest(url, {
-        headers: { accept, "user-agent": "Jarvix/1.0 (Overture municipality reference)" },
+        headers: { accept, "user-agent": readerUserAgent },
         signal: requestSignal,
       });
       if (!response.ok) throw new Error(`HTTP ${String(response.status)}`);

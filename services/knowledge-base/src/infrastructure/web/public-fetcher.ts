@@ -4,8 +4,8 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isPublicAddress } from "../../domain/services/public-address.ts";
 
-/** Who is reading: the name of the service and where to learn about it, and no disguise as a browser. */
-export const fetcherUserAgent = "JarvixKnowledgeBase/1.0 (+https://agentjarvix.com)";
+/** Who is reading: the agent's name and the page that explains it, and no disguise as a browser. */
+export const fetcherUserAgent = "JarvixAgent/1.0 (+https://agentjarvix.com/agent)";
 
 /** Why a fetch was refused or failed; the Console shows the customer a plain reason for each. */
 export type FetchFailure =
