@@ -70,8 +70,11 @@ let owner: pg.Pool;
 let url: URL;
 let close: () => Promise<void>;
 let agent: string;
-/** Friday, 2027-01-01, 09:00 in São Paulo. */
-const friday = "2027-01-01T12:00:00.000Z";
+/**
+ * Friday, 2100-01-01, 09:00 in São Paulo. The database stamps a notice with its own clock, so this day has to be ahead of
+ * it.
+ */
+const friday = "2100-01-01T12:00:00.000Z";
 let clock = new Date(friday);
 
 const verify: AccessVerifier = (access) =>
@@ -196,9 +199,9 @@ const contract = {
   newListName: "Tarefas",
   title: "Enviar o contrato",
   assigneeId: bia,
-  dueDate: "2027-01-04",
+  dueDate: "2100-01-04",
   dueTime: "09:00",
-  alerts: [{ kind: "AT", at: "2027-01-04T09:00", insistUntilConfirmed: false }],
+  alerts: [{ kind: "AT", at: "2100-01-04T09:00", insistUntilConfirmed: false }],
 };
 
 async function proposed(input: Record<string, unknown> = {}, headers = inGroup(ana)): Promise<string>
@@ -298,7 +301,7 @@ it("asks once about what was heard until the Group went quiet, the same again fo
       title: "Enviar o contrato",
       list: "Tarefas",
       assigneeId: bia,
-      dueDate: "2027-01-04",
+      dueDate: "2100-01-04",
       dueTime: "09:00",
     },
     {
@@ -306,7 +309,7 @@ it("asks once about what was heard until the Group went quiet, the same again fo
       title: "Reservar a sala",
       notes: "Para dez pessoas",
       list: "Tarefas",
-      dueDate: "2027-01-04",
+      dueDate: "2100-01-04",
       dueTime: "09:00",
     },
   ]);
@@ -328,10 +331,10 @@ it("notes what the Group said yes to, corrected first, with its alerts, and forg
   await ask(later(12));
   const corrected = await tool(inGroup(bia), "save_reminder", {
     reminderId: id,
-    dueDate: "2027-01-05",
-    alerts: [{ kind: "AT", at: "2027-01-05T09:00", insistUntilConfirmed: false }],
+    dueDate: "2100-01-05",
+    alerts: [{ kind: "AT", at: "2100-01-05T09:00", insistUntilConfirmed: false }],
   }, SavedSchema);
-  expect(corrected).toMatchObject({ saved: true, reminder: { dueDate: "2027-01-05", proposal: "ASKED" } });
+  expect(corrected).toMatchObject({ saved: true, reminder: { dueDate: "2100-01-05", proposal: "ASKED" } });
   expect(corrected.notified).toBeUndefined();
   const complete = await tool(inGroup(bia), "complete_reminder", { reminderId: id }, CompletedSchema);
   expect(complete.completed).toBe(false);
@@ -343,7 +346,7 @@ it("notes what the Group said yes to, corrected first, with its alerts, and forg
     { reminderIds: [id, gone] },
     AcceptedSchema,
   );
-  expect(accepted.accepted).toMatchObject([{ id, title: "Enviar o contrato", dueDate: "2027-01-05" }]);
+  expect(accepted.accepted).toMatchObject([{ id, title: "Enviar o contrato", dueDate: "2100-01-05" }]);
   expect(accepted.accepted[0]?.proposal).toBeUndefined();
   expect(accepted.notWaiting).toEqual([gone]);
   expect(
@@ -355,9 +358,9 @@ it("notes what the Group said yes to, corrected first, with its alerts, and forg
   expect(await titles("PROPOSED")).toEqual([]);
   expect(await titles("OPEN")).toEqual(["Enviar o contrato"]);
   // Past every cleanup, what was accepted is there, and its one alert goes to the Group on its corrected day.
-  const early = await sweptAt("2027-01-04T12:01:00Z");
+  const early = await sweptAt("2100-01-04T12:01:00Z");
   expect(early.filter((event) => event.event !== "reminder.proposed")).toEqual([]);
-  const due = await sweptAt("2027-01-05T12:01:00Z");
+  const due = await sweptAt("2100-01-05T12:01:00Z");
   expect(due).toMatchObject([{
     event: "reminder.due",
     payload: { reminderId: id, recipientId: null, groupId: team },
@@ -374,7 +377,7 @@ it("deletes a proposal 24 hours after the question, and one never asked about 48
   await tool(
     inGroup(ana),
     "save_reminder",
-    { newListName: "Mercado", title: "Café", dueDate: "2027-06-01" },
+    { newListName: "Mercado", title: "Café", dueDate: "2100-06-01" },
     SavedSchema,
   );
   const day = 24 * 60;
@@ -451,13 +454,13 @@ it("leaves the proposals out of a daily summary, and waits for nobody's talk", a
   await tool(alone(bia), "save_reminder", {
     newListName: "Resumo",
     title: "Resumo do dia",
-    dueDate: "2027-01-02",
-    alerts: [{ kind: "AT", at: "2027-01-02T07:00", insistUntilConfirmed: false }],
+    dueDate: "2100-01-02",
+    alerts: [{ kind: "AT", at: "2100-01-02T07:00", insistUntilConfirmed: false }],
     recurrence: { frequency: "DAILY", interval: 1 },
     dailySummary: true,
   }, SavedSchema);
   const id = await proposed({
-    dueDate: "2027-01-02",
+    dueDate: "2100-01-02",
     alerts: [{ kind: "WHEN_TALKING", targetPersonId: ana, targetName: "Ana" }],
   });
   const waiting = async (): Promise<number> =>
@@ -466,7 +469,7 @@ it("leaves the proposals out of a daily summary, and waits for nobody's talk", a
       [id],
     )).rows[0]?.count ?? 0;
   expect(await waiting()).toBe(0);
-  const events = await sweptAt("2027-01-02T10:00:00Z");
+  const events = await sweptAt("2100-01-02T10:00:00Z");
   const summary = events.find((event) => event.event === "reminder.daily_summary_due");
   if (summary?.event !== "reminder.daily_summary_due") throw new Error("There is no daily summary");
   expect(summary.payload.reminders).toEqual([]);

@@ -83,8 +83,11 @@ let owner: pg.Pool;
 let url: URL;
 let close: () => Promise<void>;
 let agent: string;
-/** Friday, 2027-01-01, 09:00 in São Paulo. */
-const friday = new Date("2027-01-01T12:00:00Z");
+/**
+ * Friday, 2100-01-01, 09:00 in São Paulo. The database stamps a notice with its own clock, so this day has to be ahead of
+ * it.
+ */
+const friday = new Date("2100-01-01T12:00:00Z");
 let clock = friday;
 
 const verify: AccessVerifier = (access) =>
@@ -250,9 +253,9 @@ async function only(headers: Headers): Promise<z.infer<typeof RoutineSchema> | u
 it("runs a person's routine at its time, once, with what the last run kept", async () =>
 {
   const saved = await tool(alone(ana), "save_routine", monday, SavedSchema);
-  expect(saved.routine).toMatchObject({ state: "ACTIVE", owner: "personal", nextRunAt: "2027-01-04T14:00" });
-  expect(await sweptAt("2027-01-04T16:59:00Z")).toEqual([]);
-  const [first, ...more] = dueIn(await sweptAt("2027-01-04T17:00:10Z"));
+  expect(saved.routine).toMatchObject({ state: "ACTIVE", owner: "personal", nextRunAt: "2100-01-04T14:00" });
+  expect(await sweptAt("2100-01-04T16:59:00Z")).toEqual([]);
+  const [first, ...more] = dueIn(await sweptAt("2100-01-04T17:00:10Z"));
   expect(more).toEqual([]);
   expect(first).toMatchObject({
     name: "Editais novos",
@@ -260,13 +263,13 @@ it("runs a person's routine at its time, once, with what the last run kept", asy
     createdById: ana,
     recipientId: ana,
     groupId: null,
-    dueAt: "2027-01-04T17:00:00Z",
-    deadline: "2027-01-04T19:00:10Z",
+    dueAt: "2100-01-04T17:00:00Z",
+    deadline: "2100-01-04T19:00:10Z",
     lastResult: null,
     lastRunAt: null,
   });
-  expect(await only(alone(ana))).toMatchObject({ running: true, nextRunAt: "2027-01-11T14:00" });
-  expect(await sweptAt("2027-01-04T17:01:00Z")).toEqual([]);
+  expect(await only(alone(ana))).toMatchObject({ running: true, nextRunAt: "2100-01-11T14:00" });
+  expect(await sweptAt("2100-01-04T17:01:00Z")).toEqual([]);
   expect(await record(first, "CHANGED", "Edital 12, até 30/01")).toMatchObject({
     recorded: true,
     paused: false,
@@ -274,17 +277,17 @@ it("runs a person's routine at its time, once, with what the last run kept", asy
   });
   // Told again, the same run changes nothing.
   expect(await record(first, "FAILED")).toMatchObject({ recorded: false, paused: false, runsAgain: false });
-  const [second] = dueIn(await sweptAt("2027-01-11T17:00:00Z"));
-  expect(second).toMatchObject({ lastResult: "Edital 12, até 30/01", lastRunAt: "2027-01-04T17:01:00Z" });
+  const [second] = dueIn(await sweptAt("2100-01-11T17:00:00Z"));
+  expect(second).toMatchObject({ lastResult: "Edital 12, até 30/01", lastRunAt: "2100-01-04T17:01:00Z" });
   // Nothing new and nothing to keep leaves what was kept.
   await record(second, "UNCHANGED");
-  expect(dueIn(await sweptAt("2027-01-18T17:00:00Z"))[0]?.lastResult).toBe("Edital 12, até 30/01");
+  expect(dueIn(await sweptAt("2100-01-18T17:00:00Z"))[0]?.lastResult).toBe("Edital 12, até 30/01");
 });
 
 it("sends a Group's results to the Group, and in private only when who created it asks", async () =>
 {
   const id = await created(inTeam(ana));
-  expect(dueIn(await sweptAt("2027-01-04T17:00:00Z"))[0]).toMatchObject({
+  expect(dueIn(await sweptAt("2100-01-04T17:00:00Z"))[0]).toMatchObject({
     createdById: ana,
     recipientId: null,
     groupId: team,
@@ -309,11 +312,11 @@ it("sends a Group's results to the Group, and in private only when who created i
 it("does not take to the Group what was kept from results sent in private", async () =>
 {
   const id = await created(inTeam(ana), { resultsInPrivate: true });
-  const [first] = dueIn(await sweptAt("2027-01-04T17:00:00Z"));
+  const [first] = dueIn(await sweptAt("2100-01-04T17:00:00Z"));
   expect(first).toMatchObject({ recipientId: ana, groupId: team });
   await record(first, "CHANGED", "Só para a Ana");
   await tool(inTeam(bia), "save_routine", { routineId: id, resultsInPrivate: false }, SavedSchema);
-  expect(dueIn(await sweptAt("2027-01-11T17:00:00Z"))[0]).toMatchObject({
+  expect(dueIn(await sweptAt("2100-01-11T17:00:00Z"))[0]).toMatchObject({
     recipientId: null,
     lastResult: null,
   });
@@ -324,11 +327,11 @@ it("lets any member control a Group's routine and tells the Group who did it fro
   const id = await created(inTeam(ana));
   await tool(inTeam(bia), "pause_routine", { routineId: id }, PausedSchema);
   // Done in the Group's own conversation, where everyone saw it.
-  expect(await sweptAt("2027-01-01T12:01:00Z")).toEqual([]);
+  expect(await sweptAt("2100-01-01T12:01:00Z")).toEqual([]);
   await tool(alone(bia, [team]), "resume_routine", { routineId: id }, SavedSchema);
   await tool(alone(bia, [team]), "delete_routine", { routineId: id }, DeletedSchema);
   expect(
-    changedIn(await sweptAt("2027-01-01T12:02:00Z")).map((item) => [item.action, item.byId, item.groupId]),
+    changedIn(await sweptAt("2100-01-01T12:02:00Z")).map((item) => [item.action, item.byId, item.groupId]),
   )
     .toEqual([["RESUMED", bia, team], ["DELETED", bia, team]]);
   const personal = await created(alone(ana));
@@ -350,7 +353,7 @@ it("refuses one more than the maximum, apart for the person and the Group, and c
   await created(alone(bia));
   // At the maximum, one that is already active can still be changed.
   expect((await tool(alone(ana), "save_routine", { routineId: ids[0], time: "15:00" }, SavedSchema)).routine)
-    .toMatchObject({ nextRunAt: "2027-01-04T15:00" });
+    .toMatchObject({ nextRunAt: "2100-01-04T15:00" });
   await tool(alone(ana), "pause_routine", { routineId: ids[0] }, PausedSchema);
   await created(alone(ana));
   expect((await tool(alone(ana), "resume_routine", { routineId: ids[0] }, SavedSchema)).saved).toBe(false);
@@ -371,16 +374,16 @@ it("pauses after three failures in a row, tells it once, and starts counting aga
   const outcomes = ["FAILED", "CHANGED", "FAILED", "FAILED"];
   for (const [index, day] of days.entries())
   {
-    const [run] = dueIn(await sweptAt(`2027-01-${day}T17:00:00Z`));
+    const [run] = dueIn(await sweptAt(`2100-01-${day}T17:00:00Z`));
     expect(await record(run, outcomes[index] ?? "")).toMatchObject({
       recorded: true,
       paused: false,
       runsAgain: true,
     });
   }
-  const [last] = dueIn(await sweptAt("2027-02-01T17:00:00Z"));
+  const [last] = dueIn(await sweptAt("2100-02-01T17:00:00Z"));
   expect(await record(last, "FAILED")).toMatchObject({ recorded: true, paused: true, runsAgain: false });
-  expect(await sweptAt("2027-02-01T17:01:00Z")).toMatchObject([{
+  expect(await sweptAt("2100-02-01T17:01:00Z")).toMatchObject([{
     event: "routine.changed",
     payload: {
       action: "PAUSED",
@@ -391,9 +394,9 @@ it("pauses after three failures in a row, tells it once, and starts counting aga
       groupId: null,
     },
   }]);
-  expect(await sweptAt("2027-02-08T17:00:00Z")).toEqual([]);
+  expect(await sweptAt("2100-02-08T17:00:00Z")).toEqual([]);
   await tool(alone(ana), "resume_routine", { routineId: id }, SavedSchema);
-  const [again] = dueIn(await sweptAt("2027-02-15T17:00:00Z"));
+  const [again] = dueIn(await sweptAt("2100-02-15T17:00:00Z"));
   expect(await record(again, "FAILED")).toMatchObject({ recorded: true, paused: false, runsAgain: true });
 });
 
@@ -401,15 +404,15 @@ it("skips a run due while another is going on, and gives up one nobody answers f
 {
   await created(alone(ana), { recurrence: { frequency: "DAILY", interval: 1 } });
   const id = (await only(alone(ana)))?.id;
-  clock = new Date("2027-01-01T16:30:00Z");
+  clock = new Date("2100-01-01T16:30:00Z");
   expect((await tool(alone(ana), "run_routine_now", { routineId: id }, StartedSchema)).started).toBe(true);
   expect((await tool(alone(ana), "run_routine_now", { routineId: id }, StartedSchema)).refused).toContain(
     "already going on",
   );
-  const [asked, ...others] = dueIn(await sweptAt("2027-01-01T17:00:00Z"));
+  const [asked, ...others] = dueIn(await sweptAt("2100-01-01T17:00:00Z"));
   expect(others).toEqual([]);
-  expect(await only(alone(ana))).toMatchObject({ running: true, nextRunAt: "2027-01-02T14:00" });
-  expect(changedIn(await sweptAt("2027-01-01T19:31:00Z"))).toMatchObject([{
+  expect(await only(alone(ana))).toMatchObject({ running: true, nextRunAt: "2100-01-02T14:00" });
+  expect(changedIn(await sweptAt("2100-01-01T19:31:00Z"))).toMatchObject([{
     action: "RUN_FAILED",
     runsAgain: true,
     byId: null,
@@ -426,7 +429,7 @@ it("skips a run due while another is going on, and gives up one nobody answers f
 it("records a first run with nothing to tell as a failure, and a later one as unchanged", async () =>
 {
   await created(alone(ana));
-  const [first] = dueIn(await sweptAt("2027-01-04T17:00:00Z"));
+  const [first] = dueIn(await sweptAt("2100-01-04T17:00:00Z"));
   expect(await record(first, "UNCHANGED")).toEqual({
     recorded: true,
     outcome: "FAILED",
@@ -438,18 +441,18 @@ it("records a first run with nothing to tell as a failure, and a later one as un
     groupId: null,
   });
   // Still a first one: the run before it told nothing.
-  const [second] = dueIn(await sweptAt("2027-01-11T17:00:00Z"));
+  const [second] = dueIn(await sweptAt("2100-01-11T17:00:00Z"));
   expect(await record(second, "CHANGED")).toMatchObject({ outcome: "CHANGED", firstRun: true });
-  const [third] = dueIn(await sweptAt("2027-01-18T17:00:00Z"));
+  const [third] = dueIn(await sweptAt("2100-01-18T17:00:00Z"));
   expect(await record(third, "UNCHANGED")).toMatchObject({ outcome: "UNCHANGED", firstRun: false });
 });
 
 it("answers where a result goes as the routine is when its run ends, and starts anew in the Group", async () =>
 {
   const id = await created(inTeam(ana), { resultsInPrivate: true });
-  const [before] = dueIn(await sweptAt("2027-01-04T17:00:00Z"));
+  const [before] = dueIn(await sweptAt("2100-01-04T17:00:00Z"));
   expect(await record(before, "CHANGED", "Edital 12")).toMatchObject({ recipientId: ana, groupId: team });
-  const [moved] = dueIn(await sweptAt("2027-01-11T17:00:00Z"));
+  const [moved] = dueIn(await sweptAt("2100-01-11T17:00:00Z"));
   await tool(inTeam(ana), "save_routine", { routineId: id, resultsInPrivate: false }, SavedSchema);
   expect(await record(moved, "UNCHANGED")).toMatchObject({
     outcome: "FAILED",
@@ -463,19 +466,19 @@ it("tells that a run asked by hand of a paused routine failed, with no next one,
 {
   const id = await created(alone(ana));
   await tool(alone(ana), "pause_routine", { routineId: id }, PausedSchema);
-  await sweptAt("2027-01-01T12:01:00Z");
+  await sweptAt("2100-01-01T12:01:00Z");
   // More failures than the three that pause an active one: there is nothing to pause, so each is told as a failure.
   for (const hour of ["13", "14", "15"])
   {
-    clock = new Date(`2027-01-01T${hour}:00:00Z`);
+    clock = new Date(`2100-01-01T${hour}:00:00Z`);
     expect((await tool(alone(ana), "run_routine_now", { routineId: id }, StartedSchema)).started).toBe(true);
-    const [run] = dueIn(await sweptAt(`2027-01-01T${hour}:01:00Z`));
+    const [run] = dueIn(await sweptAt(`2100-01-01T${hour}:01:00Z`));
     expect(await record(run, "FAILED")).toMatchObject({ recorded: true, paused: false, runsAgain: false });
   }
-  clock = new Date("2027-01-01T16:00:00Z");
+  clock = new Date("2100-01-01T16:00:00Z");
   await tool(alone(ana), "run_routine_now", { routineId: id }, StartedSchema);
-  await sweptAt("2027-01-01T16:01:00Z");
-  expect(changedIn(await sweptAt("2027-01-01T19:01:00Z"))).toMatchObject([{
+  await sweptAt("2100-01-01T16:01:00Z");
+  expect(changedIn(await sweptAt("2100-01-01T19:01:00Z"))).toMatchObject([{
     action: "RUN_FAILED",
     runsAgain: false,
     recipientId: ana,
@@ -485,9 +488,9 @@ it("tells that a run asked by hand of a paused routine failed, with no next one,
 it("opens one run when two sweeps pass at once, and one for several missed while nothing swept", async () =>
 {
   await created(alone(ana), { recurrence: { frequency: "DAILY", interval: 1 } });
-  const both = await Promise.all([sweptAt("2027-01-06T18:00:00Z"), sweptAt("2027-01-06T18:00:00Z")]);
+  const both = await Promise.all([sweptAt("2100-01-06T18:00:00Z"), sweptAt("2100-01-06T18:00:00Z")]);
   expect(both.flatMap(dueIn)).toHaveLength(1);
-  expect((await only(alone(ana)))?.nextRunAt).toBe("2027-01-07T14:00");
+  expect((await only(alone(ana)))?.nextRunAt).toBe("2100-01-07T14:00");
 });
 
 it("pauses a Group's routine when who created it leaves, and runs for whoever resumes it", async () =>
@@ -498,7 +501,7 @@ it("pauses a Group's routine when who created it leaves, and runs for whoever re
   expect((await tool(inTeam(bia, [bia]), "run_routine_now", { routineId: id }, StartedSchema)).refused)
     .toContain("left the Group");
   // It was paused at the database's own time, so the sweep looks well after it.
-  expect(changedIn(await sweptAt("2027-01-04T17:00:00Z"))).toMatchObject([
+  expect(changedIn(await sweptAt("2100-01-04T17:00:00Z"))).toMatchObject([
     { action: "PAUSED", pauseReason: "CREATOR_LEFT", recipientId: null, groupId: team },
   ]);
   const resumed = await tool(inTeam(bia, [bia]), "resume_routine", { routineId: id }, SavedSchema);
@@ -513,13 +516,13 @@ it.each([
   async ({ resultsInPrivate, kept }) =>
   {
     const id = await created(inTeam(ana), { resultsInPrivate });
-    const [first] = dueIn(await sweptAt("2027-01-04T17:00:00Z"));
+    const [first] = dueIn(await sweptAt("2100-01-04T17:00:00Z"));
     await record(first, "CHANGED", "Edital 12");
     const afterAna = inTeam(bia, [bia]);
     expect(await only(afterAna)).toMatchObject({ pausedBecause: "CREATOR_LEFT", resultsInPrivate });
     const resumed = await tool(afterAna, "resume_routine", { routineId: id }, SavedSchema);
     expect(resumed.routine).toMatchObject({ createdById: bia, resultsInPrivate: false });
-    expect(dueIn(await sweptAt("2027-01-11T17:00:00Z"))).toMatchObject([
+    expect(dueIn(await sweptAt("2100-01-11T17:00:00Z"))).toMatchObject([
       { createdById: bia, recipientId: null, groupId: team, lastResult: kept },
     ]);
   },
@@ -527,24 +530,24 @@ it.each([
 
 it("follows the zone of who created it, and comes back to the 31st after a shorter month", async () =>
 {
-  await created(alone(ana), { startsOn: "2027-01-31", recurrence: { frequency: "MONTHLY", interval: 1 } });
-  expect((await only(alone(ana)))?.nextRunAt).toBe("2027-01-31T14:00");
-  await sweptAt("2027-01-31T17:00:00Z");
-  expect((await only(alone(ana)))?.nextRunAt).toBe("2027-02-28T14:00");
-  await sweptAt("2027-02-28T17:00:00Z");
-  expect((await only(alone(ana)))?.nextRunAt).toBe("2027-03-31T14:00");
+  await created(alone(ana), { startsOn: "2100-01-31", recurrence: { frequency: "MONTHLY", interval: 1 } });
+  expect((await only(alone(ana)))?.nextRunAt).toBe("2100-01-31T14:00");
+  await sweptAt("2100-01-31T17:00:00Z");
+  expect((await only(alone(ana)))?.nextRunAt).toBe("2100-02-28T14:00");
+  await sweptAt("2100-02-28T17:00:00Z");
+  expect((await only(alone(ana)))?.nextRunAt).toBe("2100-03-31T14:00");
   await only({ ...alone(ana), "x-jarvix-time-zone": "Europe/Lisbon" });
-  await sweptAt("2027-03-31T13:00:00Z");
-  expect((await only(alone(ana)))?.nextRunAt).toBe("2027-04-30T14:00");
+  await sweptAt("2100-03-31T13:00:00Z");
+  expect((await only(alone(ana)))?.nextRunAt).toBe("2100-04-30T14:00");
 });
 
 it("ends with its last day, and refuses one that would never run", async () =>
 {
   const until = (day: string) => ({ recurrence: { frequency: "DAILY", interval: 1, until: day } });
-  expect((await tool(alone(ana), "save_routine", { ...monday, ...until("2026-12-31") }, SavedSchema)).refused)
+  expect((await tool(alone(ana), "save_routine", { ...monday, ...until("2099-12-31") }, SavedSchema)).refused)
     .toContain("never run");
-  await created(alone(ana), until("2027-01-01"));
-  const [last] = dueIn(await sweptAt("2027-01-01T17:00:00Z"));
+  await created(alone(ana), until("2100-01-01"));
+  const [last] = dueIn(await sweptAt("2100-01-01T17:00:00Z"));
   expect((await only(alone(ana)))?.state).toBe("ENDED");
   expect(await record(last, "FAILED")).toMatchObject({ recorded: true, paused: false, runsAgain: false });
 });
@@ -560,7 +563,7 @@ it("erases routines and what they kept with their person, Group and agent, and k
     )).rows[0]?.count ?? 0;
   await created(alone(ana));
   await created(inTeam(ana), { resultsInPrivate: true });
-  const run = dueIn(await sweptAt("2027-01-04T17:00:00Z")).find((item) => item.groupId === team);
+  const run = dueIn(await sweptAt("2100-01-04T17:00:00Z")).find((item) => item.groupId === team);
   await record(run, "CHANGED", "Só para a Ana");
   await tool({}, "erase_person", { personId: ana }, ErasedSchema);
   expect(await count()).toBe(1);
