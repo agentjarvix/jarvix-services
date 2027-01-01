@@ -26,6 +26,7 @@ import type {
   IKnowledgeRepository,
   KeepResult,
   KeptThing,
+  KeptUnread,
   KnowledgeScope,
   LeftOut,
   NoteToAdd,
@@ -226,6 +227,8 @@ interface ClaimedRow
   readonly uploadLink: string | null;
   readonly keptAt: Date | string | null;
 }
+
+type KeptUnreadRow = Pick<KeptRow, "address" | "lastError" | "nextCheckAt">;
 
 interface KeptRow
 {
@@ -1491,6 +1494,32 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
         keptAt: new Date(row.createdAt).toISOString(),
         state: row.answers ? "ANSWERS" : row.nextCheckAt === null ? "NOT_READ" : "READING",
         reason: row.answers ? null : row.lastError,
+      }));
+    });
+  }
+
+  public listKeptUnread(scope: KnowledgeScope, limit: number): Promise<readonly KeptUnread[]>
+  {
+    const { owners } = scope;
+    if (owners === undefined || owners === "EVERY" || owners.length === 0) return Promise.resolve([]);
+    return inScope(this.database, scope, async (transaction) =>
+    {
+      const { rows } = await sql<KeptUnreadRow>`
+        SELECT s.address, s.next_check_at, s.last_error
+        FROM source s
+        WHERE s.platform_id = ${scope.platformId} AND s.tenant_id = ${scope.tenantId}
+          AND s.owner_id = ANY(${[...owners]}::uuid[]) AND s.removed_at IS NULL AND ${answersFor(scope)}
+          AND NOT EXISTS (
+            SELECT FROM document d
+            JOIN document_version v ON v.document_id = d.id AND v.closed_at IS NULL
+            WHERE d.source_id = s.id AND d.removed_at IS NULL
+          )
+        ORDER BY s.created_at DESC, s.id DESC
+        LIMIT ${limit}`.execute(transaction);
+      return rows.map(({ address, lastError, nextCheckAt }): KeptUnread => ({
+        name: address,
+        state: nextCheckAt === null ? "NOT_READ" : "READING",
+        reason: lastError,
       }));
     });
   }

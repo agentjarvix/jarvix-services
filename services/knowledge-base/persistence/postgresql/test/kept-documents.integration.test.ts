@@ -437,6 +437,35 @@ it("keeps a person's documents to the agent they were kept with", async () =>
   expect(await found(tenant, { ...talk, agent: "agent-two" }, "receita canela")).toHaveLength(0);
 });
 
+it("reads one page of a link, once, and gives each person a source of their own for the same one", async () =>
+{
+  const tenant = newTenant();
+  const address = "https://exemplo.test/blog/receita";
+  pages.set(
+    address,
+    `<title>Bolo</title><main><h1>Bolo</h1><p>O bolo assa por quarenta minutos.</p><a href="/blog/receita/outra">mais</a></main>
+     <footer>Rua das Flores, 10</footer>`,
+  );
+  const p = { person: randomUUID(), groups: [] };
+  const q = { person: randomUUID(), groups: [] };
+  const first = await keepLink(tenant, p, address);
+  expect(await keepLink(tenant, p, address)).toEqual({ status: "THERE", sourceId: first.sourceId });
+  const other = await keepLink(tenant, q, address);
+  expect(other.status).toBe("KEPT");
+  expect(other.sourceId).not.toBe(first.sourceId);
+  expect(await pass()).toEqual([]);
+  expect(fetched).toEqual([address, address]);
+  expect(await keptOf(tenant, p)).toMatchObject([{ address, title: "Bolo", state: "ANSWERS" }]);
+  expect((await found(tenant, q, "quanto tempo assa o bolo")).length).toBeGreaterThan(0);
+  aheadMs += 90 * 86_400_000;
+  await pass();
+  expect(fetched).toHaveLength(2);
+  // The customer's own source at the same address is another one still.
+  const scope = { platformId, tenantId: tenant };
+  const theirs = await store.addSource(scope, { kind: "SITE", address, language: "portuguese" });
+  expect([first.sourceId, other.sourceId]).not.toContain(theirs);
+});
+
 it("draws a page that comes almost empty, and waits for a browser that is away", async () =>
 {
   const tenant = newTenant();
@@ -481,6 +510,48 @@ it("stops trying a link that fails after a day, tells its owner why, and never t
   aheadMs += 30 * 86_400_000;
   await pass();
   expect(fetched).toHaveLength(tries);
+});
+
+it("tells a search what its owners keep that does not answer, and nobody else", async () =>
+{
+  const tenant = newTenant();
+  const p = randomUUID();
+  const group = randomUUID();
+  const gone = "https://exemplo.test/sumiu";
+  await keepLink(tenant, { person: p, groups: [] }, gone);
+  await pass();
+  await keepDocument(tenant, { person: p, groups: [] }, "apolice.pdf", "O seguro cobre vidro.");
+  await keepDocument(tenant, { group }, "escala.pdf", "A escala muda na sexta.");
+  const unread = async (talk: Conversation) =>
+    (await call("/mcp", tenant, talk, "search", { question: "seguro" }, SearchSchema))["notAnswering"];
+  const failed = { name: gone, state: "NOT_READ", problem: "NOT_OPENED" };
+  const file = { name: "apolice.pdf", state: "READING", problem: null };
+  const ofGroup = { name: "escala.pdf", state: "READING", problem: null };
+  expect(await unread({ person: p, groups: [] })).toEqual([file, failed]);
+  // Alone, also what the groups keep; in the group, only what is the group's.
+  expect(await unread({ person: p, groups: [group] })).toEqual([ofGroup, file, failed]);
+  expect(await unread({ person: p, groups: [], group })).toEqual([ofGroup]);
+  const others: readonly Conversation[] = [
+    { person: randomUUID(), groups: [] },
+    { group: randomUUID() },
+    { person: p, groups: [group], agent: "another" },
+    {},
+    // A work run does not say the groups.
+    { person: p },
+    { person: p, groups: [group], byApp: true },
+  ];
+  for (const talk of others) expect(await unread(talk), JSON.stringify(talk)).toBeUndefined();
+  await pass();
+  expect(await unread({ person: p, groups: [group] })).toEqual([failed]);
+  expect(await found(tenant, { person: p, groups: [group] }, "seguro")).toHaveLength(1);
+  for (let place = 0; place < 12; place += 1)
+  {
+    await keepLink(tenant, { person: p, groups: [] }, `https://exemplo.test/${String(place)}`);
+  }
+  const newest = Array.from({ length: 10 }, (_, place) => `https://exemplo.test/${String(11 - place)}`);
+  expect(await unread({ person: p, groups: [] })).toEqual(
+    newest.map((name) => ({ name, state: "READING", problem: null })),
+  );
 });
 
 it("keeps no more than the limit, also when two come at once, and counts each owner alone", async () =>

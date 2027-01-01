@@ -5,6 +5,7 @@ import type {
   IKnowledgeRepository,
   KnowledgeScope,
 } from "../../domain/repositories/i-knowledge-repository.ts";
+import { problemCodeOf, problemCodes } from "../../domain/services/problem-reasons.ts";
 import { type ResultLog, sized } from "./tool-result-size.ts";
 
 /** A search gives this many passages unless it asks for fewer: the answer's cost grows with them. */
@@ -86,7 +87,19 @@ const NeighbourSchema = z.strictObject({
   kept: KeptSchema,
 });
 
-const SearchOutputSchema = z.strictObject({ passages: z.array(PassageSchema) });
+/** The most of them that a search names. */
+const maximumNotAnswering = 10;
+
+const SearchOutputSchema = z.strictObject({
+  passages: z.array(PassageSchema),
+  notAnswering: z.array(z.strictObject({
+    name: z.string().describe("The name of a file that was sent, or the address of a link."),
+    state: z.enum(["READING", "NOT_READ"]),
+    problem: z.enum(problemCodes).nullable(),
+  })).max(maximumNotAnswering).optional().describe(
+    "There only when this person, or this group, asked to keep something that no passage can come from: READING is still being read, and NOT_READ could not be read, for the problem given.",
+  ),
+});
 
 const ReadInputSchema = z.strictObject({
   key: z.string().trim().min(1).max(600).describe("The key of a passage, as a search gave it."),
@@ -177,8 +190,19 @@ export function registerKnowledgeTools(
   }, (input) =>
     sized(log, "search", async () =>
     {
+      // Before the search: what was read between the two is then in one of them at least.
+      const unread = await knowledge.listKeptUnread(scope, maximumNotAnswering);
       const passages = await knowledge.search(scope, input.question, input.limit ?? defaultSearchResults);
-      return { passages: passages.map(givenPassage) };
+      return {
+        passages: passages.map(givenPassage),
+        ...(unread.length === 0 ? {} : {
+          notAnswering: unread.map(({ name, reason, state }) => ({
+            name,
+            state,
+            problem: reason === null ? null : problemCodeOf(reason),
+          })),
+        }),
+      };
     }, (result) => result.passages.length));
 
   server.registerTool("read", {
