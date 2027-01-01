@@ -10,6 +10,7 @@ import {
 import { knowledgeMcpHttpServer } from "../../infrastructure/mcp/knowledge-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
 import { PostgreSqlKnowledge } from "../../infrastructure/postgresql/knowledge/postgresql-knowledge.ts";
+import { lastingPool } from "../../infrastructure/postgresql/lasting-connections.ts";
 import { PostgreSqlConversionLock } from "../../infrastructure/postgresql/postgresql-conversion-lock.ts";
 import { pageFromBrowser } from "../../infrastructure/web/browser-page-fetch.ts";
 import { createClientCredentialsToken } from "../../infrastructure/web/client-credentials-token.ts";
@@ -51,7 +52,7 @@ function positiveInteger(name: string, fallback: number): number
 export async function runServe(shutdown: AbortSignal): Promise<void>
 {
   const logger = pino({ name: "knowledge-base-mcp", level: optionalVariable("LOG_LEVEL") ?? "info" });
-  const pool = new pg.Pool({ connectionString: requiredVariable("KNOWLEDGE_DATABASE_URL"), max: 5 });
+  const pool = lastingPool(requiredVariable("KNOWLEDGE_DATABASE_URL"), 5);
   const database = new Kysely<DB>({
     dialect: new PostgresDialect({ pool }),
     plugins: [new CamelCasePlugin()],

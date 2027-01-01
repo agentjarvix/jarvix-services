@@ -1,10 +1,11 @@
 import { createAccessVerifier } from "@agentjarvix/sdk/access";
 import { CamelCasePlugin, Kysely, PostgresDialect } from "kysely";
 import { setTimeout as sleep } from "node:timers/promises";
-import pg from "pg";
+import type pg from "pg";
 import pino from "pino";
 import { remindersMcpHttpServer } from "../../infrastructure/mcp/reminders-mcp-server.ts";
 import type { DB } from "../../infrastructure/postgresql/generated/database.ts";
+import { lastingPool } from "../../infrastructure/postgresql/lasting-connections.ts";
 import { PostgreSqlReminders } from "../../infrastructure/postgresql/reminder/postgresql-reminders.ts";
 import { PostgreSqlRoutines } from "../../infrastructure/postgresql/routine/postgresql-routines.ts";
 import { reportError, startErrorReports } from "../../infrastructure/sentry/error-reports.ts";
@@ -45,7 +46,7 @@ interface ReminderStore
 
 function reminderStore(): ReminderStore
 {
-  const pool = new pg.Pool({ connectionString: requiredVariable("REMINDERS_DATABASE_URL"), max: 5 });
+  const pool = lastingPool(requiredVariable("REMINDERS_DATABASE_URL"), 5);
   const database = new Kysely<DB>({
     dialect: new PostgresDialect({ pool }),
     plugins: [new CamelCasePlugin()],
