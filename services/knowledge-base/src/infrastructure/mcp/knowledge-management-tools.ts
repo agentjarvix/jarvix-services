@@ -81,6 +81,12 @@ const EraseGroupInputSchema = z.strictObject({
   groupId: z.string().min(1).max(200).describe("The group that was erased."),
 });
 const SourceIdInputSchema = z.strictObject({ sourceId: z.uuid() });
+const EraseSourceInputSchema = z.strictObject({
+  sourceId: z.uuid(),
+  keepCorrections: z.boolean().optional().describe(
+    "True keeps the notes that correct the source. Absent or false erases them with it.",
+  ),
+});
 const DoneOutputSchema = z.strictObject({ done: z.boolean() });
 const SourceIdOutputSchema = z.strictObject({ sourceId: z.string() });
 const AddUploadOutputSchema = z.strictObject({
@@ -683,13 +689,13 @@ export function registerKnowledgeManagementTools(
 
   server.registerTool("erase_source", {
     description:
-      "Erase a source for good: its versions, originals, passages and addresses, and the notes that correct it. It is for the erasure of an agent, when no agent is left for a site that the platform kept; a person who removes a source uses remove_source, which keeps what it said until the tenant is erased. Asking again, or for a source that is not there, answers done.",
-    inputSchema: SourceIdInputSchema,
+      "Erase a source for good: its versions, originals, passages and addresses, and the notes that correct it. It is for the erasure of an agent, when no agent is left for a site that the platform kept; a person who removes a source uses remove_source, which keeps what it said until the tenant is erased. With keepCorrections, the notes that correct it stay, for the same agents. Asking again, or for a source that is not there, answers done.",
+    inputSchema: EraseSourceInputSchema,
     outputSchema: DoneOutputSchema,
   }, (input) =>
     sized(log, "erase_source", async () =>
     {
-      await knowledge.eraseSource(scope, input.sourceId);
+      await knowledge.eraseSource(scope, input.sourceId, input.keepCorrections);
       return { done: true };
     }));
 

@@ -420,8 +420,10 @@ export interface IKnowledgeRepository
    * Erases a source for good, with its versions, originals, passages, addresses and problems, and the notes that
    * correct it and the notes that correct those. It is for the erasure of an agent, which leaves no text behind;
    * a person removing a source uses removeSource. Asking again, or for a source that is not there, changes nothing.
+   * With keepCorrections, for a person who removes a site, every note stays as it is, with its agents, and it never
+   * erases a note.
    */
-  eraseSource(scope: KnowledgeScope, sourceId: string): Promise<void>;
+  eraseSource(scope: KnowledgeScope, sourceId: string, keepCorrections?: boolean): Promise<void>;
   listProblems(scope: KnowledgeScope): Promise<readonly SourceProblemSummary[]>;
   listUnanswered(scope: KnowledgeScope, limit: number): Promise<readonly UnansweredQuestionSummary[]>;
   /** Runtime says a turn ended with no answer in the documents; the same message told twice is kept once. */

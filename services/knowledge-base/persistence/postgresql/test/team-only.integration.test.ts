@@ -314,6 +314,162 @@ it("keeps a correction closed to customers, also after its site is removed", asy
   expect(await seenBy(tenant, "RUNTIME_TEAM", correction, "cofre da diretoria")).toEqual(everything);
 });
 
+interface KeyRow
+{
+  readonly key: string;
+}
+
+interface SourceRows
+{
+  readonly id: string;
+  readonly below: string;
+}
+
+interface ReachRow
+{
+  readonly agents: readonly string[];
+  readonly team: boolean;
+}
+
+interface CountRow
+{
+  readonly count: string;
+}
+
+/** The key of the only passage that answers of a source. */
+async function keyOf(sourceId: string): Promise<string>
+{
+  const { rows } = await owner.query<KeyRow>(
+    `SELECT 'd_' || p.document_id || '/' || p.path AS key
+     FROM passage p JOIN document d ON d.id = p.document_id
+       JOIN document_version v ON v.id = p.version_id AND v.closed_at IS NULL WHERE d.source_id = $1`,
+    [sourceId],
+  );
+  const [row] = rows;
+  if (row === undefined || rows.length > 1) throw new Error("The source has not one passage");
+  return row.key;
+}
+
+/** Every row of the customer below its sources, by the source, as the database has it. */
+async function rowsBelow(tenant: string): Promise<ReadonlyMap<string, string>>
+{
+  const { rows } = await owner.query<SourceRows>(
+    `SELECT s.id, jsonb_build_object('source', to_jsonb(s), 'documents', (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id)
+         FROM document d WHERE d.source_id = s.id),
+       'versions', (SELECT jsonb_agg(to_jsonb(v) ORDER BY v.id) FROM document_version v
+         JOIN document d ON d.id = v.document_id WHERE d.source_id = s.id),
+       'passages', (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM passage p
+         JOIN document d ON d.id = p.document_id WHERE d.source_id = s.id))::text AS below
+     FROM source s WHERE s.tenant_id = $1`,
+    [tenant],
+  );
+  return new Map(rows.map(({ below, id }) => [id, below]));
+}
+
+/** How many rows the customer has in each table that keeps what was read. */
+async function countsOf(tenant: string): Promise<readonly number[]>
+{
+  const tables = [
+    "source",
+    "document",
+    "document_version",
+    "document_original",
+    "passage",
+    "source_problem",
+    "site_address",
+  ];
+  return Promise.all(tables.map(async (table) =>
+    Number(
+      (await owner.query<CountRow>(
+        `SELECT count(*) AS count FROM ${table} WHERE tenant_id = $1`,
+        [tenant],
+      )).rows[0]?.count,
+    )
+  ));
+}
+
+it("erases a site for good and keeps what the team corrected, for the same agents and only for the team", async () =>
+{
+  const [tenant, neighbour] = [`tenant-${randomUUID()}`, `tenant-${randomUUID()}`];
+  const address = `https://${randomUUID()}.exemplo.test/`;
+  const siteOf = async (customer: string): Promise<string> =>
+  {
+    const siteId = randomUUID();
+    await manage(customer, "add_source", {
+      kind: "SITE",
+      address,
+      language: "portuguese",
+      siteId,
+      hasSignIn: false,
+      agentIds: ["agent-one"],
+      teamOnly: true,
+    }, SourceIdSchema);
+    for (const text of ["A chave do cofre fica na portaria.", "A chave do cofre fica na secretaria."])
+    {
+      await manage(customer, "keep_site_page", {
+        siteId,
+        url: address,
+        html: `<title>Cofre</title><p>${text}</p>`,
+        useNow: false,
+      }, AnythingSchema);
+    }
+    return siteId;
+  };
+  const [site, other] = [await siteOf(tenant), await siteOf(neighbour)];
+  const noteOn = async (sourceId: string, version: number, text: string): Promise<string> =>
+    (await manage(tenant, "add_note", {
+      text,
+      language: "portuguese",
+      replaces: { key: await keyOf(sourceId), version },
+    }, SourceIdSchema)).sourceId;
+  const correction = await noteOn(site, 2, "A chave do cofre fica com o gerente.");
+  const again = await noteOn(correction, 1, "O gerente guarda a chave na gaveta.");
+  const before = await rowsBelow(tenant);
+  const untouched = await rowsBelow(neighbour);
+
+  const erase = { sourceId: site, keepCorrections: true };
+  expect(await manage(tenant, "erase_source", erase, DoneSchema)).toEqual({ done: true });
+  const after = await rowsBelow(tenant);
+  // Two notes, each with its document, its version and its passage, and nothing else of the customer.
+  expect(await countsOf(tenant)).toEqual([2, 2, 2, 0, 2, 0, 0]);
+  expect(after).toEqual(new Map([...before].filter(([id]) => id === correction || id === again)));
+  const { rows: reach } = await owner.query<ReachRow>(
+    "SELECT agent_ids AS agents, team_only AS team FROM source WHERE tenant_id = $1",
+    [tenant],
+  );
+  expect(reach).toEqual([{ agents: ["agent-one"], team: true }, { agents: ["agent-one"], team: true }]);
+  // Both notes are found by their own words.
+  expect(await seenBy(tenant, "RUNTIME_TEAM", correction, "cofre")).toEqual({ ...everything, passages: 2 });
+  expect(await seenBy(tenant, "RUNTIME_CUSTOMER", correction, "cofre")).toEqual(nothing);
+  expect(await rowsBelow(neighbour)).toEqual(untouched);
+
+  // Again, for the other customer's site, and for a note, it changes nothing.
+  for (const sourceId of [site, other, correction])
+  {
+    expect(await manage(tenant, "erase_source", { ...erase, sourceId }, DoneSchema)).toEqual({ done: true });
+  }
+  expect(await rowsBelow(tenant)).toEqual(after);
+  expect(await rowsBelow(neighbour)).toEqual(untouched);
+});
+
+it("erases the corrections of a site with it when nobody asks to keep them", async () =>
+{
+  for (const choice of [{}, { keepCorrections: false }])
+  {
+    const tenant = `tenant-${randomUUID()}`;
+    const site = await teamSite(tenant, "O gerador da clínica fica no subsolo.", false);
+    await manage(tenant, "add_note", {
+      text: "O gerador agora fica no telhado.",
+      language: "portuguese",
+      replaces: { key: await keyOf(site), version: 1 },
+    }, SourceIdSchema);
+    expect(await manage(tenant, "erase_source", { sourceId: site, ...choice }, DoneSchema)).toEqual({
+      done: true,
+    });
+    expect(await countsOf(tenant)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+  }
+});
+
 it("gives the original of a team-only document only to the team, and sees it all with no agent", async () =>
 {
   const tenant = `tenant-${randomUUID()}`;

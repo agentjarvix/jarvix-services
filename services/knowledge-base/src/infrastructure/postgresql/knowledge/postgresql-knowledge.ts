@@ -1115,11 +1115,18 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
     });
   }
 
-  public eraseSource(scope: KnowledgeScope, sourceId: string): Promise<void>
+  public eraseSource(scope: KnowledgeScope, sourceId: string, keepCorrections = false): Promise<void>
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      // The statement names the tenant itself, as eraseTenant does, and everything below a source goes with it.
+      // Each statement names the tenant itself, as eraseTenant does, and everything below a source goes with it.
+      if (keepCorrections)
+      {
+        await sql`DELETE FROM source
+          WHERE platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}
+            AND id = ${sourceId} AND kind <> 'NOTE'`.execute(transaction);
+        return;
+      }
       await sql`
         ${withCorrections(scope, sourceId)}
         DELETE FROM source
