@@ -27,7 +27,12 @@ const FindCityOutputSchema = z.strictObject({
   narrowFirst: z.boolean().describe(
     "More cities match than a question offers: ask something that narrows them.",
   ),
+  countryNotRecognized: z.literal(true).optional().describe(
+    "Present only when no city came and the country given is not one the catalog knows: the country is what failed, not the city. Ask the person which country they mean; never say the city is missing.",
+  ),
 });
+
+type FindCityOutput = z.infer<typeof FindCityOutputSchema>;
 
 /** The label is made here, as Jarvix made it, so a model never writes it. */
 function cityOption({ regionId, name, subdivision }: RegionCityCandidate): CityOption
@@ -38,7 +43,7 @@ function cityOption({ regionId, name, subdivision }: RegionCityCandidate): CityO
 /** Jarvix's lookup of the cities a place name may mean, for where a person lives and for a Case's city. */
 export function registerCityLookupTools(
   server: McpServer,
-  regions: Pick<IRegionRepository, "searchCities">,
+  regions: Pick<IRegionRepository, "searchCities" | "isCountryKnown">,
   log: ResultLog,
 ): void
 {
@@ -57,10 +62,14 @@ export function registerCityLookupTools(
         ...(input.country == null ? {} : { country: input.country }),
       }));
       const cities = found.slice(0, maximumFoundCities);
-      return {
+      const countryNotRecognized = found.length === 0 && input.country != null
+        && !await regions.isCountryKnown(input.country);
+      const answer: FindCityOutput = {
         cities,
         choiceOptions: cities.map(cityOption),
         narrowFirst: found.length > maximumFoundCities,
+        ...(countryNotRecognized ? { countryNotRecognized: true } : {}),
       };
+      return answer;
     }));
 }

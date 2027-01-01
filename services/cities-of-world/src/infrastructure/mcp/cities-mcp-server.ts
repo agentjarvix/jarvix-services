@@ -9,7 +9,7 @@ import type { ResultLog } from "./tool-result-size.ts";
 export interface CitiesMcpDependencies
 {
   readonly batches: ICityBatches;
-  readonly regions: Pick<IRegionRepository, "searchCities" | "readNeighboringCities">;
+  readonly regions: Pick<IRegionRepository, "searchCities" | "isCountryKnown" | "readNeighboringCities">;
   readonly log: ResultLog;
 }
 

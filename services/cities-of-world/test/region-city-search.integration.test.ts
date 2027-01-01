@@ -184,3 +184,86 @@ it("leaves a city that left the release out of the search, and still reads it wh
   const [referenced] = await new PostgreSqlCityBatches(runtimeDatabase()).readRegions([retired]);
   expect(referenced).toMatchObject({ id: retired, name: "Cidade Retirada", deleted: true });
 });
+
+async function countryWithCity(
+  country: string,
+  code: string | null,
+  state: string,
+  city: string,
+): Promise<string>
+{
+  const countryId = await region("COUNTRY", country);
+  if (code !== null)
+  {
+    await sql`UPDATE region SET country_code = ${code} WHERE id = ${countryId}::uuid`.execute(database());
+  }
+  return await region("CITY", city, await region("STATE", state, countryId));
+}
+
+it("finds a city when the country is given by any of its names or by its code", async () =>
+{
+  const asuncion = await countryWithCity("Paraguay / Paraguái", "PY", "Central", "Lambaré Sintética");
+  const german = await countryWithCity("Deutschland", "DE", "Bayern", "Stadtbeispiel");
+  const american = await countryWithCity("United States", "US", "Ohio", "Townexample");
+  const ids = async (country: string, city: string, subdivision?: string): Promise<readonly string[]> =>
+    (await regions.searchCities({ city, country, ...(subdivision === undefined ? {} : { subdivision }) }))
+      .map((found) => found.regionId);
+  for (const country of ["Paraguay", "Paraguai", "Paraguái", "PY", "py", "Paraguay / Paraguái", "PARAGUAY"])
+  {
+    expect(await ids(country, "Lambaré Sintética")).toEqual([asuncion]);
+  }
+  for (const country of ["Alemanha", "Germany", "Alemania", "DE", "Deutschland"])
+  {
+    expect(await ids(country, "Stadtbeispiel")).toEqual([german]);
+  }
+  for (const country of ["Estados Unidos", "United States", "US"])
+  {
+    expect(await ids(country, "Townexample")).toEqual([american]);
+  }
+  expect(await ids("Paraguay", "Lambaré Sintética", "Central")).toEqual([asuncion]);
+});
+
+it("finds a Brazilian city by Brasil, Brazil or BR, and a state by any of its stored names", async () =>
+{
+  const brazil = await region("COUNTRY", "Brasil");
+  await sql`UPDATE region SET country_code = 'BR' WHERE id = ${brazil}::uuid`.execute(database());
+  const state = await region("STATE", "Ilha Fictícia / Fictional Island", brazil);
+  const city = await region("CITY", "Vila Catalogada", state);
+  for (const country of ["Brasil", "Brazil", "BR", "Brasil / Brazil"])
+  {
+    expect((await regions.searchCities({ city: "Vila Catalogada", country })).map((found) => found.regionId))
+      .toEqual([city]);
+  }
+  for (const subdivision of ["Ilha Fictícia", "Fictional Island", "ilha ficticia / fictional island"])
+  {
+    expect(
+      (await regions.searchCities({ city: "Vila Catalogada", subdivision })).map((found) => found.regionId),
+    )
+      .toEqual([city]);
+  }
+});
+
+it("never returns a city of another country, and tells an unknown country from a known one", async () =>
+{
+  const first = await countryWithCity("Paraguay / Paraguái", "PY", "Central", "Homônima Sintética");
+  const second = await countryWithCity("Uruguay", "UY", "Canelones", "Homônima Sintética");
+  expect((await regions.searchCities({ city: "Homônima Sintética" })).map((found) => found.regionId).sort())
+    .toEqual([first, second].sort());
+  expect(
+    (await regions.searchCities({ city: "Homônima Sintética", country: "Paraguai" })).map((found) =>
+      found.regionId
+    ),
+  )
+    .toEqual([first]);
+  expect(
+    (await regions.searchCities({ city: "Homônima Sintética", country: "UY" })).map((found) =>
+      found.regionId
+    ),
+  )
+    .toEqual([second]);
+  expect(await regions.searchCities({ city: "Homônima Sintética", country: "Alemanha" })).toEqual([]);
+  expect(await regions.isCountryKnown("Paraguai")).toBe(true);
+  expect(await regions.isCountryKnown("UY")).toBe(true);
+  expect(await regions.isCountryKnown("Atlantis")).toBe(false);
+  expect(await regions.isCountryKnown("ZZ")).toBe(false);
+});

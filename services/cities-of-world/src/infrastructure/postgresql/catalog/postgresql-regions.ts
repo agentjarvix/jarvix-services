@@ -19,7 +19,7 @@ import {
   brazilianSubdivisionNames,
   normalizeRegionName,
 } from "./brazilian-region-names.ts";
-import { searchCityRegions } from "./postgresql-city-lookup.ts";
+import { countryIsKnown, searchCityRegions } from "./postgresql-city-lookup.ts";
 import { normalizedRegionColumn } from "./postgresql-region-name.ts";
 
 export interface OvertureCityReference
@@ -147,6 +147,11 @@ export class PostgreSqlRegions implements IRegionRepository
   searchCities(query: RegionCityQuery): Promise<readonly RegionCityCandidate[]>
   {
     return searchCityRegions(this.database, RegionCityQuerySchema.parse(query));
+  }
+
+  isCountryKnown(country: string): Promise<boolean>
+  {
+    return countryIsKnown(this.database, country);
   }
 
   async read(id: string): Promise<Region | null>

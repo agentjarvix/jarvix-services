@@ -58,6 +58,7 @@ const tools: CitiesMcpDependencies = {
   },
   regions: {
     searchCities: () => Promise.resolve([]),
+    isCountryKnown: () => Promise.resolve(true),
     readNeighboringCities: () => Promise.resolve([]),
   },
   log: () => undefined,

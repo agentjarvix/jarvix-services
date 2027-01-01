@@ -75,15 +75,17 @@ const batches: ICityBatches = {
 };
 const searched: RegionCityQuery[] = [];
 const neighborsAsked: string[] = [];
-const regions: Pick<IRegionRepository, "searchCities" | "readNeighboringCities"> = {
+const regions: Pick<IRegionRepository, "searchCities" | "isCountryKnown" | "readNeighboringCities"> = {
   readNeighboringCities: (regionId) =>
   {
     neighborsAsked.push(regionId);
     return Promise.resolve(regionId === city ? [neighborOne, neighborTwo] : []);
   },
+  isCountryKnown: (country) => Promise.resolve(country !== "Atlantis"),
   searchCities: (query) =>
   {
     searched.push(query);
+    if (query.country === "Atlantis") return Promise.resolve([]);
     const candidates = Array.from({ length: query.city === "Springfield" ? 11 : 1 }, (_, index) => ({
       regionId: `01900000-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
       name: query.city,
@@ -190,7 +192,18 @@ it("finds the cities a place name may mean, without the state or country the cal
     })),
     narrowFirst: true,
   });
-  expect(sizes.map((size) => size.tool)).toEqual(["find_city", "find_city"]);
+  const unknownCountry = await client.callTool({
+    name: "find_city",
+    arguments: { city: "Campinas", country: "Atlantis" },
+  });
+  // Nothing came and the country is not one the catalog knows: the answer says the country failed, not the city.
+  expect(unknownCountry.structuredContent).toEqual({
+    cities: [],
+    choiceOptions: [],
+    narrowFirst: false,
+    countryNotRecognized: true,
+  });
+  expect(sizes.map((size) => size.tool)).toEqual(["find_city", "find_city", "find_city"]);
   expect((await client.callTool({ name: "find_city", arguments: { city: "   " } })).isError).toBe(true);
 });
 

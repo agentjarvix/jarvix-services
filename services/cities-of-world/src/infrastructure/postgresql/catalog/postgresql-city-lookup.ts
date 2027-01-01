@@ -5,14 +5,53 @@ import {
   type RegionCityQuery,
 } from "../../../domain/repositories/catalog/i-region-repository.ts";
 import type { DB } from "../generated/database.ts";
-import {
-  BrazilianCountryNames,
-  brazilianSubdivisionNames,
-  normalizeRegionName,
-} from "./brazilian-region-names.ts";
+import { brazilianSubdivisionNames, normalizeRegionName } from "./brazilian-region-names.ts";
+import { countryCodesNamed } from "./country-names.ts";
 import { normalizedRegionColumn } from "./postgresql-region-name.ts";
 
-const normalizedBrazilianCountries = BrazilianCountryNames.map(normalizeRegionName);
+/** The names one stored field holds, such as "Paraguay / Paraguái": each one is a name of its own. */
+const nameSeparator = /\s*\/\s*/u;
+
+function statedNames(value: string): readonly string[]
+{
+  return normalizeRegionName(value).split(nameSeparator).filter((name) => name !== "");
+}
+
+function textArray(values: readonly string[])
+{
+  return sql`ARRAY[${sql.join(values)}]::text[]`;
+}
+
+/** The normalized names of a stored field, one per name it holds. */
+function storedNames(column: "subdivision.name" | "country.name")
+{
+  return sql<string[]>`regexp_split_to_array(${normalizedRegionColumn(column)}, '[[:space:]]*/[[:space:]]*')`;
+}
+
+/**
+ * Whether the joined country is the one a person named: by its code, by any name it is stored under, or by its
+ * name in Portuguese, English or Spanish.
+ */
+function countryNamed(value: string)
+{
+  const codes = countryCodesNamed(value);
+  const byName = sql<boolean>`${storedNames("country.name")} && ${textArray(statedNames(value))}`;
+  return codes.length === 0
+    ? byName
+    : sql<boolean>`(${byName} OR country.country_code = ANY(${textArray(codes)}))`;
+}
+
+/** Whether any country of the catalog is the one a person named, so an unknown country is told apart from an empty search. */
+export async function countryIsKnown(database: Kysely<DB>, value: string): Promise<boolean>
+{
+  const country = await database.selectFrom("region as country")
+    .select("country.id")
+    .where("country.kind", "=", "COUNTRY")
+    .where(countryNamed(value))
+    .limit(1)
+    .executeTakeFirst();
+  return country !== undefined;
+}
 
 /** Live cities, with their subdivision and country joined and filtered by the stated subdivision and country names. */
 function liveCities(database: Kysely<DB>, query: Omit<RegionCityQuery, "city">)
@@ -34,28 +73,25 @@ function liveCities(database: Kysely<DB>, query: Omit<RegionCityQuery, "city">)
   {
     const subdivision = normalizeRegionName(query.subdivision);
     const brazilianAliases = brazilianSubdivisionNames(subdivision);
-    const subdivisionName = normalizedRegionColumn("subdivision.name");
+    const subdivisionNames = storedNames("subdivision.name");
+    const stated = textArray(statedNames(query.subdivision));
     cityQuery = brazilianAliases === undefined
-      ? cityQuery.where(subdivisionName, "=", subdivision)
+      ? cityQuery.where(sql<boolean>`${subdivisionNames} && ${stated}`)
       : cityQuery.where((expression) =>
         expression.or([
-          expression(subdivisionName, "=", subdivision),
+          sql<boolean>`${subdivisionNames} && ${stated}`,
           expression.and([
             expression("subdivision.kind", "=", "STATE"),
             expression("country.kind", "=", "COUNTRY"),
-            expression(normalizedRegionColumn("country.name"), "in", normalizedBrazilianCountries),
-            expression(subdivisionName, "in", brazilianAliases),
+            countryNamed("Brasil"),
+            sql<boolean>`${subdivisionNames} && ${textArray(brazilianAliases)}`,
           ]),
         ])
       );
   }
   if (query.country !== undefined)
   {
-    const country = normalizeRegionName(query.country);
-    cityQuery = normalizedBrazilianCountries.includes(country)
-      ? cityQuery.where("country.kind", "=", "COUNTRY")
-        .where(normalizedRegionColumn("country.name"), "in", normalizedBrazilianCountries)
-      : cityQuery.where(normalizedRegionColumn("country.name"), "=", country);
+    cityQuery = cityQuery.where("country.kind", "=", "COUNTRY").where(countryNamed(query.country));
   }
   return cityQuery;
 }

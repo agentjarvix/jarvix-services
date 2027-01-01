@@ -43,6 +43,8 @@ export interface IRegionRepository
    * the person should narrow it first.
    */
   searchCities(query: RegionCityQuery): Promise<readonly RegionCityCandidate[]>;
+  /** Whether the catalog has a country the typed text names: by its code, a stored name, or its name in Portuguese, English or Spanish. */
+  isCountryKnown(country: string): Promise<boolean>;
   read(id: string): Promise<Region | null>;
   /** Many regions in one call; an unknown id is simply absent from the result. */
   readMany(ids: readonly string[]): Promise<readonly Region[]>;
