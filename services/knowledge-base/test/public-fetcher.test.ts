@@ -228,7 +228,7 @@ describe("what is read from a public site", () =>
     if (result.status === "OK") expect(result.body.toString()).toBe("<h1>Horário</h1>");
     expect(seen[0]?.host).toBe(`site.test:${port}`);
     expect(seen[0]?.userAgent).toBe(fetcherUserAgent);
-    expect(fetcherUserAgent).toMatch(/^JarvixKnowledgeBase\/\d.* \(\+https:\/\/\S+\)$/u);
+    expect(fetcherUserAgent).toBe("JarvixAgent/1.0 (+https://agentjarvix.com/agent)");
   });
 
   it("sends the validators it holds and gets NOT_MODIFIED", async () =>

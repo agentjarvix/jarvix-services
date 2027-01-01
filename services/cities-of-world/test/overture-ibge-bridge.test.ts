@@ -100,3 +100,19 @@ it("reports nothing when every row is valid", async () =>
   await capture(goodBindings, goodElements, report);
   expect(report).not.toHaveBeenCalled();
 });
+
+it("says who is reading to Wikidata, to OpenStreetMap and to IBGE", async () =>
+{
+  const answer = fetchOf(goodBindings, goodElements);
+  const told = new Map<string, string | null>();
+  await captureOvertureIbgeBridge(new AbortController().signal, (input, init) =>
+  {
+    const url = new URL(input instanceof Request ? input.url : input);
+    told.set(url.hostname, new Headers(init?.headers).get("user-agent"));
+    return answer(input, init);
+  });
+  const name = "JarvixAgent/1.0 (+https://agentjarvix.com/agent)";
+  expect(told.get("query-next.wikidata.org")).toBe(name);
+  expect(told.get("overpass-api.de")).toBe(name);
+  expect(told.get("servicodados.ibge.gov.br")).toBe(name);
+});

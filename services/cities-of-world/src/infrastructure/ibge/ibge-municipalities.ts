@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readerUserAgent } from "../web/reader-user-agent.ts";
 
 const StateSchema = z.object({ sigla: z.string().regex(/^[A-Z]{2}$/u) });
 const MunicipalitySchema = z.object({
@@ -11,6 +12,7 @@ const MunicipalitiesSchema = z.array(MunicipalitySchema).nonempty();
 export async function readIbgeMunicipalities(fetchRequest: typeof fetch = fetch, signal?: AbortSignal)
 {
   const response = await fetchRequest("https://servicodados.ibge.gov.br/api/v1/localidades/municipios", {
+    headers: { "user-agent": readerUserAgent },
     signal: signal ?? null,
   });
   if (!response.ok) throw new Error(`IBGE municipalities request failed: ${String(response.status)}`);
