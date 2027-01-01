@@ -28,6 +28,7 @@ interface ForcedRow
 
 const look = fileOf("way-back/V17/0-look.sql");
 const back = fileOf("way-back/V17/1-share.sql");
+const backFromV18 = fileOf("way-back/V18/1-function.sql");
 const forward = fileOf("migrations/V17__live_search_share.sql").replaceAll(
   "${flyway:defaultSchema}",
   "services_providers",
@@ -60,6 +61,8 @@ it("goes back from V17 by dropping the customers' count and the month's two numb
   await owner.query(
     "INSERT INTO services_providers.tavily_quota (month_start, reservations, shared_reservations) VALUES ('2026-12-01', 7, 3)",
   );
+  // V18 is in the history, so it goes back first.
+  await owner.query(backFromV18);
   // A later version in the history stops it: Flyway does not run V17 again below it.
   await owner.query(
     `INSERT INTO services_providers.flyway_schema_history (installed_rank, version, description, type, script, checksum,
