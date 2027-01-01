@@ -7,6 +7,7 @@ import { ChromiumPageRenderer } from "../../infrastructure/browser/chromium-page
 import { ChromiumSessionEngine } from "../../infrastructure/browser/chromium-session-engine.ts";
 import { webBrowserHttpServer } from "../../infrastructure/mcp/web-browser-mcp-server.ts";
 import { PostgreSqlBrowserLine } from "../../infrastructure/postgresql/postgresql-browser-line.ts";
+import { readPublicPage } from "../../infrastructure/web/public-page-reader.ts";
 import { BrowserSessions } from "../browser-sessions.ts";
 import { PlacesInLine } from "../places-in-line.ts";
 
@@ -109,6 +110,11 @@ export async function runServe(shutdown: AbortSignal): Promise<void>
         maxBytes,
       },
       log: (line) => logger.info(line, "page"),
+      now: () => Date.now(),
+    },
+    reading: {
+      read: readPublicPage,
+      log: (line) => logger.info(line, "read"),
       now: () => Date.now(),
     },
     ...(sessions === undefined ? {} : { sessions }),

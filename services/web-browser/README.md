@@ -7,12 +7,16 @@ for a place, with ids, times and kinds.
 
 ## What it does
 
-- One MCP tool at `/mcp`, `open_page`, with a public address, a lane and, optionally, less time than the lane gives.
+- An MCP tool at `/mcp`, `open_page`, with a public address, a lane and, optionally, less time than the lane gives.
   The result is one text block of JSON: the final address, the status the site answered, the content type and the HTML
   without `script`, `style` and `noscript`. A page over 5 MB (counted after that) is refused with `TOO_LARGE`, never cut.
   With `format: "TEXT"` it gives only the words of the page, in `text`, instead of the HTML.
 - When it cannot give the page it answers an error with a code: `BUSY`, `TOO_LARGE`, `NOT_PUBLIC` (blocked), `TIMEOUT`,
   `NOT_A_PAGE` (a PDF or a download) or `CANNOT_OPEN`.
+- A second MCP tool, `read`, with only a public address, gives the words of a page without a browser: fast, with no place
+  in the line, and its scripts do not run. It takes up to 20 s, 1 MB and 3 redirects, checks the address of each hop
+  before it connects, and answers an error with a code: `BLOCKED`, `TOO_LARGE`, `TIMEOUT`, `REDIRECT_LIMIT`,
+  `UNSUPPORTED`, `HTTP_ERROR` or `NETWORK_ERROR`.
 - Two lanes, each with places of its own: `CONVERSATION` (3 places, 8 s) for a person who waits, and `SITE` (1 place,
   20 s) for a site read ahead of time. With no free place the page waits in the line, and answers `BUSY` when its time
   passes. With `waitSeconds` it waits less; with 0 it answers `BUSY` at once unless a place is free now. More pages at

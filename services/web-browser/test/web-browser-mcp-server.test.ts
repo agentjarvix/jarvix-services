@@ -4,6 +4,8 @@ import type { Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { PageLogLine } from "../src/application/open-page.ts";
+import type { ReadLogLine } from "../src/application/read-page.ts";
+import type { PageReadResult, ReadLimits } from "../src/domain/page-reading.ts";
 import {
   type IPageRenderer,
   type PageLimits,
@@ -45,6 +47,14 @@ const PageSchema = z.strictObject({
 const renderer = new FakeRenderer();
 const lines: PageLogLine[] = [];
 const line = new MemoryBrowserLine();
+interface ReadCall
+{
+  readonly address: string;
+  readonly limits: ReadLimits;
+}
+const readCalls: ReadCall[] = [];
+const readLines: ReadLogLine[] = [];
+let readResult: PageReadResult = { text: "Hours 8 to 18", failure: null };
 let server: Server;
 let url: URL;
 
@@ -66,6 +76,15 @@ beforeAll(async () =>
       renderer,
       settings: { conversationMs: 8000, siteMs: 20000, maxBytes: 5 * 1024 * 1024 },
       log: (logged) => lines.push(logged),
+      now: () => Date.now(),
+    },
+    reading: {
+      read: (address, limits) =>
+      {
+        readCalls.push({ address, limits });
+        return Promise.resolve(readResult);
+      },
+      log: (logged) => readLines.push(logged),
       now: () => Date.now(),
     },
   });
@@ -119,12 +138,12 @@ describe("The door of the Web Browser", () =>
     expect((await post("/other", { authorization: "Bearer access-of-knowledge-base" })).status).toBe(404);
   });
 
-  it("offers one tool, which opens a page, and gives the page as one text block of JSON with no copy", async () =>
+  it("offers a tool that opens a page and one that reads it, and gives the page as one text block of JSON with no copy", async () =>
   {
     const client = await connect();
     try
     {
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["open_page"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["open_page", "read"]);
       const result = await client.callTool({
         name: "open_page",
         arguments: { address: "https://example.test/horarios", lane: "SITE" },
@@ -146,6 +165,36 @@ describe("The door of the Web Browser", () =>
     {
       await client.close();
     }
+  });
+
+  it("reads a page with no browser and no place in the line, and says in a code why it could not", async () =>
+  {
+    const opened = renderer.limits.length;
+    const asked = line.requests.length;
+    const address = "https://example.test/horarios";
+    const client = await connect();
+    try
+    {
+      const read = await client.callTool({ name: "read", arguments: { address } });
+      expect(read.isError).not.toBe(true);
+      expect(read.content).toEqual([{ type: "text", text: "{\"text\":\"Hours 8 to 18\"}" }]);
+      readResult = { text: null, failure: "BLOCKED" };
+      const refused = await client.callTool({ name: "read", arguments: { address } });
+      expect(refused.isError).toBe(true);
+      expect(refused.content).toEqual([{ type: "text", text: "{\"code\":\"BLOCKED\"}" }]);
+    }
+    finally
+    {
+      await client.close();
+    }
+    expect(readCalls).toEqual(
+      Array(2).fill({ address, limits: { timeoutMs: 20_000, maxBytes: 1_048_576, maxRedirects: 3 } }),
+    );
+    expect(readLines.map(({ caller, outcome }) => [caller, outcome])).toEqual([
+      ["knowledge-base", "READ"],
+      ["knowledge-base", "BLOCKED"],
+    ]);
+    expect([renderer.limits.length, line.requests.length]).toEqual([opened, asked]);
   });
 
   it("gives only the words of a page when the caller asks for text", async () =>

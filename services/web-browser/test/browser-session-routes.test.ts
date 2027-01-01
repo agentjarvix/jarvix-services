@@ -76,6 +76,11 @@ beforeAll(async () =>
       log: () => undefined,
       now: () => Date.now(),
     },
+    reading: {
+      read: () => Promise.reject(new Error("no page is read here")),
+      log: () => undefined,
+      now: () => 0,
+    },
     sessions,
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
