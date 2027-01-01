@@ -548,8 +548,8 @@ it("erases an agent: it leaves every list that names it, a source for it alone g
   const after = await rowsOf(tenant);
   expect(after).toEqual({ sources: "3", documents: "3", passages: "3", nulls: "1" });
   // The agent that was erased sees none of what is left of its lists, and the other still sees what it did.
-  expect(await seenBy(tenant, "agent-one", shared, "estacionamento da clínica")).toEqual(nothing);
-  expect(await seenBy(tenant, "agent-two", shared, "estacionamento da clínica")).toEqual(everything);
+  expect(await seenBy(tenant, "agent-one", shared, "estacionamento gratuito")).toEqual(nothing);
+  expect(await seenBy(tenant, "agent-two", shared, "estacionamento gratuito")).toEqual(everything);
   // Another tenant with the same agent id in a list is not touched.
   expect((await agentsOfSources(neighbour)).get(elsewhere)).toEqual(["agent-one"]);
 
@@ -644,7 +644,7 @@ it("keeps a site of the platform with its pages and corrections when its only ag
 
   // A person removing the site on the screen only stops it answering: what it said stays until the tenant is erased.
   expect(await manage(tenant, "remove_source", { sourceId: siteId }, DoneSchema)).toEqual({ done: true });
-  expect((await agentsOfSources(tenant)).has(siteId)).toBe(false);
+  expect(await seenBy(tenant, "agent-two", siteId, "clínica abre")).toMatchObject({ documents: 0 });
   expect((await rowsOf(tenant)).documents).toBe(before.documents);
   // The erasure of an agent erases the site for good, with its pages and the correction that answered for it.
   expect(await manage(tenant, "erase_source", { sourceId: siteId }, DoneSchema)).toEqual({ done: true });
