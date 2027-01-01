@@ -382,6 +382,24 @@ function agentsOfSource(transaction: Kysely<DB>, sourceId: string): Promise<Sour
     .executeTakeFirstOrThrow();
 }
 
+/** The sites that the platform keeps, with the notes that correct their passages and the notes that correct those. */
+function keptByPlatform(scope: KnowledgeScope): RawBuilder<unknown>
+{
+  return sql`
+    WITH RECURSIVE kept(id) AS (
+      SELECT site.id FROM source site
+      WHERE site.platform_id = ${scope.platformId} AND site.tenant_id = ${scope.tenantId}
+        AND site.kind = 'SITE' AND site.site_has_sign_in IS NOT NULL
+      UNION
+      SELECT note.id FROM source note
+      JOIN kept ON note.kind = 'NOTE'
+        AND note.platform_id = ${scope.platformId} AND note.tenant_id = ${scope.tenantId}
+        AND note.replaces_key ~ '^d_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
+        AND substr(split_part(note.replaces_key, '/', 1), 3)::uuid
+          IN (SELECT d.id FROM document d WHERE d.source_id = kept.id)
+    )`;
+}
+
 /** The source and the notes that correct its passages, and the notes that correct those. */
 function withCorrections(scope: KnowledgeScope, sourceId: string): RawBuilder<unknown>
 {
@@ -1768,19 +1786,25 @@ export class PostgreSqlKnowledge implements IKnowledgeRepository, IKnowledgeSche
   {
     return inScope(this.database, scope, async (transaction) =>
     {
-      // A list that holds the agent alone has nothing left after it, and a list is never empty: that source goes, with
-      // everything below it. Any other list that names the agent only loses it, so it never becomes null, which would
-      // mean every agent. Each statement names the tenant itself, as eraseTenant does.
+      // A list that holds the agent alone has nothing left after it: that source goes, with everything below it, because
+      // what nobody can read is removed. A site that the platform keeps, and the notes that correct it, are the exception:
+      // the Runtime decides whether such a site lives, so its list may become empty, turned off for every agent, and it
+      // comes back with nothing read again. Any other list that names the agent only loses it, so it never becomes null,
+      // which would mean every agent. Each statement names the tenant itself, as eraseTenant does.
       const erased = await sql`
+        ${keptByPlatform(scope)}
         DELETE FROM source
         WHERE platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}
           AND agent_ids IS NOT NULL AND ${agentId}::text = ANY(agent_ids)
-          AND cardinality(array_remove(agent_ids, ${agentId}::text)) = 0`.execute(transaction);
+          AND cardinality(array_remove(agent_ids, ${agentId}::text)) = 0
+          AND id NOT IN (SELECT id FROM kept)`.execute(transaction);
       const shared = await sql`
+        ${keptByPlatform(scope)}
         UPDATE source SET agent_ids = array_remove(agent_ids, ${agentId}::text)
         WHERE platform_id = ${scope.platformId} AND tenant_id = ${scope.tenantId}
           AND agent_ids IS NOT NULL AND ${agentId}::text = ANY(agent_ids)
-          AND cardinality(array_remove(agent_ids, ${agentId}::text)) >= 1`.execute(transaction);
+          AND (cardinality(array_remove(agent_ids, ${agentId}::text)) >= 1 OR id IN (SELECT id FROM kept))`
+        .execute(transaction);
       // A source for everybody but some agents only forgets the erased one among the exceptions: it stays for the rest.
       const excepted = await sql`
         UPDATE source SET except_agent_ids = array_remove(except_agent_ids, ${agentId}::text)

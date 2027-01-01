@@ -592,6 +592,66 @@ it("keeps a source that another agent was added to before the erasure, and erase
   expect(await seenBy(tenant, "agent-two", added, "farmácia da clínica")).toEqual(everything);
 });
 
+it("keeps a site of the platform with its pages and corrections when its only agent is erased, and erases the site the Knowledge Base reads by itself", async () =>
+{
+  const tenant = `tenant-${randomUUID()}`;
+  const siteId = randomUUID();
+  const address = `https://clinica-${randomUUID()}.example.test/`;
+  await manage(tenant, "add_source", {
+    kind: "SITE",
+    address,
+    language: "portuguese",
+    siteId,
+    hasSignIn: false,
+    agentIds: ["agent-one"],
+  }, SourceIdSchema);
+  await manage(tenant, "keep_site_page", {
+    siteId,
+    url: address,
+    html: "<h1>Horário</h1><p>A clínica abre às oito horas.</p>",
+    useNow: false,
+  }, KeptSchema);
+  const key = await keyOf(tenant, "agent-one", "clínica abre", "oito horas");
+  const correction = await manage(tenant, "add_note", {
+    text: "A clínica agora abre às sete horas.",
+    language: "portuguese",
+    replaces: { key, version: 1 },
+  }, SourceIdSchema);
+  const own = await manage(tenant, "add_source", {
+    kind: "SITE",
+    address: `https://propria-${randomUUID()}.example.test/`,
+    language: "portuguese",
+    agentIds: ["agent-one"],
+  }, SourceIdSchema);
+  const before = await rowsOf(tenant);
+
+  // The site of the platform and its correction lose the agent and stay with an empty list; the other site goes.
+  expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 3 });
+
+  const lists = await agentsOfSources(tenant);
+  expect(lists.get(siteId)).toEqual([]);
+  expect(lists.get(correction.sourceId)).toEqual([]);
+  expect(lists.has(own.sourceId)).toBe(false);
+  const after = await rowsOf(tenant);
+  expect(after.documents).toBe(before.documents);
+  expect(after.passages).toBe(before.passages);
+  expect(await seenBy(tenant, "agent-one", siteId, "clínica abre")).toEqual(nothing);
+  // Turned on for another agent, it answers with what it kept, with nothing read again.
+  expect(await manage(tenant, "set_source_agents", { sourceId: siteId, agentIds: ["agent-two"] }, DoneSchema))
+    .toEqual({ done: true });
+  expect((await seenBy(tenant, "agent-two", siteId, "clínica abre")).passages).toBeGreaterThan(0);
+  expect(await manageAs(tenant, "agent-one", "erase_agent", ErasedSchema)).toEqual({ erased: 0 });
+
+  // Once the Runtime removes the site, it stops answering, and what it said stays until the tenant is erased.
+  expect(await manage(tenant, "remove_source", { sourceId: siteId }, DoneSchema)).toEqual({ done: true });
+  expect((await agentsOfSources(tenant)).has(siteId)).toBe(false);
+  expect((await rowsOf(tenant)).documents).toBe(before.documents);
+  expect(await manage(tenant, "erase_tenant", {}, ErasedSchema)).toMatchObject({
+    erased: expect.any(Number),
+  });
+  expect(await rowsOf(tenant)).toEqual({ sources: "0", documents: "0", passages: "0", nulls: "0" });
+});
+
 it("takes the erased agent off the exceptions of a source, which stays for everybody else", async () =>
 {
   const tenant = `tenant-${randomUUID()}`;
