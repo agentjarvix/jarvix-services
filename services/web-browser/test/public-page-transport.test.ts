@@ -111,6 +111,19 @@ it("pins the validated address on each redirect and extracts compressed HTML", a
   ]);
 });
 
+it("says at each address that it is the agent of Jarvix, and names no browser", async () =>
+{
+  fixture.responses.push({
+    status: 302,
+    headers: { location: "http://second.example/" },
+    body: Buffer.from(""),
+  });
+  fixture.responses.push({ status: 200, headers: { "content-type": "text/plain" }, body: Buffer.from("ok") });
+  await readPublicPage("http://first.example/", { timeoutMs: 1000, maxBytes: 100, maxRedirects: 1 });
+  const name = "JarvixAgent/1.0 (+https://agentjarvix.com/agent)";
+  expect(fixture.requests.map((request) => request.headers["user-agent"])).toEqual([name, name]);
+});
+
 it("limits decoded bytes and gives no text", async () =>
 {
   fixture.responses.push({

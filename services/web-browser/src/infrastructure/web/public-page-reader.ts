@@ -7,6 +7,9 @@ import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { type DefaultTreeAdapterMap, parse } from "parse5";
 import type { PageFailure, PageReadResult, ReadLimits } from "../../domain/page-reading.ts";
 
+/** Who is reading: the agent of Jarvix and the page that explains it. It runs no browser, so it names none. */
+const readerName = "JarvixAgent/1.0 (+https://agentjarvix.com/agent)";
+
 export function publicAddress(address: string): boolean
 {
   if (!ipaddr.isValid(address)) return false;
@@ -67,7 +70,12 @@ async function requestPage(url: URL, signal: AbortSignal): Promise<http.Incoming
       port: url.port || (url.protocol === "https:" ? 443 : 80),
       path: `${url.pathname}${url.search}`,
       method: "GET",
-      headers: { host: url.host, accept: "text/html,text/plain", "accept-encoding": "gzip, deflate, br" },
+      headers: {
+        host: url.host,
+        accept: "text/html,text/plain",
+        "accept-encoding": "gzip, deflate, br",
+        "user-agent": readerName,
+      },
       servername: hostname,
       signal,
       agent: false,
