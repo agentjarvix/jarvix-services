@@ -89,7 +89,9 @@ a document from it. The key is the document's or one of its passages', URL-encod
 and tenant as the others. It answers 404 for what was not read from a file and for what no longer answers.
 
 Tools, for the model, both read-only: `search`, with a question in words, gives passages with key, address, version and
-exact text; `read`, with a key, gives the passage with the headings above it and the passage before and after it.
+exact text; `read`, with a key, gives the passage with the headings above it and the passage before and after it. When
+the person or the group of the conversation asked to keep something that does not answer, `search` also names it in
+`notAnswering`, at most ten: `READING` is still being read, and `NOT_READ` could not be read.
 
 ## Run
 

@@ -512,6 +512,48 @@ it("stops trying a link that fails after a day, tells its owner why, and never t
   expect(fetched).toHaveLength(tries);
 });
 
+it("tells a search what its owners keep that does not answer, and nobody else", async () =>
+{
+  const tenant = newTenant();
+  const p = randomUUID();
+  const group = randomUUID();
+  const gone = "https://exemplo.test/sumiu";
+  await keepLink(tenant, { person: p, groups: [] }, gone);
+  await pass();
+  await keepDocument(tenant, { person: p, groups: [] }, "apolice.pdf", "O seguro cobre vidro.");
+  await keepDocument(tenant, { group }, "escala.pdf", "A escala muda na sexta.");
+  const unread = async (talk: Conversation) =>
+    (await call("/mcp", tenant, talk, "search", { question: "seguro" }, SearchSchema))["notAnswering"];
+  const failed = { name: gone, state: "NOT_READ", problem: "NOT_OPENED" };
+  const file = { name: "apolice.pdf", state: "READING", problem: null };
+  const ofGroup = { name: "escala.pdf", state: "READING", problem: null };
+  expect(await unread({ person: p, groups: [] })).toEqual([file, failed]);
+  // Alone, also what the groups keep; in the group, only what is the group's.
+  expect(await unread({ person: p, groups: [group] })).toEqual([ofGroup, file, failed]);
+  expect(await unread({ person: p, groups: [], group })).toEqual([ofGroup]);
+  const others: readonly Conversation[] = [
+    { person: randomUUID(), groups: [] },
+    { group: randomUUID() },
+    { person: p, groups: [group], agent: "another" },
+    {},
+    // A work run does not say the groups.
+    { person: p },
+    { person: p, groups: [group], byApp: true },
+  ];
+  for (const talk of others) expect(await unread(talk), JSON.stringify(talk)).toBeUndefined();
+  await pass();
+  expect(await unread({ person: p, groups: [group] })).toEqual([failed]);
+  expect(await found(tenant, { person: p, groups: [group] }, "seguro")).toHaveLength(1);
+  for (let place = 0; place < 12; place += 1)
+  {
+    await keepLink(tenant, { person: p, groups: [] }, `https://exemplo.test/${String(place)}`);
+  }
+  const newest = Array.from({ length: 10 }, (_, place) => `https://exemplo.test/${String(11 - place)}`);
+  expect(await unread({ person: p, groups: [] })).toEqual(
+    newest.map((name) => ({ name, state: "READING", problem: null })),
+  );
+});
+
 it("keeps no more than the limit, also when two come at once, and counts each owner alone", async () =>
 {
   const tenant = newTenant();

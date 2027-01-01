@@ -102,6 +102,14 @@ export interface KeptThing
   readonly reason: string | null;
 }
 
+/** Something kept that does not answer: what it is called, whether it still may, and why not. */
+export interface KeptUnread
+{
+  readonly name: string;
+  readonly state: Exclude<KeptState, "ANSWERS">;
+  readonly reason: string | null;
+}
+
 /** A site that the platform reads and this service never does: its pages come one by one. */
 export interface SiteToKeep
 {
@@ -485,6 +493,11 @@ export interface IKnowledgeRepository
   keep(scope: KnowledgeScope, thing: ThingToKeep): Promise<KeepResult>;
   /** What this owner keeps, the oldest first. */
   listKept(scope: KnowledgeScope, ownerId: string): Promise<readonly KeptThing[]>;
+  /**
+   * What the scope's owners keep with its agent and that does not answer, the newest first, at most this many; nothing
+   * without owners.
+   */
+  listKeptUnread(scope: KnowledgeScope, limit: number): Promise<readonly KeptUnread[]>;
   /** Erases what the owner kept, with all that it said. False when this owner keeps no such thing. */
   forgetKept(scope: KnowledgeScope, ownerId: string, sourceId: string): Promise<boolean>;
   /**
