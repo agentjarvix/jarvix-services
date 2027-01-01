@@ -388,3 +388,46 @@ it(
   },
   300000,
 );
+
+it(
+  "goes back from V20 by deleting what is kept at an address that another source has, never the customer's",
+  async () =>
+  {
+    const lookAt20 = scriptOf("V20", "0-look.sql");
+    const backFrom20 = scriptOf("V20", "1-index.sql");
+    const environment20 = await startDatabaseEnvironment("20");
+    const owner20 = new pg.Client({ connectionString: environment20.connectionUrl("knowledge_owner") });
+    await owner20.connect();
+    try
+    {
+      await owner20.query(
+        `INSERT INTO source (platform_id, tenant_id, kind, address, language, owner_id) VALUES
+       ('app', 'one', 'SITE', 'https://um.exemplo.test/', 'portuguese', NULL),
+       ('app', 'one', 'SITE', 'https://um.exemplo.test/', 'portuguese', '00000000-0000-4000-8000-000000000001'),
+       ('app', 'one', 'FILE', 'contrato.pdf', 'portuguese', '00000000-0000-4000-8000-000000000001'),
+       ('app', 'one', 'FILE', 'contrato.pdf', 'portuguese', '00000000-0000-4000-8000-000000000002'),
+       ('app', 'one', 'FILE', 'exame.pdf', 'portuguese', '00000000-0000-4000-8000-000000000002')`,
+      );
+      expect((await owner20.query(lookAt20)).rows).toEqual([
+        { sources_to_delete: "3", indexes_to_make: "1", migrations_to_forget: "1" },
+      ]);
+      for (const time of ["first", "second"])
+      {
+        await owner20.query(backFrom20);
+        expect((await owner20.query(lookAt20)).rows, time).toEqual([
+          { sources_to_delete: "0", indexes_to_make: "0", migrations_to_forget: "0" },
+        ]);
+      }
+      expect((await owner20.query("SELECT address, owner_id FROM source ORDER BY address")).rows).toEqual([
+        { address: "exame.pdf", owner_id: "00000000-0000-4000-8000-000000000002" },
+        { address: "https://um.exemplo.test/", owner_id: null },
+      ]);
+    }
+    finally
+    {
+      await owner20.end();
+      await environment20.stop();
+    }
+  },
+  300000,
+);

@@ -437,6 +437,35 @@ it("keeps a person's documents to the agent they were kept with", async () =>
   expect(await found(tenant, { ...talk, agent: "agent-two" }, "receita canela")).toHaveLength(0);
 });
 
+it("reads one page of a link, once, and gives each person a source of their own for the same one", async () =>
+{
+  const tenant = newTenant();
+  const address = "https://exemplo.test/blog/receita";
+  pages.set(
+    address,
+    `<title>Bolo</title><main><h1>Bolo</h1><p>O bolo assa por quarenta minutos.</p><a href="/blog/receita/outra">mais</a></main>
+     <footer>Rua das Flores, 10</footer>`,
+  );
+  const p = { person: randomUUID(), groups: [] };
+  const q = { person: randomUUID(), groups: [] };
+  const first = await keepLink(tenant, p, address);
+  expect(await keepLink(tenant, p, address)).toEqual({ status: "THERE", sourceId: first.sourceId });
+  const other = await keepLink(tenant, q, address);
+  expect(other.status).toBe("KEPT");
+  expect(other.sourceId).not.toBe(first.sourceId);
+  expect(await pass()).toEqual([]);
+  expect(fetched).toEqual([address, address]);
+  expect(await keptOf(tenant, p)).toMatchObject([{ address, title: "Bolo", state: "ANSWERS" }]);
+  expect((await found(tenant, q, "quanto tempo assa o bolo")).length).toBeGreaterThan(0);
+  aheadMs += 90 * 86_400_000;
+  await pass();
+  expect(fetched).toHaveLength(2);
+  // The customer's own source at the same address is another one still.
+  const scope = { platformId, tenantId: tenant };
+  const theirs = await store.addSource(scope, { kind: "SITE", address, language: "portuguese" });
+  expect([first.sourceId, other.sourceId]).not.toContain(theirs);
+});
+
 it("draws a page that comes almost empty, and waits for a browser that is away", async () =>
 {
   const tenant = newTenant();
