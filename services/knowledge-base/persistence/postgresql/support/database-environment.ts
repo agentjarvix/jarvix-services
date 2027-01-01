@@ -19,8 +19,11 @@ const connectionExitMs = 5_000;
 const rolesDirectory = fileURLToPath(new URL("../roles", import.meta.url));
 const migrationsDirectory = fileURLToPath(new URL("../migrations", import.meta.url));
 
-/** The owner URL is a disposable platform login assuming the non-login owner role. */
-export type DatabaseRole = "knowledge_owner" | "knowledge";
+/**
+ * The owner URL is a disposable platform login assuming the non-login owner role. The administrator is the server's
+ * superuser, which no row level security binds: it is only for a test that counts what is left in every table.
+ */
+export type DatabaseRole = "knowledge_owner" | "knowledge" | "administrator";
 
 export interface DatabaseEnvironment
 {
@@ -306,10 +309,14 @@ export async function startDatabaseEnvironment(upToVersion?: string): Promise<Da
           "-c role=knowledge_owner -c search_path=services_knowledge,public",
         );
       }
-      else
+      else if (role === "knowledge")
       {
         connection.username = role;
-        connection.password = passwords[role];
+        connection.password = passwords.knowledge;
+      }
+      else
+      {
+        connection.searchParams.set("options", "-c search_path=services_knowledge,public");
       }
       return connection.href;
     },

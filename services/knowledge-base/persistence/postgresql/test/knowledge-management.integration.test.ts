@@ -62,6 +62,7 @@ interface VersionRow
 let environment: DatabaseEnvironment;
 let database: Kysely<DB>;
 let owner: pg.Pool;
+let administrator: pg.Pool;
 let url: URL;
 let close: () => Promise<void>;
 
@@ -80,6 +81,7 @@ beforeAll(async () =>
     plugins: [new CamelCasePlugin()],
   });
   owner = new pg.Pool({ connectionString: environment.connectionUrl("knowledge_owner") });
+  administrator = new pg.Pool({ connectionString: environment.connectionUrl("administrator") });
   const server = knowledgeMcpHttpServer({
     verify,
     trustedClients: new Set(),
@@ -99,6 +101,7 @@ afterAll(async () =>
   await close();
   await database.destroy();
   await owner.end();
+  await administrator.end();
   await environment.stop();
 }, 300000);
 
@@ -156,27 +159,29 @@ async function search(tenant: string, question: string): Promise<z.infer<typeof 
   }
 }
 
+interface TableRow
+{
+  readonly name: string;
+}
+
+/**
+ * How many rows of the tenant are left in every table that has a tenant, counted as the server's administrator, whom
+ * no row level security binds. The tables come from the catalog, so a table that a later migration adds is counted too.
+ */
 async function rowsOf(tenant: string): Promise<number>
 {
+  const tables = await administrator.query<TableRow>(
+    `SELECT table_name AS name FROM information_schema.columns
+     WHERE table_schema = 'services_knowledge' AND column_name = 'tenant_id'
+       AND table_name IN (SELECT tablename FROM pg_tables WHERE schemaname = 'services_knowledge')`,
+  );
+  expect(tables.rows.length).toBeGreaterThanOrEqual(8);
   let total = 0;
-  for (
-    const table of [
-      "source",
-      "document",
-      "document_version",
-      "document_original",
-      "passage",
-      "source_problem",
-      "unanswered_question",
-      "answer_use",
-    ]
-  )
+  for (const { name } of tables.rows)
   {
-    const counted = await owner.query<CountRow>(
-      `SELECT count(*)::int AS count FROM ${table} WHERE tenant_id = $1`,
-      [
-        tenant,
-      ],
+    const counted = await administrator.query<CountRow>(
+      `SELECT count(*)::int AS count FROM services_knowledge."${name}" WHERE tenant_id = $1`,
+      [tenant],
     );
     total += counted.rows[0]?.count ?? 0;
   }
